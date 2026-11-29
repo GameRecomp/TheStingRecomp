@@ -43,9 +43,52 @@ media = [
   { file = "2003-07.BIN", kind = "iso", size = 816520320, sha256 = "42bc24faf07eea390915592d962cdb8ad35e7a86b4d5e55cab93536a27f77ea3", url = "https://archive.org/download/SF2003-07/2003-07.BIN" },
 ]
 
-# --- English and the other languages ---------------------------------------------------------
-# Measured and listed in docs/TARGETS.md; pinned here once the executable that runs each is
-# settled (docs/PLAN.md, "Versions": the English CD's own is inside SecuROM).
+# --- English ----------------------------------------------------------------------------------
+
+[[variant]]
+id = "cd-en"
+store = "cd"
+language = "en"
+content = ["base"]
+notes = """The Sting! (English, V2.0e, mastered 2001-05-31), as archived on archive.org (item \
+the-sting_202609): one raw image of the MODE1/2352 data track and eleven audio tracks, with its cue \
+sheet (the same disc as redump's 107071 in sting-the-usa). Wise installer (Sting.wld, the English \
+dialogue, a tutorial); its executable setup/Sting.exe is inside SecuROM. The game's language is \
+compiled into each build and no plain English build is archived, so the English data runs on the \
+French CD's plain V2.0j executable (a supplement), which loads the English dialogue under the \
+French name; the English executable is kept beside it as Sting.exe.res for its resources (its \
+localised pictures), which the runtime reads before the French ones (docs/PLAN.md, decision log)."""
+cd_dirs = ["Game", "TheSting!.exe"]
+cd_audio = [
+  { track = 2, start = 172949, sectors = 8546, lba = 172949 },
+  { track = 3, start = 181495, sectors = 19148, lba = 181495 },
+  { track = 4, start = 200643, sectors = 8787, lba = 200643 },
+  { track = 5, start = 209430, sectors = 11643, lba = 209430 },
+  { track = 6, start = 221073, sectors = 15757, lba = 221073 },
+  { track = 7, start = 236830, sectors = 13783, lba = 236830 },
+  { track = 8, start = 250613, sectors = 11219, lba = 250613 },
+  { track = 9, start = 261832, sectors = 9347, lba = 261832 },
+  { track = 10, start = 271179, sectors = 9809, lba = 271179 },
+  { track = 11, start = 280988, sectors = 10312, lba = 280988 },
+  { track = 12, start = 291300, sectors = 12741, lba = 291300 },
+]
+keep = [{ path = "Sting.exe", as = "Sting.exe.res" }]
+copies = [{ from = "Data/Dialogs_Eng.txt", to = "Data/dialogs_fre.txt" }]
+# The French build shows its loading text from bitmap 621; the English one is 599 (in every 2.x
+# build: each carries the loading texts and logos of all its languages).
+resource_map = [{ type = 2, from = 621, to = 599 }]
+media = [
+  { file = "TheSting!.bin", kind = "iso", size = 715104432, sha256 = "e8e68b0ff4f9822f7b06dce81ea5bb62846c81237a4871920e47d3190380b29d", url = "https://archive.org/download/the-sting_202609/TheSting%21.bin" },
+]
+
+[[variant.supplement]]
+notes = "The French CD (archive.org item the-sting_202510, a zip holding its Alcohol image): only its plain V2.0j Sting.exe is taken."
+media = [
+  { file = "TheSting!.zip", kind = "packed", size = 601949216, sha256 = "6ee3896aced4f4c2440788819274488cc7e02141208252829c5ca28f18cc4043", url = "https://archive.org/download/the-sting_202510/TheSting%21.zip" },
+]
+files = [
+  { path = "Sting.exe", size = 10448896, sha256 = "f5402a55911ec001e416bdc1993a30d2c2bf0b5f0fd516122e06567fd42fc713" },
+]
 
 # --- Binaries ---------------------------------------------------------------------------------
 
@@ -64,7 +107,7 @@ role = "library"
 treatment = "lift"
 size = 995383
 sha256 = "0bd4d2b2fab316e2b6167cba5029721eb5848087645ef44f2ccb09f1108383fd"
-variants = ["cd-de"]
+variants = ["cd-de", "cd-en"]
 notes = "MFC 4.2 (6.00.8267.0), shipped in the installer for the system folder. The game imports 241 functions by ordinal."
 
 [[binary]]
@@ -73,7 +116,7 @@ role = "library"
 treatment = "lift"
 size = 77878
 sha256 = "647f7534aaaedffa93534e4cb9b24bfcf91524828ff0364d88973be58139e255"
-variants = ["cd-de"]
+variants = ["cd-de", "cd-en"]
 notes = "The old iostream library (6.00.8168.0), shipped in the installer. 14 imports (a log file)."
 
 [[binary]]
@@ -82,7 +125,7 @@ role = "library"
 treatment = "hle"
 size = 131856
 sha256 = "2ea7e3a82eb859f0f97012f68719e0f8f0a7d57a881da7c403fe74cf8c37f5bb"
-variants = ["cd-de"]
+variants = ["cd-de", "cd-en"]
 notes = "4.72.3110.0, shipped in the installer. Six path and string helpers: less work in HLE than lifting the library and what it imports."
 
 [[binary]]
@@ -92,4 +135,31 @@ treatment = "ignore"
 size = 114688
 sha256 = "04f37bb142f4d72e405f920c42d440df63d2f94ca5bc4b165be1985960b111b9"
 variants = ["cd-de"]
+notes = "The CD's start program (install, DirectX 8). Not the game."
+
+[[binary]]
+name = "Sting.exe"
+role = "main"
+treatment = "lift"
+size = 10448896
+sha256 = "f5402a55911ec001e416bdc1993a30d2c2bf0b5f0fd516122e06567fd42fc713"
+variants = ["cd-en"]
+notes = "The French CD's V2.0j, linked 2001-08-24, plain: the English variant's executable (a supplement). MSVC 6, MFC 4.2, base 0x400000, no relocations."
+
+[[binary]]
+name = "Sting.exe.res"
+role = "alternate"
+treatment = "ignore"
+size = 9513091
+sha256 = "961705f8eed3f74bcc6d8def97bce0a6d336431f94fdbb5fa1b8ab0b2e3e79d4"
+variants = ["cd-en"]
+notes = "The English CD's V2.0e inside SecuROM, kept for its resources only (never run)."
+
+[[binary]]
+name = "TheSting!.exe"
+role = "tool"
+treatment = "ignore"
+size = 114688
+sha256 = "2542882b0e5cf38ac70c0fd9d8d945f05efdfda04b0e3122e39ba6e31febf478"
+variants = ["cd-en"]
 notes = "The CD's start program (install, DirectX 8). Not the game."
