@@ -649,6 +649,15 @@ fn open_cd(r: Box<dyn ReadSeek>) -> Result<(MediaType, Box<dyn Archive>)> {
         let cabinet = iscab::Cabinet::open_volumes(&hdr, readers)?;
         return Ok((MediaType::IsoInstallShield, Box::new(cabinet)));
     }
+    // An InstallShield cabinet that holds its own header (the Russian Va-Bank CD's DATA1.CAB).
+    if let (None, Some(c)) = (img.find("DATA1.HDR"), img.find("DATA1.CAB")) {
+        let cab = img.read_entry(c)?;
+        if iscab::has_header(&cab) {
+            let reader: Box<dyn ReadSeek> = Box::new(io::Cursor::new(cab.clone()));
+            let cabinet = iscab::Cabinet::open_volumes(&cab, vec![Some(reader)])?;
+            return Ok((MediaType::IsoInstallShield, Box::new(cabinet)));
+        }
+    }
     // A Windows Installer package with its cabinet beside it.
     let root = |ext: &str| -> Vec<usize> {
         img.entries()

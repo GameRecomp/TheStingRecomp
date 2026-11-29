@@ -50,11 +50,16 @@ pub struct Cabinet {
     volumes: Vec<Option<(Box<dyn ReadSeek>, VolumeHeader)>>,
     entries: Vec<Entry>,
     files: Vec<CabFile>,
+    /// Each file one raw DEFLATE stream, without the chunks' lengths (0x01000004 cabinets).
+    whole_streams: bool,
 }
 
 /// Major version from the common header's version field.
 fn major_version(v: u32) -> u32 {
     match v >> 24 {
+        // 0x01000004 (the Russian Va-Bank CD, a cabinet with its header inside): version 5's
+        // layout.
+        1 if (v >> 12) & 0xf == 0 => 5,
         1 => (v >> 12) & 0xf,
         2 | 4 => (v & 0xffff) / 100,
         _ => 0,
@@ -63,6 +68,13 @@ fn major_version(v: u32) -> u32 {
 
 fn le64(b: &[u8], o: usize) -> Result<u64> {
     Ok(u64::from(le32(b, o)?) | u64::from(le32(b, o + 4)?) << 32)
+}
+
+/// Whether a cabinet file holds its own header (a cabinet descriptor), as early version 5 ones
+/// without a `DATA1.HDR` do.
+pub fn has_header(cab: &[u8]) -> bool {
+    le32(cab, 0).ok() == Some(SIGNATURE)
+        && le32(cab, 0x0c).is_ok_and(|b| b != 0 && (b as usize) < cab.len())
 }
 
 impl Cabinet {
@@ -76,7 +88,9 @@ impl Cabinet {
         if le32(hdr, 0)? != SIGNATURE {
             return format_err("not an InstallShield header (signature)");
         }
-        let major = major_version(le32(hdr, 4)?);
+        let version = le32(hdr, 4)?;
+        let major = major_version(version);
+        let whole_streams = version >> 24 == 1 && (version >> 12) & 0xf == 0;
         // Version 7 (the German TechnoMage cover CD) keeps version 6's layout.
         if !(5..=7).contains(&major) {
             return Err(Error::Unsupported(format!(
@@ -218,6 +232,7 @@ impl Cabinet {
             volumes: vols,
             entries,
             files,
+            whole_streams,
         })
     }
 
@@ -279,6 +294,9 @@ impl Cabinet {
         let written = if f.flags & FLAG_COMPRESSED == 0 {
             sum.write_all(&raw)?;
             raw.len() as u64
+        } else if self.whole_streams {
+            // One stream: the chunk decoder's inner loop, over the whole data.
+            inflate_stream(&raw, &mut sum)?
         } else {
             inflate_chunks(&raw, &mut sum)?
         };
@@ -333,6 +351,42 @@ fn deobfuscate(buf: &mut [u8]) {
     }
 }
 
+/// Decode one raw DEFLATE stream into `out` (a stream may end without its final block's
+/// marker). Returns the number of bytes written.
+fn inflate_raw(mut input: &[u8], out: &mut dyn Write, buf: &mut [u8]) -> Result<u64> {
+    let mut z = Decompress::new(false);
+    let mut total = 0u64;
+    loop {
+        let before_in = z.total_in();
+        let before_out = z.total_out();
+        let status = z
+            // Not `Finish`: that wants all the remaining output to fit `buf`, which a whole
+            // file's stream does not.
+            .decompress(input, buf, FlushDecompress::None)
+            .map_err(|e| Error::Format(format!("deflate: {e}")))?;
+        let used = (z.total_in() - before_in) as usize;
+        let produced = (z.total_out() - before_out) as usize;
+        input = &input[used..];
+        out.write_all(&buf[..produced])?;
+        total += produced as u64;
+        match status {
+            Status::StreamEnd => return Ok(total),
+            _ if used == 0 && produced == 0 => {
+                if input.is_empty() {
+                    return Ok(total); // ended without a final block marker
+                }
+                return format_err("deflate made no progress");
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Decode one raw DEFLATE stream, a file's whole data, into `out`.
+fn inflate_stream(data: &[u8], out: &mut dyn Write) -> Result<u64> {
+    inflate_raw(data, out, &mut vec![0u8; 1 << 16])
+}
+
 /// Decode `[u16 len][raw deflate]...` into `out`. Returns the number of bytes written.
 fn inflate_chunks(mut data: &[u8], out: &mut dyn Write) -> Result<u64> {
     let mut total = 0u64;
@@ -343,30 +397,7 @@ fn inflate_chunks(mut data: &[u8], out: &mut dyn Write) -> Result<u64> {
             .get(2..2 + len)
             .ok_or_else(|| Error::Format("truncated compressed chunk".into()))?;
         data = &data[2 + len..];
-        let mut z = Decompress::new(false);
-        let mut input = chunk;
-        loop {
-            let before_in = z.total_in();
-            let before_out = z.total_out();
-            let status = z
-                .decompress(input, &mut buf, FlushDecompress::Finish)
-                .map_err(|e| Error::Format(format!("deflate: {e}")))?;
-            let used = (z.total_in() - before_in) as usize;
-            let produced = (z.total_out() - before_out) as usize;
-            input = &input[used..];
-            out.write_all(&buf[..produced])?;
-            total += produced as u64;
-            match status {
-                Status::StreamEnd => break,
-                _ if used == 0 && produced == 0 => {
-                    if input.is_empty() {
-                        break; // chunk ended without a final block marker
-                    }
-                    return format_err("deflate made no progress");
-                }
-                _ => {}
-            }
-        }
+        total += inflate_raw(chunk, out, &mut buf)?;
     }
     Ok(total)
 }
@@ -428,6 +459,7 @@ mod tests {
     #[test]
     fn version_decoding() {
         assert_eq!(major_version(0x0100_5201), 5); // Cultures Gold
+        assert_eq!(major_version(0x0100_0004), 5); // The Sting's Russian Va-Bank CD
         assert_eq!(major_version(0x0200_0258), 6);
         assert_eq!(major_version(0x0700_0000), 0);
     }
