@@ -1,0 +1,114 @@
+# Research
+
+Findings about the game, its releases and its formats, with their sources. Unknowns are marked **(open)**. Nothing
+here is copied from the game: addresses, sizes and behaviour are described in our own words.
+
+## The game
+
+*The Sting!* (German *Der Clou! 2*, Polish *Kariera Gangstera*, Hungarian *A Nagy Balhé*, Russian *Ва-Банк!*),
+developed by Neo Software (Vienna), published by JoWooD Productions; North America 2001-07-01, Europe 2001-07-19
+(Wikipedia). A burglary strategy game, the sequel to *Der Clou!* (1994): the player plans and carries out
+burglaries in a 3D city with a gang of up to four (keys 1 to 4 switch between them, the readme). Windows only;
+the readme asks for DirectX 8, a Direct3D card with 16 MB, a Pentium II 300 and 64 MB.
+
+## Versions
+
+Measured 2026-11-29 from the archived media (TARGETS.md). The version string is in each executable (`V1.0d`,
+`V2.0e`, ...; the German readme's title says "Der Clou!2 V1.0d", the English "The Sting! v2.0e").
+
+- **1.x** is the German release (linked 2001-03-18, three months before the others). Its registry key is
+  `Software\neoSoftware\DerClou!2`, its world file `clou2.wld`, its executable `Clou2.exe`.
+- **2.x** is every other release: English 2.0e (2001-05-22), Polish 2.0f (07-23), Spanish 2.0g (08-16), French
+  2.0j (08-24), Hungarian 2.0h (09-11). Key `Software\neoSoftware\TheSting!` (Hungarian: `ANagyBalhe!`), world
+  `Sting.wld`, executable `Sting.exe` (Hungarian: `nagybalhe.exe`). The letters are builds, not a common
+  sequence by date: the Hungarian 2.0h is newer than the French 2.0j.
+- **SecuROM**: the English and the Spanish executables carry `.cms_t` and `.cms_d` and a separate `.idata`
+  (SecuROM's wrapper); the others are plain. The German one is from a magazine's cover CD and plain.
+  The wrapped executables' resource trees are intact and readable (checked on the English one).
+- The plain 2.x builds have nearly the same `.text` (0x151f30 to 0x151fd0 bytes), the same `.rdata` size
+  (0x16492) and `.data` sizes within 0x140 bytes of each other: one code base, built per language. Their `.rsrc`
+  differs (8.3 to 8.6 MiB): the localised user interface. No string table among the resources (types: cursors,
+  bitmaps, icons, menus, dialogs, version, MFC's dialog init data and two custom types holding TIFF pictures).
+  Where the texts of the game itself are (the world file, other data, code) is **(open)**.
+- **Patches**: none found on archive.org (searched 2026-11-29). A German site lists a "servicepack #3" for
+  *Der Clou! II* but refuses automated reads **(open, to check by hand)**; a "fixed EXE" for the German v1.0 is
+  offered on a no-CD site (not a source for this project). Magazine CDs of 2001 may carry official patches
+  **(open)**.
+- The community has a widescreen FOV fix supporting the English, German, Spanish, Polish and Russian versions
+  (PCGamingWiki's files): the 3D view stretches at wide aspect ratios.
+
+## Media
+
+- **German** (`2003-07.BIN`): one raw image (2352-byte sectors) of a mixed-mode CD: track 1 MODE1 data,
+  260 343 sectors; tracks 2 to 12 audio (from 57:51:18 to the end, about 18 minutes in all). The data track is
+  ISO 9660 (877 files): the SCREENFUN menu (`SCREENFUN-CD.exe`, `system/`, `xaudio.dll` and `ijl11.dll` belong to
+  it, not to the game), the magazine's other games and extras, and the game: `Setup.exe` (Wise, 27 MB),
+  `Setup/Clou2.exe`, `Game/Movies/Movie{0,1,2,4,6,9}.mpg`, `DerClou!2.exe` (start program), `DCOM95/`,
+  `readme.txt`. 7-Zip opens the raw image wrongly as a cabinet (a Microsoft CAB of BDA drivers sits early on the
+  disc); read as raw sectors it is a normal ISO.
+- **English** (`sting-the-usa`): redump's zip of a cue and twelve track files; track 1 is MODE1, 172 799 sectors.
+  The same layout without the magazine: `Setup.exe`, `setup/Sting.exe`, `Game/Movies/`, `TheSting!.exe`,
+  `DirectX/` (the DirectX 8 redistributable), `DCOM95/`. The European upload (`the-sting_202609`) is the same disc.
+- **French**: a raw Alcohol image (`.mdf`) inside a zip. **Spanish**: a 7z holding a raw `.bin`/`.cue` (11 audio
+  tracks), a cover and a "fix" zip (not used). **Hungarian**: `.bin`/`.cue` (11 audio tracks). **Polish**: a Nero
+  image (`.nrg`) of the data track only (a 2003 re-release with a DivX bundle and a PDF manual; its videos are
+  MPEG-1 too, re-encoded smaller); InstallShield setup. **Russian (Va-Bank!)**: a RAR holding the raw image
+  (`VABANK.bin`, 11 audio tracks), its world file again and a `Content.bin`; InstallShield with version-4
+  cabinets.
+- Every release has **eleven audio tracks** but the Polish (none: its music is **(open)**: perhaps the
+  re-release dropped it or the dump did).
+
+## The installer (Wise)
+
+- `Setup.exe` is a Wise installer ("Wise Installationsassistent"; `Wise0132.dll`). After the PE (overlay from
+  0x3a00 in the German one) follow raw deflate streams, each with its CRC-32 behind it. An exploratory reader
+  (inflate at each stream's end) walks all 66 of the German installer and 63 of the English one with matching
+  CRCs. In order: Wise's own pictures and DLLs, its script, the world file (`WRLD` magic, 89.6 MB), a text, the
+  three shared DLLs (`MFC42.DLL`, `MSVCIRT.DLL`, `SHLWAPI.DLL`, by their version resources), 40 WAV files
+  (PCM, 8 and 16 bit), and two small tables.
+- The names and target folders of the files are in Wise's script (stream 18 of the German installer, 62 KB),
+  which does not read as plain text: its encoding is **(open)** (Wise 8/9 scripts are known to be stored this
+  way; to research before writing the reader).
+- The executable is **not** in the installer: it is copied from the CD's `Setup/` (German) or `setup/` (English)
+  folder.
+
+## The executable
+
+German `Clou2.exe` V1.0d (the plain 2.x builds alike):
+
+- PE32, MSVC 6 (linker 6.0), base `0x400000`, entry `0x543e8a`, image 0x8c0000 bytes, **no relocations**
+  (`IMAGE_FILE_RELOCS_STRIPPED`), not packed. Sections: `.text` 0x14d4a0, `.rdata` 0x15db2, `.data` 0x234cc
+  (0x11000 in the file), `.rsrc` 0x736b58.
+- Source paths in the executable name its parts (`Clou2.cpp`, `DirectX.cpp`, `Enumerate.cpp`, `Model.cpp`,
+  `Texture.cpp`), a TIFF library (`loadTif-imagelib v1.5`) and a model format of Neo's own (`.nmf`, "Neo-Model
+  Files"), besides Maya ASCII, Wavefront `.obj` and DirectX `.x` in a file dialog's filter (developer tools inside
+  the game; not a target).
+- **Imports** (504): MFC42.DLL 241 by ordinal; MSVCRT 81 (stdio, strings, multibyte, math, `_CxxThrowException`,
+  `__CxxFrameHandler`, `_except_handler3`, `_initterm`, `__getmainargs`); MSVCIRT 14 (`ofstream`, `cout`,
+  `cerr`); kernel32 41 (files, `FindFirstFileA`, critical sections, events, priorities, affinity,
+  `QueryPerformanceCounter`, `LoadLibraryA`/`GetProcAddress`, resources, `CopyFileA`); user32 61 (window
+  positions, menus, cursor, capture, timers, paint, `MessageBoxA`); gdi32 23 (DIB sections, compatible DCs,
+  `StretchBlt`, fonts, `TextOutA`, pens and brushes, `Polygon`, `SetPixel`, the system palette); winmm 20 (MCI's
+  `mciSendCommandA`, the mixer API, mmio, `timeSetEvent`/`timeKillEvent`, `timeGetTime`); advapi32 4 (registry
+  reads and `RegFlushKey`); shell32 5 (drag and drop, folder browser); shlwapi 6 (path helpers,
+  `StrFormatByteSizeA`); ole32 3 (`CoInitialize`, `CoCreateInstance`, `CoUninitialize`); `DDRAW.dll`
+  (`DirectDrawCreateEx`, `DirectDrawEnumerateExA`); `DINPUT.dll` (`DirectInputCreateA`); `DSOUND.dll` (ordinal
+  1, `DirectSoundCreate`); `d3dxof.dll` (`DirectXFileCreate`).
+- **Direct3D 8** by `LoadLibraryA("D3D8.DLL")` and `GetProcAddress` (`Direct3DCreate8` expected); messages for
+  DirectDraw ("Couldn't QI DDraw2") and DirectInput loaded by name too. Which Direct3D 8 features it uses is
+  **(open)** (M2).
+- **Videos**: `\movies\movie%d.mpg` (ten names, six on the CD). `mciSendCommandA` and `MCI_NOTIFY` are there;
+  whether the videos go through MCI (`mpegvideo`) or DirectShow (`CoCreateInstance`) is **(open)**.
+- **Music**: the CD's audio tracks; through MCI `cdaudio` and the mixer's CD line **(open: to confirm)**.
+- **Settings**: the registry key above (`\Settings` beneath it); the readme mentions video settings (mipmapping,
+  high-resolution textures) in the in-game menu (F1 to F12), effective at the next start.
+- **Saves**: `%s\data\~TempGame.tmp` suggests a `data` folder in the install **(open)**.
+- A screenshot key writes `c:\snapshot%05d.bmp` (to map into the user directory).
+
+## Data formats (only as far as the HLE needs them)
+
+- `clou2.wld` / `Sting.wld`: one file starting with `WRLD`, read by the game itself. Nothing in the HLE needs it.
+- The sounds: plain RIFF WAVE (PCM) files.
+- The videos: MPEG-1 system streams (`file`: "MPEG sequence, v1, system multiplex"); the codecs inside (video
+  and Layer II audio expected) **(open)**.
+- `.x` files through d3dxof: where they are (the world file, resources) **(open)**.
