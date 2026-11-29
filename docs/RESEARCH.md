@@ -119,6 +119,20 @@ German `Clou2.exe` V1.0d (the plain 2.x builds alike):
 - **Saves**: `%s\data\~TempGame.tmp` suggests a `data` folder in the install **(open)**.
 - A screenshot key writes `c:\snapshot%05d.bmp` (to map into the user directory).
 
+## Start-up (seen in runs)
+
+- MFC42's `DllMain`, then the game's CRT start-up and MFC's `WinMain`. MFC tries the localised resource DLL
+  `mfc42loc.dll` (absent, as on an English or German Windows without it) and loads advapi32, shell32 and the
+  others late through `GetProcAddress`, raising `0xC06D007F` when a function is missing.
+- The game reads `Software\neoSoftware\DerClou!2` (`InstallPath`, `CdPath`), checks its save folders
+  (`<install>\Savegame`, `...\CurrentPlans`) and reads `Data\dialogs_ger.txt`.
+- **DirectX version check**: the DirectX SDK's `GetDXVersion` way: DirectDraw, DirectInput, a DirectMusic object
+  (`CoCreateInstance(CLSID_DirectMusic)`, DirectX 6.1), DirectDraw 7, `LoadLibraryA("D3D8.DLL")`; too old a
+  version shows "Die auf Ihrem System installierte DirectX Version ist nicht ausreichend".
+- **CD check**: `_access("<CdPath>\..\DerClou!2.exe")`: the start program in the CD's root; without it "Die
+  "Der Clou!2" CD ist nicht eingelegt!". No volume label is checked (the cover CD's is `SCREENFUN_7_03`).
+- Then DirectDraw 7: the display mode 640×480×16 and the primary surface's attached surfaces.
+
 ## Data formats (only as far as the HLE needs them)
 
 - `clou2.wld` / `Sting.wld`: one file starting with `WRLD`, read by the game itself. Nothing in the HLE needs it.

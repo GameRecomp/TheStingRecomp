@@ -215,17 +215,21 @@ Binary treatment (German; the others in TARGETS):
 - [x] kernel32: the 84 missing for MFC, MSVCIRT and the game (`kernel32_mfc`: movable memory, TLS, critical
       sections, events, `WaitForMultipleObjects`, atoms, resources from the mapped images, INI files, file
       times, temporary files, `lstr*`); `LoadLibraryA` answers for msvcrt, shlwapi, shell32, d3d8, d3dxof
-- [ ] Next: user32 from `RegisterWindowMessageA` on (MFC's application start-up)
-- [ ] user32: **window classes and window procedures** (`RegisterClass`, `CreateWindowEx` calling the guest's
-      procedure with `WM_CREATE`, `WM_SIZE`, ...; `SendMessage` re-entrant, `CallWindowProc`, hooks for MFC's
-      `_AfxCbtFilterHook`), menus (`LoadMenuA`, `SetMenu`: the windowed mode's menu bar), timers, the cursor,
-      `MessageBoxA`
-- [ ] gdi32: DIB sections (the game's own 2D drawing), `StretchBlt`, fonts and `TextOutA` (rendered with
-      DejaVu Sans until a better match is chosen), pens, brushes, `Polygon`
-- [ ] advapi32: the registry in the user directory (`registry.txt`), the values M1 found as defaults
-- [ ] shell32 (`SHGetPathFromIDListA`, `SHBrowseForFolderA` as a refusal), shlwapi (six helpers)
-- [ ] The CD check (if any): the virtual drive with the disc's label and its audio tracks
-- [ ] DirectDraw 7 enumeration and device creation; Direct3D 8 created (`Direct3DCreate8`, adapter modes, caps)
+- [x] user32 as a window system (`user32`, `user32_ui`): classes, procedures, CBT hook, re-entrant
+      `SendMessage`, queue with timers and `WM_PAINT`, window longs, properties, menus, accelerators, dialogs,
+      scroll bars, `LoadString`, `wsprintf`
+- [x] gdi32 in software (`gdi`): DCs, DIB sections, compatible bitmaps, fills, lines, polygons, blits with
+      raster operations, text with DejaVu Sans
+- [x] advapi32 (the registry over `registry-install.txt` and the user's `registry.txt`), shlwapi, shell32,
+      winmm (mmio, mixer, multimedia timers), DirectSound by ordinal, MFC's late-loaded functions
+      (`mfcdelay`)
+- [x] The start runs through MFC's `WinMain`, the DirectX version check (DirectMusic object, `D3D8.DLL`), the
+      CD check (`<CdPath>\..\DerClou!2.exe`) to the display mode 640×480×16
+- [ ] Next (M5): `IDirectDrawSurface7::EnumAttachedSurfaces`, then Direct3D 8
+- [x] user32 window system, gdi32, advapi32, shell32, shlwapi (above)
+- [x] The CD check: the start program in the CD's root (`cd_dirs`)
+- [ ] DirectDraw 7 surfaces as the game uses them (attached surfaces first); Direct3D 8 created
+      (`Direct3DCreate8`, adapter modes, caps)
 
 ### M5 – Picture and input
 
