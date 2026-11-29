@@ -274,7 +274,8 @@ Binary treatment (German; the others in TARGETS):
       drawn over the frame; links and the wheel); seen with its pictures and followed by a link
 - [x] A soak: a new game, 8000 frames of clicks across the city, no trap
 - [x] French (`cd-fr`, its own V2.0j) and Hungarian (`cd-hu`, its V2.0h lifted) to their menus
-- [ ] Polish (InstallShield, an image without its audio tracks), Spanish (SecuROM, a 7z), Russian (RARs only)
+- [x] Spanish (`cd-es`): its data on the French V2.0j as the English (SecuROM), to its menu
+- [ ] Polish (InstallShield, an image without its audio tracks), Russian (InstallShield, the RARs' members)
 - [ ] Played through by hand
 
 ### M8 – Converter and platforms
