@@ -192,17 +192,9 @@ pub fn guess_audio_tracks(r: &mut dyn crate::ReadSeek, min_gap: u64) -> Result<V
     let mut spans: Vec<(u64, u64)> = starts.windows(2).map(|w| (w[0], w[1] - w[0])).collect();
     let last = *starts.last().expect("one");
     spans.push((last, total - last));
-    // Short pieces (under two seconds) join the next track.
-    let mut merged: Vec<(u64, u64)> = Vec::new();
-    let mut carry: Option<u64> = None;
-    for (s, n) in spans {
-        let s0 = carry.take().unwrap_or(s);
-        if n < 150 {
-            carry = Some(s0);
-            continue;
-        }
-        merged.push((s, n + (s - s0)));
-    }
+    // Short pieces (under two seconds: the data track's postgap, a click between tracks) are
+    // no tracks.
+    let merged: Vec<(u64, u64)> = spans.into_iter().filter(|&(_, n)| n >= 150).collect();
     Ok(merged
         .into_iter()
         .enumerate()
@@ -298,6 +290,9 @@ mod tests {
         for _ in 0..20 {
             img.extend(sector(1, false)); // a postgap, too short for a track
         }
+        for _ in 0..80 {
+            img.extend(sector(0, false));
+        }
         for _ in 0..200 {
             img.extend(sector(3, false)); // track 2
         }
@@ -309,8 +304,8 @@ mod tests {
         }
         let t = guess_audio_tracks(&mut std::io::Cursor::new(img), 60).unwrap();
         assert_eq!(t.len(), 2);
-        assert_eq!((t[0].track, t[0].start, t[0].sectors), (2, 30, 280));
-        assert_eq!((t[1].track, t[1].start, t[1].sectors), (3, 310, 300));
+        assert_eq!((t[0].track, t[0].start, t[0].sectors), (2, 110, 280));
+        assert_eq!((t[1].track, t[1].start, t[1].sectors), (3, 390, 300));
     }
 
     #[test]
