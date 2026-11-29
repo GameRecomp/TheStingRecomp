@@ -489,22 +489,7 @@ impl<'a, 'b> Emitter<'a, 'b> {
         self.b.ins().brif(u, unwinding, &[], go_on, &[]);
         self.b.switch_to_block(unwinding);
         let ebp = self.b.use_var(self.regs[5]);
-        let lo = self
-            .f
-            .insns
-            .iter()
-            .map(|i| i.addr)
-            .min()
-            .unwrap_or(self.f.addr);
-        let hi = self
-            .f
-            .insns
-            .iter()
-            .map(|i| i.addr + u32::from(i.len))
-            .max()
-            .unwrap_or(self.f.addr);
-        let mut ranges = vec![(lo, hi)];
-        ranges.extend(self.f.continuations.iter().map(|&c| (c, c + 1)));
+        let ranges = self.f.unwind_ranges();
         let done = self.b.create_block();
         for (lo, hi) in ranges {
             let lo = self.b.ins().iconst(types::I32, i64::from(lo as i32));

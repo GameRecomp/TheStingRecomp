@@ -203,6 +203,7 @@ mod tests {
             labels: vec![0x1000, 0x1008],
             except_block: false,
             continuations: Vec::new(),
+            frameless: false,
         };
         let dead = dead_settings(&f, |_| false, true);
         assert_eq!(dead[0], [true, true]);

@@ -565,6 +565,34 @@ pub struct Function {
     /// C++ catch blocks return); after a call, a frame takes the
     /// continuation over if it is one of these or inside its code.
     pub continuations: Vec<u32>,
+    /// The function sets up no frame of its own (no `mov ebp, esp`, no exception
+    /// frame): its `ebp` is its caller's, so it never takes a continuation over by
+    /// its code's span (an exception caught in the caller's frame would otherwise
+    /// continue in it).
+    pub frameless: bool,
+}
+
+impl Function {
+    /// Where an exception may continue in this function's frame, as address ranges for
+    /// rc_unwind_claim: the known continuations alone when there are any (a function's span
+    /// can reach far, over other functions' continuations); otherwise its code's span,
+    /// unless it has no frame of its own.
+    pub fn unwind_ranges(&self) -> Vec<(u32, u32)> {
+        if !self.continuations.is_empty() {
+            return self.continuations.iter().map(|&c| (c, c + 1)).collect();
+        }
+        if self.frameless {
+            return Vec::new();
+        }
+        let lo = self.insns.iter().map(|i| i.addr).min().unwrap_or(self.addr);
+        let hi = self
+            .insns
+            .iter()
+            .map(|i| i.addr + u32::from(i.len))
+            .max()
+            .unwrap_or(self.addr);
+        vec![(lo, hi)]
+    }
 }
 
 /// Make every call and jump to one of `hooks` (function entries) a transfer
@@ -745,5 +773,27 @@ mod tests {
                 )
             )
         );
+    }
+
+    #[test]
+    fn continuations_are_taken_by_list_span_or_not_at_all() {
+        let insn = |addr: u32| Insn {
+            addr,
+            len: 2,
+            text: String::new(),
+            stmts: vec![],
+            term: Term::Next,
+        };
+        let mut f = Function {
+            addr: 0x1000,
+            insns: vec![insn(0x1000), insn(0x1002)],
+            ..Default::default()
+        };
+        assert_eq!(f.unwind_ranges(), vec![(0x1000, 0x1004)]);
+        f.continuations = vec![0x9000];
+        assert_eq!(f.unwind_ranges(), vec![(0x9000, 0x9001)]);
+        f.continuations.clear();
+        f.frameless = true;
+        assert!(f.unwind_ranges().is_empty());
     }
 }

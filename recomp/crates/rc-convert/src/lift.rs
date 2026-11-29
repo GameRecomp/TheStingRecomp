@@ -205,10 +205,13 @@ pub fn continuations(l: &Loaded) -> BTreeMap<u32, u32> {
         }
         of_funcinfo.insert(fi, conts);
     }
-    // The functions that push a frame handler stub (mov eax, FuncInfo; jmp __CxxFrameHandler).
+    // The functions that set a frame handler stub (mov eax, FuncInfo; jmp __CxxFrameHandler) up:
+    // pushed (`push stub`), or handed to `_EH_prolog` (`mov eax, stub; call _EH_prolog`, as
+    // MFC does).
     for f in &l.map.functions {
         for &a in &f.body {
-            if img.byte(a) != Some(0x68) {
+            let handed = img.byte(a) == Some(0xb8) && img.byte(a + 5) == Some(0xe8);
+            if img.byte(a) != Some(0x68) && !handed {
                 continue;
             }
             let stub = d(a + 1);
@@ -223,6 +226,22 @@ pub fn continuations(l: &Loaded) -> BTreeMap<u32, u32> {
         }
     }
     out
+}
+
+/// Whether `f` sets up a frame of its own: `mov ebp, esp` (8b ec or 89 e5), or an exception
+/// frame (`push -1; push handler` of the SEH and C++ prologues, or `mov eax, stub; call
+/// _EH_prolog`).
+fn sets_frame(img: &Image, f: &rc_ir::Function) -> bool {
+    let b = |a: u32| img.byte(a).unwrap_or(0);
+    f.insns.iter().any(|i| {
+        let a = i.addr;
+        matches!((b(a), b(a + 1)), (0x8b, 0xec) | (0x89, 0xe5))
+            || (b(a) == 0x6a && b(a + 1) == 0xff && b(a + 2) == 0x68)
+            || (i.len == 5 && b(a) == 0xb8 && b(a + 5) == 0xe8 && {
+                let stub = img.dword(a + 1).unwrap_or(0);
+                img.byte(stub) == Some(0xb8) && img.byte(stub + 5) == Some(0xe9)
+            })
+    })
 }
 
 pub struct Lifted {
@@ -259,6 +278,7 @@ pub fn lift_map(l: &Loaded) -> Lifted {
             .filter(|(_, frame)| own.contains(frame))
             .map(|(c, _)| *c)
             .collect();
+        f.frameless = !f.except_block && !sets_frame(&l.image, f);
     }
     let mut traps: BTreeMap<String, u32> = BTreeMap::new();
     let mut instructions = 0;

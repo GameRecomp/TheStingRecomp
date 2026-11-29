@@ -487,16 +487,7 @@ impl<'a> Emitter<'a> {
     /// After a call: while an exception unwinds, return, after letting this frame take the
     /// continuation over if it is the one (as the other back ends).
     fn unwind_check(&mut self) {
-        let f = self.f;
-        let lo = f.insns.iter().map(|i| i.addr).min().unwrap_or(f.addr);
-        let hi = f
-            .insns
-            .iter()
-            .map(|i| i.addr + u32::from(i.len))
-            .max()
-            .unwrap_or(f.addr);
-        let mut ranges = vec![(lo, hi)];
-        ranges.extend(f.continuations.iter().map(|&c| (c, c + 1)));
+        let ranges = self.f.unwind_ranges();
         self.i()
             .local_get(L_C)
             .i32_load(mem(layout::UNWIND, 2))

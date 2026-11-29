@@ -453,6 +453,9 @@ impl Emitter<'_> {
         } else {
             "UNWIND_AT"
         };
+        if lo == hi && self.continuations.is_empty() {
+            return "if c.unwind != 0 { return; } ".to_string();
+        }
         format!("if c.unwind != 0 {{ unwind_claim(c, ebp, {lo:#x}, {hi:#x}, {at}); return; }} ")
     }
 
@@ -788,16 +791,13 @@ impl Emitter<'_> {
     }
 }
 
-/// The instruction span of `f` (where an exception may continue in its frame).
+/// The span of `f`'s code where an exception may continue in its frame (empty when it only
+/// takes its known continuations, or none: `Function::unwind_ranges`).
 fn unwind_range(f: &Function) -> (u32, u32) {
-    let lo = f.insns.iter().map(|i| i.addr).min().unwrap_or(f.addr);
-    let hi = f
-        .insns
-        .iter()
-        .map(|i| i.addr + u32::from(i.len))
-        .max()
-        .unwrap_or(f.addr);
-    (lo, hi)
+    if !f.continuations.is_empty() {
+        return (0, 0);
+    }
+    f.unwind_ranges().first().copied().unwrap_or((0, 0))
 }
 
 /// Block starts of `f`: its labels, its entry, and every target of a transfer inside it.
