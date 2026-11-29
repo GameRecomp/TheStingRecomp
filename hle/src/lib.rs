@@ -23,6 +23,7 @@
 //! (docs/PLAN.md).
 
 pub mod advapi32;
+pub mod amstream;
 pub mod codepage;
 pub mod com;
 pub mod crtfmt;
@@ -144,6 +145,7 @@ pub fn register_all() {
     ddraw::register();
     dinput::register();
     dmusic::register();
+    amstream::register();
     dsound::register();
     rc_runtime::dispatch::set_import_resolver(rc_runtime::imports::resolve);
 }
