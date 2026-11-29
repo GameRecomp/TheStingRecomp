@@ -108,12 +108,11 @@ German `Clou2.exe` V1.0d (the plain 2.x builds alike):
   `StrFormatByteSizeA`); ole32 3 (`CoInitialize`, `CoCreateInstance`, `CoUninitialize`); `DDRAW.dll`
   (`DirectDrawCreateEx`, `DirectDrawEnumerateExA`); `DINPUT.dll` (`DirectInputCreateA`); `DSOUND.dll` (ordinal
   1, `DirectSoundCreate`); `d3dxof.dll` (`DirectXFileCreate`).
-- **Direct3D 8** by `LoadLibraryA("D3D8.DLL")` and `GetProcAddress` (`Direct3DCreate8` expected); messages for
-  DirectDraw ("Couldn't QI DDraw2") and DirectInput loaded by name too. Which Direct3D 8 features it uses is
-  **(open)** (M2).
-- **Videos**: `\movies\movie%d.mpg` (ten names, six on the CD). `mciSendCommandA` and `MCI_NOTIFY` are there;
-  whether the videos go through MCI (`mpegvideo`) or DirectShow (`CoCreateInstance`) is **(open)**.
-- **Music**: the CD's audio tracks; through MCI `cdaudio` and the mixer's CD line **(open: to confirm)**.
+- `LoadLibraryA("D3D8.DLL")` is only the DirectX version check; the game **draws with Direct3D 7** through
+  DirectDraw 7 (seen in runs). Messages for DirectDraw ("Couldn't QI DDraw2") and DirectInput loaded by name.
+- **Videos**: `\movies\movie%d.mpg` (ten names, six on the CD), played through DirectShow's multimedia streams
+  (`IAMMultiMediaStream`, `CoCreateInstance`) into a DirectDraw surface; 352×264 pictures.
+- **Music**: the CD's audio tracks through MCI `cdaudio` (device type 516 opened on `D:\`) and the mixer's CD line.
 - **Settings**: the registry key above (`\Settings` beneath it); the readme mentions video settings (mipmapping,
   high-resolution textures) in the in-game menu (F1 to F12), effective at the next start.
 - **Saves**: `%s\data\~TempGame.tmp` suggests a `data` folder in the install **(open)**.
@@ -131,7 +130,13 @@ German `Clou2.exe` V1.0d (the plain 2.x builds alike):
   version shows "Die auf Ihrem System installierte DirectX Version ist nicht ausreichend".
 - **CD check**: `_access("<CdPath>\..\DerClou!2.exe")`: the start program in the CD's root; without it "Die
   "Der Clou!2" CD ist nicht eingelegt!". No volume label is checked (the cover CD's is `SCREENFUN_7_03`).
-- Then DirectDraw 7: the display mode 640×480×16 and the primary surface's attached surfaces.
+- Then DirectDraw 7: the display mode 640×480×16 and the primary surface's attached surfaces, Direct3D 7
+  (`IDirect3DDevice7`, state blocks, `ComputeSphereVisibility`), textures loaded by the game's own image
+  library (TIFF, `loadTif-imagelib v1.5`; 16 to 128 pixels, 24 and 32 bits), GDI text on DirectDraw surfaces.
+- The intro: `IAMMultiMediaStream` (DirectShow, `CLSID_AMMultiMediaStream`) opens `D:\Game\movies\movie0.mpg`;
+  without the class the game ends with "Es fehlen Systemkomponenten, die zum Abspielen der Filme benötigt
+  werden". The music: MCI `cdaudio` (device type 516) on `D:\`.
+- Headless, the game reaches its play screen: the HUD (compass, cash, rucksack) after a fade-in.
 
 ## Data formats (only as far as the HLE needs them)
 

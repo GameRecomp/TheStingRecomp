@@ -89,7 +89,7 @@ Status: ✅ done · 🔶 in progress · ⬜ not started
 | M3  | Lift and build | 🔶 | Every function lifts; no trap in reachable code; `rc-emit-rust` output compiles warning-free into `thesting`; difftests for every new instruction form (SSE, 3DNow! if used). |
 | M3c | C++ runtime | 🔶 | `rc-hle::msvcrt` covers the imports of the game, MFC42 and MSVCIRT; C++ exceptions thrown and caught across lifted code (tests with a hand-made guest program); MFC42 lifted, its `DllMain` and `AfxWinInit` run. |
 | M4  | Boots | 🔶 | MFC's `WinMain`: the application object, the main window (window classes, message maps through `AfxWndProc`), the registry read, the CD found, DirectDraw 7 enumerated, Direct3D 8 created. |
-| M5  | Picture and input | ⬜ | The main menu (2D over Direct3D 8) and the city map render in the Bevy window; a burglary scene in 3D (meshes from `.x`/the world file, textures, alpha, z, fog, lights); mouse and keyboard; windowed and full screen. |
+| M5  | Picture and input | 🔶 | The main menu (2D over Direct3D 8) and the city map render in the Bevy window; a burglary scene in 3D (meshes from `.x`/the world file, textures, alpha, z, fog, lights); mouse and keyboard; windowed and full screen. |
 | M6  | Sound, music and video | ⬜ | DirectSound buffers (the sounds), the music from the CD's audio tracks through MCI `cdaudio` (with the mixer's volume), the MPEG-1 intro and cut scenes through MCI `mpegvideo` (our own decoder), timers. |
 | M7  | In game | ⬜ | The German campaign can be played through: planning, the city, burglaries, the gang; saves load; English starts and plays a burglary; scripted soak runs without trap. |
 | M8  | Converter and platforms | ⬜ | `recomp convert` and the browser page download (or take) the medium of the chosen language and produce Windows, Linux, macOS, Android, iOS and browser builds; all start and reach the city. |
@@ -225,21 +225,19 @@ Binary treatment (German; the others in TARGETS):
       (`mfcdelay`)
 - [x] The start runs through MFC's `WinMain`, the DirectX version check (DirectMusic object, `D3D8.DLL`), the
       CD check (`<CdPath>\..\DerClou!2.exe`) to the display mode 640×480×16
-- [ ] Next (M5): `IDirectDrawSurface7::EnumAttachedSurfaces`, then Direct3D 8
+- [x] The game reaches its play screen headless: 300 frames without a trap, the HUD drawn (M5)
 - [x] user32 window system, gdi32, advapi32, shell32, shlwapi (above)
 - [x] The CD check: the start program in the CD's root (`cd_dirs`)
-- [ ] DirectDraw 7 surfaces as the game uses them (attached surfaces first); Direct3D 8 created
-      (`Direct3DCreate8`, adapter modes, caps)
+- [x] DirectDraw 7 surfaces as the game uses them (attached surfaces); `D3D8.DLL` only loaded by the version
+      check
 
 ### M5 – Picture and input
 
-- [ ] **`rc-hle::d3d8`**: `IDirect3D8` (adapters, modes, caps, `CreateDevice`), `IDirect3DDevice8` (present,
-      reset, render targets, depth, viewport, transforms, lights, materials, render and texture-stage states,
-      `DrawPrimitive`/`DrawIndexedPrimitive`/`...UP`), vertex and index buffers, textures and surfaces
-      (`LockRect`, mip levels, formats incl. DXT1-5 if used), `CopyRects`, the fixed-function vertex shader (FVF);
-      programmable vertex shaders only if the game uses them (**open**)
-- [ ] The transform and lighting on the CPU and the pixel pipeline on wgpu shared with TechnoMage's Direct3D 7
-      (`rc-platform::gpu`): the state model widened by Direct3D 8's states where they differ
+- [x] **The game renders with Direct3D 7** (`IDirect3DDevice7` through DirectDraw 7), not Direct3D 8: the
+      shared `d3d` module and GPU renderer draw it; added state blocks and `ComputeSphereVisibility`
+- [x] GDI on DirectDraw surfaces (`IDirectDrawSurface7::GetDC`: the game's text), the HUD seen in screenshots
+- [ ] The 3D world: the play screen shows the HUD over a grey picture (fog colour or nothing drawn:
+      **open**); a texture fails to load ("Cannot read TIFF header": the pointer is a black square)
 - [ ] `rc-hle::d3dxof`: `IDirectXFile`, `IDirectXFileEnumObject`, `IDirectXFileData` over text, binary and
       MSZIP-compressed `.x` files, the templates the game registers
 - [ ] DirectDraw 7 as far as the game uses it beside Direct3D 8 (enumeration only, or 2D surfaces: **open**)
@@ -253,9 +251,11 @@ Binary treatment (German; the others in TARGETS):
       timers (`timeSetEvent`: callbacks on a guest thread)
 - [ ] **MCI `cdaudio`**: open, set time format (TMSF), play from/to, stop, pause, status (mode, position, number of
       tracks), `MM_MCINOTIFY` to the window; the audio tracks streamed into the mixer
-- [ ] **MCI video** (or DirectShow, as M2 finds): an **MPEG-1 system stream** demuxer, an MPEG-1 video decoder and
-      an MPEG-1 Layer II audio decoder of our own (ISO/IEC 11172, MIT), frames into the window or the game's
-      surface, sound into the mixer
+- [x] The video API found: **DirectShow multimedia streaming** (`IAMMultiMediaStream` →
+      `IDirectDrawMediaStream` → `IDirectDrawStreamSample::Update` into a DirectDraw surface); `amstream` opens
+      the movies and reads their size (352×264), the first `Update` ends the stream (skipped)
+- [ ] **Videos**: an **MPEG-1 system stream** demuxer, video decoder and Layer II audio decoder of our own
+      (ISO/IEC 11172, MIT), frames into the sample's surface, sound into the mixer
 - [ ] Heard by ear on a machine with sound
 
 ### M7 – In game
@@ -373,8 +373,8 @@ Tracked with answers in [RESEARCH.md](RESEARCH.md):
 | 2026-11-29 | **German leads with the SCREENFUN 07/2003 cover CD** (archive.org `SF2003-07`): the only archived German full version, V1.0d, its executable plain (no SecuROM, no packer). |
 | 2026-11-29 | **English is the US retail CD's redump** (archive.org `sting-the-usa`, redump 107071), pinned by the zip's hash; the European English upload (`the-sting_202609`) is the same disc in another dump and is not targeted. Its SecuROM executable is not lifted; which executable runs the English data is research (Versions). |
 | 2026-11-29 | **MFC42.DLL and MSVCIRT.DLL are lifted** (shipped with the game, faithful, relocations make discovery exact); **MSVCRT.DLL is HLE** (not shipped; the C runtime is a narrow, well-documented API, and C++ exceptions belong to the runtime's SEH anyway); SHLWAPI is HLE (six helpers). |
-| 2026-11-29 | **Direct3D 8 as a new HLE module** on the shared fixed-function pixel pipeline of TechnoMage's Direct3D 7 (transform and lighting on the CPU, pixels on wgpu/WebGL2, the software rasterizer as reference). |
+| 2026-11-29 | ~~Direct3D 8 as a new HLE module~~ Superseded the same day: the game draws with **Direct3D 7** through DirectDraw 7 (`D3D8.DLL` is only loaded by its DirectX version check), so TechnoMage's Direct3D 7 layer and GPU renderer draw it; no `d3d8` module. |
 | 2026-11-29 | **CD audio from the archived images**: the audio tracks are read from the raw image by its cue sheet and played through an HLE MCI `cdaudio` from the virtual drive; nothing is converted to another format beyond PCM. |
-| 2026-11-29 | **Videos with our own MPEG-1 decoder** (MCI or DirectShow as M2 finds): no codec library in C, no system decoder. |
+| 2026-11-29 | **Videos with our own MPEG-1 decoder** behind an HLE of DirectShow's multimedia streams (`amstream`: what the game uses; MCI only plays the CD audio): no codec library in C, no system decoder. |
 | 2026-11-29 | **No RAR reader** (as TechnoMageRecomp): the Russian media are taken through archive.org's member download of their RARs; a medium only reachable inside a RAR waits. |
 | 2026-11-29 | The game's install root in the guest is `C:\GAME` and its executable's name a runtime setting (`rc_runtime::vfs::set_exe_name`), so the shared runtime no longer names a game. |
