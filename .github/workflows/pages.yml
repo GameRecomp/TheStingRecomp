@@ -1,0 +1,168 @@
+# SPDX-License-Identifier: MIT
+# The converter page on GitHub Pages (tools/build-web): the converter as WebAssembly and the
+# shell templates it fills, one per system (Windows and Linux on x86-64 and ARM64, macOS, Android,
+# iOS), built here without lifted code, each on a runner of its own machine.
+name: pages
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  RC_NO_GENERATED: "1"
+
+jobs:
+  shell:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Linux on the oldest Ubuntu runner: the binaries need the glibc they were built
+          # against or newer (docs/DEVELOPMENT.md, "Releases").
+          - os: ubuntu-22.04
+            system: linux
+            exe: ""
+          - os: windows-latest
+            system: windows
+            exe: ".exe"
+          - os: ubuntu-22.04-arm
+            system: linux-arm64
+            exe: ""
+          - os: windows-11-arm
+            system: windows-arm64
+            exe: ".exe"
+          # One app for Apple silicon and Intel Macs (a universal shell, see below).
+          - os: macos-latest
+            system: macos
+            exe: ""
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: dist
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: System libraries for the Bevy window (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev
+      - run: cargo build --profile dist -p thesting -p rc-cli
+      - name: Universal shell (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          rustup target add x86_64-apple-darwin
+          cargo build --profile dist -p thesting --target x86_64-apple-darwin
+          lipo -create -output target/dist/thesting-universal \
+            target/dist/thesting target/x86_64-apple-darwin/dist/thesting
+          mv target/dist/thesting-universal target/dist/thesting
+          # Apple silicon runs only signed code: ad hoc, as the linker signs a thin program.
+          codesign --force --sign - target/dist/thesting
+      - name: Template
+        shell: bash
+        run: |
+          mkdir -p build/templates
+          # Linux: the packages are AppImages, with the AppImage runtime of this machine.
+          appimage=()
+          if [ "${{ runner.os }}" = Linux ]; then
+            curl -fsSL -o target/appimage-runtime \
+              "https://github.com/AppImage/type2-runtime/releases/download/continuous/runtime-$(uname -m)"
+            appimage=(--runtime target/appimage-runtime --icon tools/icons/thesting.svg)
+          fi
+          target/dist/recomp${{ matrix.exe }} template --game thesting --system ${{ matrix.system }} \
+            --shell target/dist/thesting${{ matrix.exe }} "${appimage[@]}" \
+            -o build/templates/TheSting-${{ matrix.system }}.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: template-${{ matrix.system }}
+          path: build/templates
+  android:
+    # The Android shell (tools/build-android): the runner has the Android SDK (ANDROID_HOME) and
+    # NDK (ANDROID_NDK_LATEST_HOME).
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,x86_64-linux-android
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: android
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - run: tools/build-android build/TheSting-shell.apk
+      - run: cargo build --profile dist -p rc-cli
+      - name: Template
+        run: |
+          mkdir -p build/templates
+          target/dist/recomp template --game thesting --system android \
+            --shell build/TheSting-shell.apk -o build/templates/TheSting-android.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: template-android
+          path: build/templates
+  ios:
+    # The iOS shell (a program with the section the converter writes the game's code into,
+    # rc_convert::macho), built with Xcode's iOS SDK on the macOS runner.
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: ios
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - run: cargo build --profile dist -p thesting --target aarch64-apple-ios
+      - run: cargo build --profile dist -p rc-cli
+      - name: Template
+        run: |
+          mkdir -p build/templates
+          target/dist/recomp template --game thesting --system ios \
+            --shell target/aarch64-apple-ios/dist/thesting --icon tools/icons/thesting.svg \
+            -o build/templates/TheSting-ios.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: template-ios
+          path: build/templates
+  site:
+    needs: [shell, android, ios]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - run: cargo install wasm-bindgen-cli --version 0.2.130 --locked
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: template-*
+          merge-multiple: true
+          path: build/templates
+      - run: tools/build-web out/web build/templates
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: out/web
+  deploy:
+    needs: site
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

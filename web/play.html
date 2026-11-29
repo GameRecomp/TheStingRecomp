@@ -1,0 +1,37 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: MIT -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The Sting! Player</title>
+<meta name="description" content="Plays the game you converted, in this browser.">
+<link rel="icon" href="thesting.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css">
+</head>
+<body class="player idle">
+<div class="stage"><canvas id="canvas" width="640" height="480" tabindex="0" oncontextmenu="event.preventDefault()"></canvas></div>
+
+<div class="bar" id="bar">
+  <a id="back" href="./">Converter</a>
+  <span class="spacer"></span>
+  <span id="saved" class="saved"></span>
+  <label><input id="sharp" type="checkbox"> Sharp pixels</label>
+  <button id="fullscreen" type="button">Full screen</button>
+</div>
+
+<div class="overlay" id="overlay">
+  <section class="card">
+    <img class="game-icon" src="thesting.svg" alt="" width="64" height="64">
+    <h1 id="title">The Sting!</h1>
+    <p id="status">Looking for the game in this browser…</p>
+    <p id="error" class="error" role="alert" hidden></p>
+    <div class="actions" style="justify-content: center">
+      <button id="start" class="primary" type="button" hidden>Play</button>
+      <a id="convert" class="button" href="./" hidden>Convert the game first</a>
+    </div>
+  </section>
+</div>
+<script type="module" src="play.js"></script>
+</body>
+</html>

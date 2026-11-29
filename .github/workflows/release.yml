@@ -1,0 +1,148 @@
+# SPDX-License-Identifier: MIT
+# On a version tag: the converter for Linux and Windows, on x86-64 and ARM64, and macOS (recomp plus the game's
+# shell template for that system), as release assets, each built on a runner of its machine. The shell is built without lifted code; the converter adds the
+# user's game, compiled to native code with Cranelift, on the user's machine.
+name: release
+on:
+  push:
+    tags: ["v*"]
+
+env:
+  CARGO_TERM_COLOR: always
+  RC_NO_GENERATED: "1"
+
+jobs:
+  android:
+    # The Android shell's template, for every converter (`recomp convert --system android`).
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,x86_64-linux-android
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: android
+          save-if: false
+      - run: tools/build-android build/TheSting-shell.apk
+      - run: cargo build --profile dist -p rc-cli
+      - run: |
+          mkdir -p build/templates
+          target/dist/recomp template --game thesting --system android \
+            --shell build/TheSting-shell.apk -o build/templates/TheSting-android.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: template-android
+          path: build/templates
+  ios:
+    # The iOS shell's template (a program with the section the converter writes the game's code
+    # into), for every converter (`recomp convert --system ios`).
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: ios
+          save-if: false
+      - run: cargo build --profile dist -p thesting --target aarch64-apple-ios
+      - run: cargo build --profile dist -p rc-cli
+      - run: |
+          mkdir -p build/templates
+          target/dist/recomp template --game thesting --system ios \
+            --shell target/aarch64-apple-ios/dist/thesting --icon tools/icons/thesting.svg \
+            -o build/templates/TheSting-ios.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: template-ios
+          path: build/templates
+  converter:
+    needs: [android, ios]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Linux on the oldest Ubuntu runner: the binaries need the glibc they were built
+          # against or newer (docs/DEVELOPMENT.md, "Releases").
+          - os: ubuntu-22.04
+            system: linux
+            asset: linux-x86_64
+            exe: ""
+          - os: windows-latest
+            system: windows
+            asset: windows-x86_64
+            exe: ".exe"
+          - os: ubuntu-22.04-arm
+            system: linux-arm64
+            asset: linux-arm64
+            exe: ""
+          - os: windows-11-arm
+            system: windows-arm64
+            asset: windows-arm64
+            exe: ".exe"
+          # One app for Apple silicon and Intel Macs (a universal shell, see below); the converter
+          # itself for Apple silicon.
+          - os: macos-latest
+            system: macos
+            asset: macos-arm64
+            exe: ""
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: dist
+          save-if: false
+      - name: System libraries for the Bevy window (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev
+      - run: cargo build --profile dist -p thesting -p rc-cli
+      - name: Universal shell (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          rustup target add x86_64-apple-darwin
+          cargo build --profile dist -p thesting --target x86_64-apple-darwin
+          lipo -create -output target/dist/thesting-universal \
+            target/dist/thesting target/x86_64-apple-darwin/dist/thesting
+          mv target/dist/thesting-universal target/dist/thesting
+          # Apple silicon runs only signed code: ad hoc, as the linker signs a thin program.
+          codesign --force --sign - target/dist/thesting
+      - uses: actions/download-artifact@v4
+        with:
+          name: template-android
+          path: dist/templates
+      - uses: actions/download-artifact@v4
+        with:
+          name: template-ios
+          path: dist/templates
+      - name: Shell template
+        shell: bash
+        run: |
+          mkdir -p dist/templates
+          # Linux: the packages are AppImages, with the AppImage runtime of this machine.
+          appimage=()
+          if [ "${{ runner.os }}" = Linux ]; then
+            curl -fsSL -o target/appimage-runtime \
+              "https://github.com/AppImage/type2-runtime/releases/download/continuous/runtime-$(uname -m)"
+            appimage=(--runtime target/appimage-runtime --icon tools/icons/thesting.svg)
+          fi
+          target/dist/recomp${{ matrix.exe }} template --game thesting --system ${{ matrix.system }} \
+            --shell target/dist/thesting${{ matrix.exe }} "${appimage[@]}" \
+            -o dist/templates/TheSting-${{ matrix.system }}.zip
+          cp target/dist/recomp${{ matrix.exe }} dist/
+          cp README.md LICENSE dist/
+      - name: Package
+        shell: bash
+        run: |
+          cd dist
+          if command -v 7z > /dev/null; then
+            7z a ../TheStingRecomp-converter-${{ matrix.asset }}.zip .
+          else
+            zip -qr ../TheStingRecomp-converter-${{ matrix.asset }}.zip .
+          fi
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: TheStingRecomp-converter-${{ matrix.asset }}.zip
