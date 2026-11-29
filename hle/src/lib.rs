@@ -45,6 +45,7 @@ pub mod mixer;
 pub mod mss32;
 pub mod msvcrt;
 pub mod msvcrt_io;
+pub mod ole;
 pub mod profile;
 pub mod raster;
 pub mod shell;
@@ -52,6 +53,7 @@ pub mod small;
 pub mod upscale;
 pub mod user32;
 pub mod user32_ui;
+pub mod webbrowser;
 pub mod winmm;
 
 pub use rc_platform as platform;
@@ -88,7 +90,14 @@ fn on_input(i: rc_platform::Input) {
             });
         }
         Input::MouseMotion { dx, dy } => dinput::mouse_motion(dx, dy, 0),
-        Input::Wheel { dz } => dinput::mouse_motion(0, 0, dz),
+        Input::Wheel { dz } => {
+            // Over a WebBrowser control of ours it scrolls the page.
+            let (x, y) = user32::cursor();
+            let wp = u32::from(dz.clamp(-32768, 32767) as i16 as u16) << 16;
+            if !webbrowser::input(0x020a, wp, x, y) {
+                dinput::mouse_motion(0, 0, dz);
+            }
+        }
         Input::MouseButton { button, down } => {
             dinput::mouse_button(usize::from(button), down);
             let msg = match (button, down) {
@@ -147,6 +156,8 @@ pub fn register_all() {
     dinput::register();
     dmusic::register();
     amstream::register();
+    ole::register();
+    webbrowser::register();
     dsound::register();
     rc_runtime::dispatch::set_import_resolver(rc_runtime::imports::resolve);
 }

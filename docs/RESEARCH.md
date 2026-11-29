@@ -149,7 +149,10 @@ German `Clou2.exe` V1.0d (the plain 2.x builds alike):
 - At start the game creates a modeless dialog (resource 603) holding Internet Explorer's WebBrowser control
   (`{8856F961-340A-11D0-A96B-00C04FD705A2}`, `Shell.Explorer`): the tutorial (`Tutorial\Tutorial%d_1.htm`,
   `Index.htm` in the install). Without the control MFC's `DDX_Control` fails inside `UpdateData`, which reports
-  "An unsupported operation was attempted" and goes on without the tutorial **(open: a WebBrowser of ours)**.
+  "An unsupported operation was attempted" and goes on without the tutorial. MFC creates the control in
+  `CWnd::HandleInitDialog`, so WM_INITDIALOG must reach the window procedure MFC subclassed. The game shows the
+  window (at 326,33, 294×359, its own frame drawn around it) once the "?" symbol's animation ends after a click, and
+  while it is shown blits to the screen instead of flipping (GDI over DirectDraw).
 - One multimedia timer (`timeSetEvent(100, 100, …)`, periodic) from the start.
 
 ## Data formats (only as far as the HLE needs them)

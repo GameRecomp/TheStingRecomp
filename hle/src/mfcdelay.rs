@@ -58,7 +58,6 @@ answer! {
     CoDisconnectObject(2) = S_OK,
     CoRegisterClassObject(5) = E_NOTIMPL,
     CoRevokeClassObject(1) = S_OK,
-    CoGetClassObject(5) = 0x8004_0154, // REGDB_E_CLASSNOTREG
     CoTreatAsClass(2) = E_NOTIMPL,
     OleFlushClipboard(0) = S_OK,
     OleIsCurrentClipboard(1) = 1, // S_FALSE
@@ -144,7 +143,6 @@ pub fn register() {
             CoDisconnectObject,
             CoRegisterClassObject,
             CoRevokeClassObject,
-            CoGetClassObject,
             CoTreatAsClass,
             OleFlushClipboard,
             OleIsCurrentClipboard,

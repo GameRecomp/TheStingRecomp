@@ -978,9 +978,11 @@ pub(crate) fn overlays(
     surface_w: u32,
 ) -> Vec<rc_platform::overlay::OverlayImage> {
     let mut list = Vec::new();
+    let scale = w as f32 / surface_w.max(1) as f32;
     if let Some(f) = OVERLAY.get() {
-        f(m, &mut list, w, h, w as f32 / surface_w.max(1) as f32);
+        f(m, &mut list, w, h, scale);
     }
+    crate::webbrowser::overlays(&mut list, margin(), scale);
     list
 }
 
@@ -1040,6 +1042,9 @@ fn present_if_primary(c: &mut Cpu, id: u32) {
         crate::frame_done(c);
         return;
     }
+    // Pictures over the frame (a browser window of ours over a game that blits to the screen).
+    let mut rgba = rgba;
+    overlay(m, &mut rgba, s.width, s.height, s.width);
     rc_platform::submit_frame(s.width, s.height, rgba);
     apply_margin(c.mem());
     crate::frame_done(c);

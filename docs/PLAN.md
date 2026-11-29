@@ -269,7 +269,10 @@ Binary treatment (German; the others in TARGETS):
       directory; saved from a new game and loaded in a fresh run (scripted: F1, the menu, the slot, Enter)
 - [x] English: the English CD's data on the French CD's plain V2.0j (decision log), its loading text and fonts
       from the English executable's resources
-- [ ] The 2.x builds' tutorial: an HTML page in Internet Explorer's WebBrowser control (dialog 603, `Shell.Explorer`)
+- [x] The 2.x builds' tutorial: an HTML page in Internet Explorer's WebBrowser control (dialog 603,
+      `Shell.Explorer`), a WebBrowser of ours (`hle::webbrowser`: MFC's control containment, a small HTML layout,
+      drawn over the frame; links and the wheel); seen with its pictures and followed by a link
+- [x] A soak: a new game, 8000 frames of clicks across the city, no trap
 - [x] French (`cd-fr`, its own V2.0j) and Hungarian (`cd-hu`, its V2.0h lifted) to their menus
 - [ ] Polish (InstallShield, an image without its audio tracks), Spanish (SecuROM, a 7z), Russian (RARs only)
 - [ ] Played through by hand
@@ -389,3 +392,4 @@ Tracked with answers in [RESEARCH.md](RESEARCH.md):
 | 2026-11-29 | **English runs on the French CD's plain V2.0j** with the English CD's data: every 2.x build compiles its language in (the dialogue file's name, the loading text's bitmap), no plain English build is archived and the SecuROM one is not lifted. The manifest copies the English dialogue under the French name, keeps the English executable as a resource donor (its fonts are searched first) and maps the loading text (bitmap 621 → 599); the 2.x code is otherwise the same for every language. |
 | 2026-11-29 | **The videos are decoded by `rc-mpeg`**, a Rust port of pl_mpeg (MIT, Dominic Szablewski): one small, well-tested decoder for exactly what the CD holds (MPEG-1 program streams, MP2 sound). |
 | 2026-11-29 | **Exception continuations are taken by the frame that owns them only**: a function with known continuations takes exactly those, one without a frame of its own none, and only the rest fall back to their code's span (`rc_ir::Function::unwind_ranges`). MFC's frames are found through `_EH_prolog` too. The span alone let a frameless function of MFC, whose span reaches over a far chunk, take a continuation that was `CWnd::UpdateData`'s. |
+| 2026-11-29 | **The WebBrowser control is ours** (`hle::webbrowser`): the 2.x tutorial is plain HTML 3 (text, lists, tables as rows, rules, JPEG pictures, links), so a small layout of ours draws it over the frame where the control's window is, rather than a browser engine. JPEGs through `zune-jpeg` (pure Rust, MIT/Apache/Zlib). |

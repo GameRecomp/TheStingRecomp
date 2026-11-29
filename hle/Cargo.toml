@@ -21,6 +21,8 @@ rayon = "1"
 # Smooth fonts: the outline fonts rasterized (`glyphs`).
 ab_glyph = "0.2"
 ab_glyph_rasterizer = "0.1"
+# The 2.x tutorial's pictures (JPEG) in the WebBrowser of ours.
+zune-jpeg = { version = "0.4", default-features = false, features = ["std"] }
 
 [lints]
 workspace = true

@@ -55,6 +55,16 @@ pub fn register_class(clsid: [u8; 16], f: ComFactory) {
     CLASSES.lock().expect("com").push((clsid, f));
 }
 
+/// The constructor of a class an HLE module provides.
+pub fn class(clsid: [u8; 16]) -> Option<ComFactory> {
+    CLASSES
+        .lock()
+        .expect("com")
+        .iter()
+        .find(|x| x.0 == clsid)
+        .map(|x| x.1)
+}
+
 fn CoCreateInstance(c: &mut Cpu) {
     let m = c.mem();
     let (clsid_p, iid_p, out) = (c.arg(0), c.arg(3), c.arg(4));
