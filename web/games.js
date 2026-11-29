@@ -48,6 +48,10 @@ export const GAMES = {
       { code: 'pl', label: 'Polski', title: 'The Sting! Kariera Gangstera', file: 'The Sting!.nrg',
         url: `${IA}the-sting-pl/The%20Sting%21.nrg`, size: 526239146,
         sha256: '5ab76c36efb891f024d221da248c386207d90491a08fc338d087eda352d13dfd' },
+      // The image as archive.org serves it out of the item's RAR.
+      { code: 'ru', label: 'Русский', title: 'Ва-банк!', file: 'VABANK.bin',
+        url: `${IA}sting-iso-rus-va-bank/Sting_ISO_RUS%20%28Va-Bank%29.rar/Sting_ISO_RUS%2FVABANK.bin`, size: 843008544,
+        sha256: '17c231c7e576c0c5a5c5de24d309146edaefae66fed8ca17d573b848952968f8' },
       { code: 'hu', label: 'Magyar', title: 'A Nagy Balhé!', file: 'The Sting!.bin',
         url: `${IA}the-sting_202308/The%20Sting%21.bin`, size: 674076144,
         sha256: '52f603783ffda58f347f3b69d849734505b525e6e7e23d0231dbf05935fc8d6d' },

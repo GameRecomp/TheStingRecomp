@@ -277,7 +277,9 @@ Binary treatment (German; the others in TARGETS):
 - [x] Spanish (`cd-es`): its data on the French V2.0j as the English (SecuROM), to its menu
 - [x] Polish (`cd-pl`): a Nero image (read as a raw one), InstallShield 6, its executable copied from the CD
       (`from_cd`), its own MFC42 and MSVCIRT lifted; to its menu
-- [ ] Russian (InstallShield, the RARs' members from archive.org)
+- [x] Russian (`cd-ru`, Va-Bank!): the image taken from the RAR by archive.org's member download, an early
+      InstallShield 5 cabinet holding its header, its own V2.0k lifted
+- [ ] The unofficial Russian translations (7th Wolf, Triada, XXI vek): to check
 - [ ] Played through by hand
 
 ### M8 – Converter and platforms
@@ -405,3 +407,4 @@ Tracked with answers in [RESEARCH.md](RESEARCH.md):
 | 2026-11-29 | **The WebBrowser control is ours** (`hle::webbrowser`): the 2.x tutorial is plain HTML 3 (text, lists, tables as rows, rules, JPEG pictures, links), so a small layout of ours draws it over the frame where the control's window is, rather than a browser engine. JPEGs through `zune-jpeg` (pure Rust, MIT/Apache/Zlib). |
 | 2026-11-29 | **MFC42.DLL and MSVCIRT.DLL are lifted at bases of ours** (`base` in game.toml: 0x01000000 and 0x01100000, their relocations applied before lifting), for every target: their own bases (0x5f400000, 0x780a0000) are beyond the guest memory a browser gives (768 MiB), and one layout for all builds keeps the native, converted and browser code the same. A converted package names the base beside each DLL; the loaders map it there. |
 | 2026-11-29 | **Jumps between lifted functions are WebAssembly tail calls** (`return_call`, WebAssembly 3.0: Chrome 112, Firefox 121, Safari 18.2, Node 20): a loop whose blocks are separate functions (the game's decompressor) overflowed the browser's stack as ordinary calls. |
+| 2026-11-29 | **A medium inside an archive we do not read (RAR) is pinned as archive.org serves it on its own**: the item's member download (`…/file.rar/member`) gives the Russian CD's image as a plain file, pinned by its own hash; no RAR reader is written. |

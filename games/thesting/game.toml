@@ -215,6 +215,35 @@ media = [
   { file = "The Sting!.nrg", kind = "iso", size = 526239146, sha256 = "5ab76c36efb891f024d221da248c386207d90491a08fc338d087eda352d13dfd", url = "https://archive.org/download/the-sting-pl/The%20Sting%21.nrg" },
 ]
 
+[[variant]]
+id = "cd-ru"
+store = "cd"
+language = "ru"
+content = ["base"]
+notes = """Va-Bank! (Russian, V2.0k, linked 2001-08-06, published by Snowball/1C), as archived on \
+archive.org (item sting-iso-rus-va-bank): a RAR of the raw image of the MODE1/2352 data track and \
+eleven audio tracks with its cue sheet, of which archive.org serves the image on its own (the RAR's \
+member). An early InstallShield 5 cabinet holding its header (DATA1.CAB alone, each file one \
+DEFLATE stream); its executable VaBank.exe is plain and lifted itself. The CD check is the empty file \
+Vabank! in the disc's root; the registry key is Software\\neoSoftware\\DerClou!2."""
+cd_dirs = ["Game", "Vabank!"]
+cd_audio = [
+  { track = 2, start = 227341, sectors = 8545, lba = 227341 },
+  { track = 3, start = 235886, sectors = 19147, lba = 235886 },
+  { track = 4, start = 255033, sectors = 8786, lba = 255033 },
+  { track = 5, start = 263819, sectors = 11642, lba = 263819 },
+  { track = 6, start = 275461, sectors = 15756, lba = 275461 },
+  { track = 7, start = 291217, sectors = 13782, lba = 291217 },
+  { track = 8, start = 304999, sectors = 11218, lba = 304999 },
+  { track = 9, start = 316217, sectors = 9346, lba = 316217 },
+  { track = 10, start = 325563, sectors = 9808, lba = 325563 },
+  { track = 11, start = 335371, sectors = 10311, lba = 335371 },
+  { track = 12, start = 345682, sectors = 12740, lba = 345682 },
+]
+media = [
+  { file = "VABANK.bin", kind = "iso", size = 843008544, sha256 = "17c231c7e576c0c5a5c5de24d309146edaefae66fed8ca17d573b848952968f8", url = "https://archive.org/download/sting-iso-rus-va-bank/Sting_ISO_RUS%20%28Va-Bank%29.rar/Sting_ISO_RUS%2FVABANK.bin" },
+]
+
 # --- Binaries ---------------------------------------------------------------------------------
 
 [[binary]]
@@ -232,7 +261,7 @@ role = "library"
 treatment = "lift"
 size = 995383
 sha256 = "0bd4d2b2fab316e2b6167cba5029721eb5848087645ef44f2ccb09f1108383fd"
-variants = ["cd-de", "cd-en", "cd-fr", "cd-hu", "cd-es"]
+variants = ["cd-de", "cd-en", "cd-fr", "cd-hu", "cd-es", "cd-ru"]
 # Lifted at a base of ours (its relocations applied): its own, 0x5f400000, is beyond the guest
 # memory a browser gives (768 MiB); here it sits above the largest executable's image.
 base = 0x01000000
@@ -244,7 +273,7 @@ role = "library"
 treatment = "lift"
 size = 77878
 sha256 = "647f7534aaaedffa93534e4cb9b24bfcf91524828ff0364d88973be58139e255"
-variants = ["cd-de", "cd-en", "cd-fr", "cd-hu", "cd-es"]
+variants = ["cd-de", "cd-en", "cd-fr", "cd-hu", "cd-es", "cd-ru"]
 # As MFC42.DLL: its own base, 0x780a0000, is beyond a browser's guest memory.
 base = 0x01100000
 notes = "The old iostream library (6.00.8168.0), shipped in the installer. 14 imports (a log file)."
@@ -386,3 +415,17 @@ size = 114688
 sha256 = "0c139adb90e31f7d63407f198807bc312130db252d2eed93c59754fa902838df"
 variants = ["cd-pl"]
 notes = "The Polish CD's start program. Not the game."
+
+[[binary]]
+name = "VaBank.exe"
+role = "main"
+treatment = "lift"
+size = 11251712
+sha256 = "2b068f30745e19a9a53085a3eed22c6b2c6aa2ed4d61f8cf682054cb96b09197"
+variants = ["cd-ru"]
+notes = "The Russian CD's V2.0k, linked 2001-08-06, plain. MSVC 6, MFC 4.2, base 0x400000, no relocations; its registry key is Software\\neoSoftware\\DerClou!2."
+
+[binary.discover]
+# A window procedure stored into an object (`mov [edi+0x1d8], 0x5352b0`), which discovery's
+# trial decoding gives up on: its entry, as a root.
+seeds = [0x5352b0]

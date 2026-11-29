@@ -156,7 +156,7 @@ mod web {
     fn run() -> Result<i32, String> {
         let dir = Path::new("/game");
         // The executables of the releases (games/thesting/src/lib.rs, EXE_NAMES).
-        let names = ["Clou2.exe", "Sting.exe", "nagybalhe.exe"];
+        let names = ["Clou2.exe", "Sting.exe", "nagybalhe.exe", "VaBank.exe"];
         let (exe_name, exe_path) = names
             .iter()
             .find_map(|n| find(dir, n).map(|p| (*n, p)))
