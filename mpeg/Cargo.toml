@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: MIT
+[package]
+name = "rc-mpeg"
+description = "MPEG-1 video, MP2 audio and MPEG-PS demuxing in safe Rust: a port of pl_mpeg by Dominic Szablewski (MIT)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true

@@ -9,6 +9,7 @@ members = [
   "runtime/abi",
   "hle",
   "platform",
+  "mpeg",
   "games/thesting",
   "games/thesting-web",
   "games/thesting/lifted/shard*",
@@ -44,6 +45,7 @@ rc-runtime = { path = "runtime" }
 rc-abi = { path = "runtime/abi" }
 rc-hle = { path = "hle" }
 rc-platform = { path = "platform" }
+rc-mpeg = { path = "mpeg" }
 
 # The recompiler crates forbid unsafe code; the runtime and the platform layer, which need it
 # (guest memory, executable memory, the window), set their own lints.

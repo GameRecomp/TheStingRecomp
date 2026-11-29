@@ -4377,6 +4377,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "rc-mpeg"
+version = "0.1.0"
+
+[[package]]
 name = "rc-pe"
 version = "0.1.0"
 
