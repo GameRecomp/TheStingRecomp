@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: MIT
+[package]
+name = "rc-hle"
+description = "High-level emulation of the Windows, DirectX, MFC runtime and multimedia APIs the game imports"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[features]
+default = []
+# Direct3D on the GPU (rc-platform's wgpu renderer); the software rasterizer otherwise.
+gpu = ["rc-platform/gpu"]
+
+[dependencies]
+rc-runtime.workspace = true
+rc-platform.workspace = true
+rayon = "1"
+# Smooth fonts: the outline fonts rasterized (`glyphs`).
+ab_glyph = "0.2"
+ab_glyph_rasterizer = "0.1"
+
+[lints]
+workspace = true

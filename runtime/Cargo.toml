@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: MIT
+[package]
+name = "rc-runtime"
+description = "Guest memory, CPU state, x87, dispatch, PE loader, SEH, threads, clock and files for lifted Win32 programs"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+rc-abi.workspace = true
+rc-pe.workspace = true
+rc-unpack.workspace = true
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+undocumented_unsafe_blocks = "warn"
+
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
+memmap2 = "0.9"

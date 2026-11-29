@@ -1,0 +1,412 @@
+// SPDX-License-Identifier: MIT
+//! TheSting shell: finds the install (`--game-dir`, `$RC_GAME_DIR`), checks the executable
+//! against the lifted builds' hashes, maps it (restored from its UPX packing) into guest memory
+//! and runs its entry point on the runtime.
+//!
+//! `--check` lists the imports the HLE layer does not implement yet, without running the game.
+//!
+//! A library, so that Android can load it (`libthesting.so`, tools/build-android, entered at
+//! [`android_main`]); `src/main.rs` is the desktop program around [`main`].
+
+mod patches;
+
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+
+// The shards hold the lifted functions; naming them links them in.
+use thesting_shard_00 as _;
+use thesting_shard_01 as _;
+use thesting_shard_02 as _;
+use thesting_shard_03 as _;
+use thesting_shard_04 as _;
+use thesting_shard_05 as _;
+use thesting_shard_06 as _;
+use thesting_shard_07 as _;
+use thesting_shard_08 as _;
+use thesting_shard_09 as _;
+use thesting_shard_10 as _;
+use thesting_shard_11 as _;
+use thesting_shard_12 as _;
+use thesting_shard_13 as _;
+use thesting_shard_14 as _;
+use thesting_shard_15 as _;
+
+#[allow(clippy::all)]
+mod generated {
+    include!(concat!(env!("OUT_DIR"), "/generated.rs"));
+}
+
+/// The game's executable: the German release names it `Clou2.exe`, the others `Sting.exe`
+/// (docs/TARGETS.md).
+pub const EXE_NAMES: [&str; 2] = ["Clou2.exe", "Sting.exe"];
+
+/// The DLLs shipped with the game that are lifted (game.toml), mapped before the executable:
+/// MSVCIRT first, which MFC does not need, then MFC.
+pub const LIFTED_DLLS: [&str; 2] = ["MSVCIRT.DLL", "MFC42.DLL"];
+
+struct Args {
+    game_dir: Option<PathBuf>,
+    check: bool,
+    headless: bool,
+}
+
+fn args() -> Args {
+    let mut a = Args {
+        game_dir: std::env::var_os("RC_GAME_DIR").map(PathBuf::from),
+        check: false,
+        headless: std::env::var_os("RC_HEADLESS").is_some(),
+    };
+    let mut it = std::env::args().skip(1);
+    while let Some(x) = it.next() {
+        match x.as_str() {
+            "--game-dir" => a.game_dir = it.next().map(PathBuf::from),
+            "--check" => a.check = true,
+            "--headless" => a.headless = true,
+            _ => {}
+        }
+    }
+    a
+}
+
+/// The file in `dir` whose name matches `name` case-insensitively.
+fn find(dir: &Path, name: &str) -> Option<PathBuf> {
+    std::fs::read_dir(dir)
+        .ok()?
+        .filter_map(Result::ok)
+        .find_map(|e| {
+            e.file_name()
+                .to_string_lossy()
+                .eq_ignore_ascii_case(name)
+                .then(|| e.path())
+        })
+}
+
+fn sha256_hex(data: &[u8]) -> String {
+    use sha2::Digest;
+    sha2::Sha256::digest(data)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+#[cfg(rc_have_generated)]
+fn lifted() -> &'static [&'static rc_runtime::lifted::GeneratedBinary] {
+    generated::set::SET.binaries
+}
+
+#[cfg(not(rc_have_generated))]
+fn lifted() -> &'static [&'static rc_runtime::lifted::GeneratedBinary] {
+    &[]
+}
+
+/// A converter package's `data/`: beside this program, or on Android unpacked from the app's
+/// assets.
+fn data_dir() -> Option<PathBuf> {
+    #[cfg(all(target_os = "android", feature = "window"))]
+    return rc_platform::android::bundled_data();
+    #[cfg(not(all(target_os = "android", feature = "window")))]
+    std::env::current_exe()
+        .ok()?
+        .parent()
+        .map(|d| d.join("data"))
+}
+
+/// iOS runs only code the program was signed with: the converter writes the game's code into
+/// this section of the program (`rc_runtime::native::section_blob` has its layout), and a
+/// sideloading tool signs the program with it. Zeros in the shell: 32 MiB, page aligned
+/// (TheSting's code for ARM64 is about 9 MB).
+#[cfg(target_os = "ios")]
+#[repr(C, align(16384))]
+struct CodeSection([u8; 32 << 20]);
+
+#[cfg(target_os = "ios")]
+#[used]
+#[link_section = "__TEXT,__rcode,regular,pure_instructions"]
+static CODE_SECTION: CodeSection = CodeSection([0; 32 << 20]);
+
+/// The game's code the converter put into the program (iOS), if any.
+fn code_in_program(exe: &str) -> Option<&'static [u8]> {
+    #[cfg(target_os = "ios")]
+    {
+        // Read through a volatile pointer: the compiler sees zeros in the static, the program
+        // file holds what the converter wrote.
+        let section: &'static [u8] = {
+            let p = std::ptr::addr_of!(CODE_SECTION.0);
+            // SAFETY: the static lives for the program; reading it is all that happens.
+            unsafe { &*std::ptr::read_volatile(&p) }
+        };
+        rc_runtime::native::section_blob(section, exe)
+    }
+    #[cfg(not(target_os = "ios"))]
+    {
+        let _ = exe;
+        None
+    }
+}
+
+/// Where the lifted code comes from: compiled in (Rust) or a converter package's native blob.
+enum Code {
+    Rust(&'static rc_runtime::lifted::GeneratedBinary),
+    Native,
+}
+
+fn run(a: &Args) -> Result<ExitCode, String> {
+    // In a converter package the game's files are in data/game beside the program.
+    let packaged = data_dir().map(|d| d.join("game")).filter(|d| d.is_dir());
+    let Some(dir) = a.game_dir.clone().or(packaged) else {
+        return Err(
+            "usage: thesting --game-dir DIR [--check] [--headless] (see docs/DEVELOPMENT.md)"
+                .into(),
+        );
+    };
+    let dir = &dir;
+    let (exe_name, exe_path) = EXE_NAMES
+        .iter()
+        .find_map(|n| find(dir, n).map(|p| (*n, p)))
+        .ok_or_else(|| format!("{}: no {}", dir.display(), EXE_NAMES.join(" or ")))?;
+    let exe_lower = exe_name.to_ascii_lowercase();
+    let exe = std::fs::read(&exe_path).map_err(|e| format!("{}: {e}", exe_path.display()))?;
+    let sha = sha256_hex(&exe);
+    let code = match lifted().iter().find(|b| b.sha256 == sha) {
+        Some(b) => Code::Rust(b),
+        None if code_in_program(&exe_lower).is_some() => {
+            // An iOS package: the code in the program itself.
+            let blob = code_in_program(&exe_lower).expect("checked");
+            let l = rc_runtime::native::load_in_place(blob)
+                .map_err(|e| format!("the program's code: {e}"))?;
+            eprintln!(
+                "thesting: native code in the program, {} functions (modules {})",
+                l.functions,
+                l.modules.join(", ")
+            );
+            Code::Native
+        }
+        None => {
+            // A package: data/code-<target>-<exe>.bin beside the program.
+            let target =
+                rc_runtime::native::target_name().ok_or("no native code for this machine")?;
+            let blob_path = data_dir()
+                .map(|d| d.join(format!("code-{target}-{exe_lower}.bin")))
+                .filter(|p| p.is_file())
+                .ok_or_else(|| {
+                    format!(
+                        "{}: no lifted code for this build ({}): run `recomp lift`, or use a converter package",
+                        exe_path.display(),
+                        &sha[..16]
+                    )
+                })?;
+            let blob =
+                std::fs::read(&blob_path).map_err(|e| format!("{}: {e}", blob_path.display()))?;
+            let l = rc_runtime::native::load(&blob)
+                .map_err(|e| format!("{}: {e}", blob_path.display()))?;
+            eprintln!(
+                "thesting: native code, {} functions (modules {})",
+                l.functions,
+                l.modules.join(", ")
+            );
+            Code::Native
+        }
+    };
+    if let Code::Rust(build) = &code {
+        eprintln!(
+            "thesting: {} ({}), {} lifted functions",
+            build.name,
+            build.variant,
+            build.table.len()
+        );
+    }
+
+    rc_runtime::clock::init_from_env();
+    rc_runtime::vfs::init(dir, user_dir());
+    rc_runtime::vfs::set_exe_name(exe_name);
+    rc_hle::register_all();
+    patches::register();
+    if std::env::var("RC_TRACE").is_ok_and(|v| v.contains("imports")) {
+        rc_runtime::imports::set_trace(true);
+    }
+    let mem = rc_runtime::mem::GuestMemory::get(u64::from(rc_runtime::mem::GUEST_TOP)).mem();
+    // The lifted DLLs beside the executable first (MFC42.DLL, MSVCIRT.DLL): matched by hash (Rust), or the
+    // ones a native blob holds, at their preferred base.
+    let mut dlls = Vec::new();
+    let dll_names: Vec<(
+        String,
+        Option<u32>,
+        Option<&'static rc_runtime::lifted::GeneratedBinary>,
+    )> = match &code {
+        Code::Rust(_) => lifted()
+            .iter()
+            .filter(|b| !b.name.to_ascii_lowercase().ends_with(".exe"))
+            .map(|b| (b.name.to_string(), Some(b.base), Some(*b)))
+            .collect(),
+        Code::Native => LIFTED_DLLS
+            .iter()
+            .map(|n| (n.to_string(), None, None))
+            .collect(),
+    };
+    for (name, base, b) in dll_names {
+        let Some(path) = find(dir, &name) else {
+            continue;
+        };
+        let data = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+        if let Some(b) = b {
+            if sha256_hex(&data) != b.sha256 {
+                continue;
+            }
+        }
+        let m =
+            rc_runtime::process::map(mem, &name, &data, base, &[]).map_err(|e| e.to_string())?;
+        if let Some(b) = b {
+            rc_runtime::dispatch::add_lifted(b.table);
+        } else if !rc_runtime::dispatch::is_known(m.entry) {
+            continue; // the blob does not hold this DLL's code
+        }
+        rc_runtime::process::add_module(m.clone());
+        eprintln!("thesting: {name} at {:#010x}", m.base);
+        dlls.push(m);
+    }
+    let image = rc_runtime::process::image_of(&exe).map_err(|e| e.to_string())?;
+    let module =
+        rc_runtime::process::map(mem, exe_name, &image, None, &dlls).map_err(|e| e.to_string())?;
+    rc_runtime::vm::set_floor(module.base + module.size);
+    rc_hle::kernel32::set_image_base(module.base);
+    rc_runtime::process::add_module(module.clone());
+    if let Code::Rust(build) = &code {
+        rc_runtime::dispatch::add_lifted(build.table);
+    }
+
+    if a.check {
+        let missing = rc_runtime::imports::missing();
+        for m in &missing {
+            println!("missing {m}");
+        }
+        println!("{} imports not implemented", missing.len());
+        return Ok(if missing.is_empty() {
+            ExitCode::SUCCESS
+        } else {
+            ExitCode::from(1)
+        });
+    }
+
+    rc_runtime::threads::init_main();
+    let mut cpu = rc_runtime::Cpu::new(mem);
+    rc_runtime::process::main_thread(&mut cpu, module.base);
+    // DllMain(module, DLL_PROCESS_ATTACH, 0) of each lifted DLL, before the program starts.
+    for d in &dlls {
+        let ok = rc_runtime::dispatch::call_guest(&mut cpu, d.entry, &[d.base, 1, 0]);
+        if ok == 0 {
+            return Err(format!("{} did not initialise", d.name));
+        }
+    }
+    rc_runtime::dispatch::dispatch(&mut cpu, module.entry);
+    Ok(ExitCode::from(cpu.r[rc_runtime::cpu::EAX] as u8))
+}
+
+/// Where the game's settings and saves go: `$XDG_DATA_HOME/thestingrecomp` or the
+/// platform's equivalent.
+fn user_dir() -> Option<PathBuf> {
+    #[cfg(all(target_os = "android", feature = "window"))]
+    let app = rc_platform::android::internal_dir();
+    #[cfg(not(all(target_os = "android", feature = "window")))]
+    let app: Option<PathBuf> = None;
+    // iOS: the app's Documents (its container's only place to keep files that the Files app
+    // shows).
+    let app = app.or_else(|| {
+        cfg!(target_os = "ios")
+            .then(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join("Documents")))
+            .flatten()
+    });
+    let base = std::env::var_os("RC_USER_DIR")
+        .map(PathBuf::from)
+        .or(app)
+        .or_else(|| {
+            if cfg!(windows) {
+                std::env::var_os("APPDATA").map(PathBuf::from)
+            } else {
+                std::env::var_os("XDG_DATA_HOME")
+                    .map(PathBuf::from)
+                    .or_else(|| {
+                        std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/share"))
+                    })
+            }
+        })?;
+    let d = base.join("thestingrecomp");
+    std::fs::create_dir_all(&d).ok()?;
+    Some(d)
+}
+
+/// A panic (on any thread: the game's, the window's, the renderer's) also goes to `crash.log`
+/// in the user directory, with a backtrace: started from a desktop, stderr is lost.
+fn crash_log() {
+    let previous = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        previous(info);
+        let Some(dir) = user_dir() else {
+            return;
+        };
+        let thread = std::thread::current();
+        let text = format!(
+            "TheStingRecomp {} ({} {}), thread {}:\n{info}\n\n{}\n",
+            env!("CARGO_PKG_VERSION"),
+            std::env::consts::OS,
+            std::env::consts::ARCH,
+            thread.name().unwrap_or("?"),
+            std::backtrace::Backtrace::force_capture(),
+        );
+        if std::fs::write(dir.join("crash.log"), text).is_ok() {
+            eprintln!("thesting: written to {}", dir.join("crash.log").display());
+        }
+    }));
+}
+
+/// The settings' `renderer` line (`patches::RENDERER`), read before the window opens: the game
+/// reads its settings later, when it runs.
+fn renderer_setting() {
+    let Some(path) = user_dir().map(|d| d.join(patches::SETTINGS)) else {
+        return;
+    };
+    let text = std::fs::read_to_string(path).unwrap_or_default();
+    for line in text.lines() {
+        if let Some((k, v)) = line.split_once('=') {
+            if k.trim() == patches::RENDERER {
+                rc_platform::render::set_opengl(v.trim() == "opengl");
+            }
+        }
+    }
+}
+
+/// The program: the game in a window (or headless, see [`Args`]).
+pub fn main() -> ExitCode {
+    crash_log();
+    renderer_setting();
+    let a = args();
+    #[cfg(feature = "window")]
+    if !a.headless && !a.check {
+        let a = Args {
+            game_dir: a.game_dir.clone(),
+            check: false,
+            headless: false,
+        };
+        rc_platform::bevy_app::run("TheSting", move || {
+            if let Err(e) = run(&a) {
+                eprintln!("thesting: {e}");
+                std::process::exit(2);
+            }
+        });
+    }
+    match run(&a) {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("thesting: {e}");
+            ExitCode::from(2)
+        }
+    }
+}
+
+/// Android's entry (NativeActivity, `android.app.lib_name` = thesting): the app handle for
+/// Bevy, then the program as on the desktop.
+#[cfg(all(target_os = "android", feature = "window"))]
+#[unsafe(no_mangle)]
+pub fn android_main(app: rc_platform::android::android_activity::AndroidApp) {
+    rc_platform::android::init(app);
+    let _ = main();
+}

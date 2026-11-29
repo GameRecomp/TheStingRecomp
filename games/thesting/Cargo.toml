@@ -1,0 +1,55 @@
+# SPDX-License-Identifier: MIT
+[package]
+name = "thesting"
+description = "The Sting shell: links the lifted code, the runtime and the HLE layer into one program"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[features]
+default = ["window", "gpu"]
+# Direct3D on the GPU (wgpu); without it the software rasterizer draws.
+gpu = ["rc-hle/gpu"]
+# The Bevy window (without it the program runs headless, as with --headless).
+window = ["rc-platform/bevy"]
+
+# The shell. tools/build-android builds it as a cdylib (`cargo rustc --crate-type cdylib`).
+[lib]
+name = "thesting"
+path = "src/lib.rs"
+
+[[bin]]
+name = "thesting"
+path = "src/main.rs"
+
+[dependencies]
+rc-runtime.workspace = true
+rc-abi.workspace = true
+rc-hle.workspace = true
+rc-platform.workspace = true
+sha2.workspace = true
+thesting-shard-00 = { path = "lifted/shard00" }
+thesting-shard-01 = { path = "lifted/shard01" }
+thesting-shard-02 = { path = "lifted/shard02" }
+thesting-shard-03 = { path = "lifted/shard03" }
+thesting-shard-04 = { path = "lifted/shard04" }
+thesting-shard-05 = { path = "lifted/shard05" }
+thesting-shard-06 = { path = "lifted/shard06" }
+thesting-shard-07 = { path = "lifted/shard07" }
+thesting-shard-08 = { path = "lifted/shard08" }
+thesting-shard-09 = { path = "lifted/shard09" }
+thesting-shard-10 = { path = "lifted/shard10" }
+thesting-shard-11 = { path = "lifted/shard11" }
+thesting-shard-12 = { path = "lifted/shard12" }
+thesting-shard-13 = { path = "lifted/shard13" }
+thesting-shard-14 = { path = "lifted/shard14" }
+thesting-shard-15 = { path = "lifted/shard15" }
+
+[build-dependencies]
+rc-manifest.workspace = true
+
+# The generated dispatch tables declare the shards' functions in unsafe extern blocks.
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
