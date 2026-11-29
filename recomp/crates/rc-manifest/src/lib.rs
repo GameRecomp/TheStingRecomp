@@ -88,6 +88,10 @@ pub struct Variant {
     /// the name the French build loads).
     #[serde(default)]
     pub copies: Vec<CopyFile>,
+    /// Files the installer copies from the CD itself rather than holding them (the Polish CD's
+    /// InstallShield script copies `Setup/Sting.exe`): taken from the CD image into the install.
+    #[serde(default)]
+    pub from_cd: Vec<CopyFile>,
     /// Resources of the executable read under another id (the French build's French loading
     /// text, bitmap 621, as the English one, 599): written to `resource-map.txt` in the install.
     #[serde(default)]
@@ -184,7 +188,8 @@ pub enum MediaKind {
     /// An external data slice of the Inno Setup installer in the same variant
     /// (`setup_….exe` keeps the headers, `setup_…-1.bin` the file data).
     Slice,
-    /// ISO 9660 CD image, cooked (`.iso`) or raw (`.bin` with 2352-byte sectors).
+    /// ISO 9660 CD image, cooked (`.iso`), raw (`.bin` with 2352-byte sectors) or a Nero image
+    /// (`.nrg`).
     Iso,
     /// Zip archive of an installed copy (the original directory layout, uncompressed or deflated).
     Zip,

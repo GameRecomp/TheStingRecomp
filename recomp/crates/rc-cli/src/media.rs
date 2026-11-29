@@ -297,6 +297,25 @@ pub fn cue(sheet: &Path, image: &Path) -> Result<ExitCode, String> {
 
 /// `recomp tracks`: the audio tracks of a raw image without a cue sheet, as `cd_audio` lines.
 pub fn tracks(medium: &Path) -> Result<ExitCode, String> {
+    // A Nero image lists its tracks: they are taken as it lists them, in the sectors of the raw
+    // image it reads as.
+    {
+        let mut f = std::io::BufReader::new(
+            fs::File::open(medium).map_err(|e| format!("{}: {e}", medium.display()))?,
+        );
+        if let Some(t) = rc_media::nrg::tracks(&mut f) {
+            let raw = rc_media::nrg::Nrg::new(f, &t).map_err(|e| e.to_string())?;
+            println!("# from the Nero image's track list (recomp tracks)");
+            println!("cd_audio = [");
+            for (n, start, sectors) in raw.audio_tracks(&t) {
+                println!(
+                    "  {{ track = {n}, start = {start}, sectors = {sectors}, lba = {start} }},"
+                );
+            }
+            println!("]");
+            return Ok(ExitCode::SUCCESS);
+        }
+    }
     let mut r = rc_media::cd_reader(medium).map_err(|e| format!("{}: {e}", medium.display()))?;
     let audio = rc_media::cue::guess_audio_tracks(&mut *r, 60)
         .map_err(|e| format!("{}: {e}", medium.display()))?;
@@ -387,6 +406,25 @@ fn copy_cd_dirs(media: &Path, dest: &Path, dirs: &[String]) -> Result<(), String
         dirs.join(", "),
         dest.display()
     );
+    Ok(())
+}
+
+/// Files an installer copies from the CD itself (the variant's `from_cd`), into the install.
+fn copy_from_cd(media: &Path, dest: &Path, files: &[rc_manifest::CopyFile]) -> Result<(), String> {
+    let r = rc_media::cd_reader(media).map_err(|e| format!("{}: {e}", media.display()))?;
+    let mut iso = rc_media::open_cd_files(r).map_err(|e| format!("{}: {e}", media.display()))?;
+    for c in files {
+        let i = iso
+            .find(&c.from)
+            .ok_or_else(|| format!("{}: not on the CD", c.from))?;
+        let data = iso.read_entry(i).map_err(|e| format!("{}: {e}", c.from))?;
+        let to = dest.join(rc_media::safe_relative(&c.to).map_err(|e| e.to_string())?);
+        if let Some(d) = to.parent() {
+            fs::create_dir_all(d).map_err(|e| format!("{}: {e}", d.display()))?;
+        }
+        fs::write(&to, data).map_err(|e| format!("{}: {e}", to.display()))?;
+        println!("{} from the CD → {}", c.from, c.to);
+    }
     Ok(())
 }
 
@@ -492,6 +530,9 @@ pub fn extract(
             }
             if !var.cd_dirs.is_empty() {
                 copy_cd_dirs(media, &dest.join("cd"), &var.cd_dirs)?;
+            }
+            if !var.from_cd.is_empty() {
+                copy_from_cd(media, &dest, &var.from_cd)?;
             }
         }
     }

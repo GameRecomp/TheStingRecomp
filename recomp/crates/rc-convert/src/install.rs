@@ -33,6 +33,8 @@ pub struct Install {
     supplements: Vec<(Box<dyn Archive>, Vec<String>)>,
     /// The CD's own files ([`Install::add_cd`]): the folders the game reads from the disc.
     cd: Option<(rc_media::iso::Iso, Vec<String>, String)>,
+    /// Files the installer copies from the CD (the variant's `from_cd`): where they go, their bytes.
+    from_cd: Vec<(String, Vec<u8>)>,
 }
 
 /// Prefixes every path (the CD's files go to `cd/`).
@@ -142,6 +144,7 @@ impl Install {
             registry,
             supplements: Vec::new(),
             cd: None,
+            from_cd: Vec::new(),
         })
     }
 
@@ -252,16 +255,63 @@ impl Install {
     /// The CD image itself (the medium again, read as ISO 9660): the folders the game reads from
     /// its disc (`cd_dirs`) go to `cd/`, with the disc's label.
     pub fn add_cd(&mut self, reader: Box<dyn ReadSeek>) -> Result<(), Error> {
+        let wanted: Vec<rc_manifest::CopyFile> = self
+            .manifest
+            .variants
+            .iter()
+            .flat_map(|v| v.from_cd.iter().cloned())
+            .collect();
+        let has_dirs = self.variant_entry().is_some_and(|v| !v.cd_dirs.is_empty());
+        if wanted.is_empty() && !has_dirs {
+            return Ok(());
+        }
+        let mut iso = rc_media::open_cd_files(reader).map_err(|e| e.to_string())?;
+        // Files an installer copies from the CD (any variant's: the executable among them tells
+        // which variant this is, the installer's own files did not).
+        if !wanted.is_empty() {
+            let names: std::collections::BTreeSet<String> = self
+                .manifest
+                .binaries
+                .iter()
+                .map(|b| b.name.to_ascii_lowercase())
+                .collect();
+            for c in &wanted {
+                let Some(i) = iso.find(&c.from) else {
+                    continue;
+                };
+                let data = iso.read_entry(i).map_err(|e| e.to_string())?;
+                let name =
+                    c.to.rsplit('/')
+                        .next()
+                        .unwrap_or(&c.to)
+                        .to_ascii_lowercase();
+                if names.contains(&name) {
+                    self.binaries.insert(name, data.clone());
+                }
+                self.from_cd.push((c.to.clone(), data));
+            }
+            let binaries = &self.binaries;
+            if let Some((_, v)) =
+                crate::lift::identify(std::slice::from_ref(&self.manifest), &mut |n| {
+                    binaries.get(&n.to_ascii_lowercase()).cloned()
+                })
+            {
+                self.variant = v;
+            }
+            let mine: Vec<String> = self
+                .variant_entry()
+                .map(|v| v.from_cd.iter().map(|c| c.to.clone()).collect())
+                .unwrap_or_default();
+            self.from_cd.retain(|(to, _)| mine.contains(to));
+        }
         let dirs = self
             .variant_entry()
             .map(|v| v.cd_dirs.clone())
             .unwrap_or_default();
-        if dirs.is_empty() {
-            return Ok(());
+        if !dirs.is_empty() {
+            let label = iso.volume_id().to_string();
+            self.cd = Some((iso, dirs, label));
         }
-        let iso = rc_media::open_cd_files(reader).map_err(|e| e.to_string())?;
-        let label = iso.volume_id().to_string();
-        self.cd = Some((iso, dirs, label));
         Ok(())
     }
 
@@ -351,6 +401,9 @@ impl Install {
         for (_, to, size) in self.renamed() {
             files.push((to, size));
         }
+        for (to, data) in &self.from_cd {
+            files.push((to.clone(), data.len() as u64));
+        }
         if let Some(map) = self.resource_map() {
             files.push((RESOURCE_MAP_FILE.into(), map.len() as u64));
         }
@@ -428,6 +481,11 @@ impl Install {
             sink.begin("cd/volume-label.txt", text.len() as u64)
                 .map_err(err)?;
             sink.write(text.as_bytes()).map_err(err)?;
+            sink.end().map_err(err)?;
+        }
+        for (to, data) in &self.from_cd {
+            sink.begin(to, data.len() as u64).map_err(err)?;
+            sink.write(data).map_err(err)?;
             sink.end().map_err(err)?;
         }
         for (from, to, _) in self.renamed() {

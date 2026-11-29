@@ -26,6 +26,7 @@ pub mod iso;
 pub mod lzma;
 pub mod md5;
 pub mod msi;
+pub mod nrg;
 pub mod nsis;
 pub mod packed;
 pub mod rawcd;
@@ -534,13 +535,14 @@ pub fn unpack_path(path: &Path) -> Result<Option<packed::Image>> {
 pub fn cd_reader(path: &Path) -> Result<Box<dyn ReadSeek>> {
     Ok(match unpack_path(path)? {
         Some(image) => Box::new(image.reader()),
-        None => Box::new(io::BufReader::new(fs::File::open(path)?)),
+        None => nrg::as_raw(Box::new(io::BufReader::new(fs::File::open(path)?)))?,
     })
 }
 
 /// The files on a CD image themselves (cooked ISO 9660 or raw 2352-byte sectors), not the
 /// installer on it: for games that read part of their data from the disc at run time.
-pub fn open_cd_files(mut r: Box<dyn ReadSeek>) -> Result<iso::Iso> {
+pub fn open_cd_files(r: Box<dyn ReadSeek>) -> Result<iso::Iso> {
+    let mut r = nrg::as_raw(r)?;
     if let Some(offset) = rawcd::detect(&mut r) {
         return iso::Iso::from_reader(Box::new(rawcd::RawCd::new(r, offset)?));
     }
@@ -591,6 +593,8 @@ pub fn open_readers(
         return open_installer(r, slices);
     }
     if slices.is_empty() {
+        // A Nero image, read as a raw one.
+        let mut r = nrg::as_raw(r)?;
         if let Some(offset) = rawcd::detect(&mut r) {
             return open_cd(Box::new(rawcd::RawCd::new(r, offset)?));
         }
