@@ -265,7 +265,8 @@ Binary treatment (German; the others in TARGETS):
 
 - [ ] A new game in German: the intro, the tutorial, the city, the first burglary
 - [ ] Scripted runs (`RC_INPUT`, `RC_FRAMES`, `RC_SCREENSHOT`, the virtual clock) and a soak without trap
-- [ ] Saves and loads (`data\` in the install, written to the user directory)
+- [x] Saves and loads: `Savegame\gameNNN.gam` and `gameNNN_plans\` (and `data\~TempGame.tmp`) in the user
+      directory; saved from a new game and loaded in a fresh run (scripted: F1, the menu, the slot, Enter)
 - [x] English: the English CD's data on the French CD's plain V2.0j (decision log), its loading text and fonts
       from the English executable's resources
 - [ ] The 2.x builds' tutorial: an HTML page in Internet Explorer's WebBrowser control (dialog 603, `Shell.Explorer`)
