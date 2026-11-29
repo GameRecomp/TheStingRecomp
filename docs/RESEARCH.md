@@ -138,6 +138,20 @@ German `Clou2.exe` V1.0d (the plain 2.x builds alike):
   werden". The music: MCI `cdaudio` (device type 516) on `D:\`.
 - Headless, the game reaches its play screen: the HUD (compass, cash, rucksack) after a fade-in.
 
+### The 2.x builds (seen in runs of the French V2.0j)
+
+- The same start-up with `Software\neoSoftware\TheSting!` and the CD check on `TheSting!.exe`. The language is
+  compiled in: `\data\dialogs_<lang>.txt` chosen from a table by a build constant, and the loading screen's text
+  is a bitmap per language (593 German, 599 English, 612 Polish, 614 Hungarian, 618 Spanish, 620 Italian,
+  621 French; every 2.x build carries all of them, and the publishers' logos).
+- The English executable differs from the French one in its resources only where the language shows: four font
+  images (`IMAGES` 547–550: accented letters) and the version resource.
+- At start the game creates a modeless dialog (resource 603) holding Internet Explorer's WebBrowser control
+  (`{8856F961-340A-11D0-A96B-00C04FD705A2}`, `Shell.Explorer`): the tutorial (`Tutorial\Tutorial%d_1.htm`,
+  `Index.htm` in the install). Without the control MFC's `DDX_Control` fails inside `UpdateData`, which reports
+  "An unsupported operation was attempted" and goes on without the tutorial **(open: a WebBrowser of ours)**.
+- One multimedia timer (`timeSetEvent(100, 100, …)`, periodic) from the start.
+
 ## Data formats (only as far as the HLE needs them)
 
 - `clou2.wld` / `Sting.wld`: one file starting with `WRLD`, read by the game itself. Nothing in the HLE needs it.

@@ -26,6 +26,14 @@ export const GAMES = {
       { code: 'de', label: 'Deutsch', title: 'Der Clou! 2', file: '2003-07.BIN',
         url: `${IA}SF2003-07/2003-07.BIN`, size: 816520320,
         sha256: '42bc24faf07eea390915592d962cdb8ad35e7a86b4d5e55cab93536a27f77ea3' },
+      // The English data runs on the French CD's plain executable (games/thesting/game.toml).
+      { code: 'en', flag: 'gb', label: 'English', title: 'The Sting!', file: 'TheSting!.bin',
+        url: `${IA}the-sting_202609/TheSting%21.bin`, size: 715104432,
+        sha256: 'e8e68b0ff4f9822f7b06dce81ea5bb62846c81237a4871920e47d3190380b29d',
+        supplements: [
+          { file: 'TheSting!.zip', size: 601949216, url: `${IA}the-sting_202510/TheSting%21.zip`,
+            sha256: '6ee3896aced4f4c2440788819274488cc7e02141208252829c5ca28f18cc4043' },
+        ] },
     ],
   },
 };

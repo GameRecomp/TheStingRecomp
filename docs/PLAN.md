@@ -246,16 +246,19 @@ Binary treatment (German; the others in TARGETS):
 
 ### M6 – Sound, music and video
 
-- [ ] DirectSound buffers (static and streaming), volume, pan, frequency; 3D buffers if used
-- [ ] winmm: `waveOut` if used, mmio (the WAV reader), the **mixer** API (the CD's volume line), multimedia
-      timers (`timeSetEvent`: callbacks on a guest thread)
-- [ ] **MCI `cdaudio`**: open, set time format (TMSF), play from/to, stop, pause, status (mode, position, number of
-      tracks), `MM_MCINOTIFY` to the window; the audio tracks streamed into the mixer
+- [x] DirectSound buffers (static and streaming), volume, pan, frequency, duplicates; no 3D buffers used
+- [x] winmm: mmio (the WAV reader), the **mixer** API (the CD's volume line), multimedia timers (`timeSetEvent`:
+      callbacks on a guest thread of their own, as on Windows); no `waveOut`
+- [x] **MCI `cdaudio`**: open, set time format (TMSF), play from/to, stop, pause, status (mode, position, number of
+      tracks), `MM_MCINOTIFY` to the window; the audio tracks streamed into the mixer (heard in `RC_AUDIO_DUMP`)
 - [x] The video API found: **DirectShow multimedia streaming** (`IAMMultiMediaStream` →
       `IDirectDrawMediaStream` → `IDirectDrawStreamSample::Update` into a DirectDraw surface); `amstream` opens
       the movies and reads their size (352×264), the first `Update` ends the stream (skipped)
-- [ ] **Videos**: an **MPEG-1 system stream** demuxer, video decoder and Layer II audio decoder of our own
-      (ISO/IEC 11172, MIT), frames into the sample's surface, sound into the mixer
+- [x] An **MPEG-1 system stream** demuxer, video decoder and Layer II audio decoder of our own: `rc-mpeg`, a Rust
+      port of pl_mpeg (MIT)
+- [x] **Videos**: `amstream` decodes with `rc-mpeg`, pictures into the sample's surface (made by the stream when the
+      game gives none) by the sound's clock, the sound through the mixer (the intro seen and its sound in
+      `RC_AUDIO_DUMP`)
 - [ ] Heard by ear on a machine with sound
 
 ### M7 – In game
@@ -263,7 +266,10 @@ Binary treatment (German; the others in TARGETS):
 - [ ] A new game in German: the intro, the tutorial, the city, the first burglary
 - [ ] Scripted runs (`RC_INPUT`, `RC_FRAMES`, `RC_SCREENSHOT`, the virtual clock) and a soak without trap
 - [ ] Saves and loads (`data\` in the install, written to the user directory)
-- [ ] English with the executable M2 settled; the other languages
+- [x] English: the English CD's data on the French CD's plain V2.0j (decision log), its loading text and fonts
+      from the English executable's resources
+- [ ] The 2.x builds' tutorial: an HTML page in Internet Explorer's WebBrowser control (dialog 603, `Shell.Explorer`)
+- [ ] The other languages
 - [ ] Played through by hand
 
 ### M8 – Converter and platforms
@@ -378,3 +384,6 @@ Tracked with answers in [RESEARCH.md](RESEARCH.md):
 | 2026-11-29 | **Videos with our own MPEG-1 decoder** behind an HLE of DirectShow's multimedia streams (`amstream`: what the game uses; MCI only plays the CD audio): no codec library in C, no system decoder. |
 | 2026-11-29 | **No RAR reader** (as TechnoMageRecomp): the Russian media are taken through archive.org's member download of their RARs; a medium only reachable inside a RAR waits. |
 | 2026-11-29 | The game's install root in the guest is `C:\GAME` and its executable's name a runtime setting (`rc_runtime::vfs::set_exe_name`), so the shared runtime no longer names a game. |
+| 2026-11-29 | **English runs on the French CD's plain V2.0j** with the English CD's data: every 2.x build compiles its language in (the dialogue file's name, the loading text's bitmap), no plain English build is archived and the SecuROM one is not lifted. The manifest copies the English dialogue under the French name, keeps the English executable as a resource donor (its fonts are searched first) and maps the loading text (bitmap 621 → 599); the 2.x code is otherwise the same for every language. |
+| 2026-11-29 | **The videos are decoded by `rc-mpeg`**, a Rust port of pl_mpeg (MIT, Dominic Szablewski): one small, well-tested decoder for exactly what the CD holds (MPEG-1 program streams, MP2 sound). |
+| 2026-11-29 | **Exception continuations are taken by the frame that owns them only**: a function with known continuations takes exactly those, one without a frame of its own none, and only the rest fall back to their code's span (`rc_ir::Function::unwind_ranges`). MFC's frames are found through `_EH_prolog` too. The span alone let a frameless function of MFC, whose span reaches over a far chunk, take a continuation that was `CWnd::UpdateData`'s. |
