@@ -681,6 +681,12 @@ fn find_resource(m: Mem, base: u32, ty: &ResName, name: &ResName) -> Option<u32>
     (l & 0x8000_0000 == 0).then_some(root + l)
 }
 
+/// The resource data entry of `ty`/`name` (ids or guest strings, as `FindResourceA` takes them)
+/// in the module at `base`.
+pub(crate) fn find(m: Mem, base: u32, ty: u32, name: u32) -> Option<u32> {
+    find_resource(m, base, &res_name(m, ty), &res_name(m, name))
+}
+
 fn module_base(h: u32) -> u32 {
     if h == 0 {
         rc_runtime::process::module_base(&vfs::exe_name()).unwrap_or(0x40_0000)

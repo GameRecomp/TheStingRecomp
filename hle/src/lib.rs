@@ -32,6 +32,7 @@ pub mod dinput;
 pub mod dsound;
 #[cfg(feature = "gpu")]
 mod enlarging;
+pub mod gdi;
 pub mod glyphs;
 pub mod kernel32;
 pub mod kernel32_mfc;
@@ -44,6 +45,7 @@ pub mod raster;
 pub mod small;
 pub mod upscale;
 pub mod user32;
+pub mod user32_ui;
 
 pub use rc_platform as platform;
 pub use rc_runtime as runtime;
@@ -127,6 +129,7 @@ pub fn register_all() {
     kernel32_mfc::register();
     user32::register();
     small::register();
+    gdi::register();
     mss32::register();
     msvcrt::register();
     ddraw::register();
