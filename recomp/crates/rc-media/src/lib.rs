@@ -29,6 +29,7 @@ pub mod msi;
 pub mod nsis;
 pub mod packed;
 pub mod rawcd;
+pub mod wise;
 pub mod zip;
 
 use std::fmt;
@@ -431,6 +432,11 @@ pub enum MediaType {
     Inno,
     /// Nullsoft installer.
     Nsis,
+    /// Wise installer.
+    Wise,
+    /// CD image with a Wise installer in its root; entries are the installed files and the ones
+    /// the installer copies from the CD.
+    IsoWise,
     /// CD image with an InstallShield 5 or 6 setup; entries are the installed files.
     IsoInstallShield,
     /// CD image with an installer program in its root (Inno Setup or NSIS); entries are the
@@ -450,6 +456,8 @@ impl fmt::Display for MediaType {
         f.write_str(match self {
             MediaType::Inno => "Inno Setup installer",
             MediaType::Nsis => "NSIS installer",
+            MediaType::Wise => "Wise installer",
+            MediaType::IsoWise => "CD image (Wise setup)",
             MediaType::IsoInstallShield => "CD image (InstallShield setup)",
             MediaType::IsoInstaller => "CD image (setup program)",
             MediaType::Iso => "CD image",
@@ -472,6 +480,9 @@ pub fn open(path: &Path) -> Result<(MediaType, Box<dyn Archive>)> {
     let got = fs::File::open(path)?.read(&mut magic)?;
     if got >= 2 && magic[..2] == *b"MZ" {
         let mut r: Box<dyn ReadSeek> = Box::new(io::BufReader::new(fs::File::open(path)?));
+        if wise::is_wise(&mut *r) {
+            return Ok((MediaType::Wise, Box::new(wise::Installer::from_reader(r)?)));
+        }
         if nsis::find_first_header(&mut r).is_some() {
             return Ok((MediaType::Nsis, Box::new(nsis::Installer::from_reader(r)?)));
         }
@@ -600,6 +611,9 @@ fn open_installer(
     slices: Vec<Box<dyn ReadSeek>>,
 ) -> Result<(MediaType, Box<dyn Archive>)> {
     if slices.is_empty() {
+        if wise::is_wise(&mut *r) {
+            return Ok((MediaType::Wise, Box::new(wise::Installer::from_reader(r)?)));
+        }
         if nsis::find_first_header(&mut r).is_some() {
             return Ok((MediaType::Nsis, Box::new(nsis::Installer::from_reader(r)?)));
         }
@@ -659,6 +673,10 @@ fn open_cd(r: Box<dyn ReadSeek>) -> Result<(MediaType, Box<dyn Archive>)> {
         .collect();
     exes.sort();
     for (_, i) in exes {
+        let mut sub = img.open_entry(i);
+        if wise::is_wise(&mut sub) {
+            return Ok((MediaType::IsoWise, Box::new(wise::WiseCd::open(img, i)?)));
+        }
         let mut sub = img.open_entry(i);
         let installer = nsis::find_first_header(&mut sub).is_some() || inno3::is_old_inno(&mut sub);
         if installer {
