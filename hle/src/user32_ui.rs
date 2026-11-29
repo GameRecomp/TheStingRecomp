@@ -577,7 +577,6 @@ fn CreateDialogIndirectParamA(c: &mut Cpu) {
         if wd.extra.len() >= 8 {
             wd.extra[4..8].copy_from_slice(&proc_.to_le_bytes());
         }
-        wd.proc_ = imports::address("user32.dll", "rc_DialogProc");
     }
     for _ in 0..count {
         p = (p + 3) & !3;
@@ -637,7 +636,11 @@ fn CreateDialogIndirectParamA(c: &mut Cpu) {
             id,
         );
     }
-    call_guest(c, proc_, &[dlg, 0x0110, 0, param]); // WM_INITDIALOG
+    // WM_INITDIALOG to the window's procedure, as Windows sends it: MFC has subclassed the
+    // dialog by now and creates its OLE controls there (CWnd::HandleInitDialog) before its
+    // own dialog procedure sees the message.
+    let send = imports::address("user32.dll", "SendMessageA");
+    call_guest(c, send, &[dlg, 0x0110, 0, param]);
     if style & 0x1000_0000 != 0 {
         let f = imports::address("user32.dll", "ShowWindow");
         call_guest(c, f, &[dlg, 5]);
@@ -658,7 +661,20 @@ fn rc_DialogProc(c: &mut Cpu) {
                 .map(|b| u32::from_le_bytes(b.try_into().unwrap()))
         })
         .unwrap_or(0);
-    let handled = proc_ != 0 && call_guest(c, proc_, &[h, msg, w, l]) != 0;
+    let result = if proc_ != 0 {
+        call_guest(c, proc_, &[h, msg, w, l])
+    } else {
+        0
+    };
+    // These messages take the dialog procedure's own result (WM_INITDIALOG, the WM_CTLCOLOR
+    // family, WM_COMPAREITEM, WM_VKEYTOITEM, WM_CHARTOITEM, WM_QUERYDRAGICON).
+    if matches!(
+        msg,
+        0x0110 | 0x0132..=0x0138 | 0x0039 | 0x002e | 0x002f | 0x0037
+    ) {
+        return ret_stdcall(c, result, 4);
+    }
+    let handled = result != 0;
     let r = if handled {
         st().windows
             .get(&h)

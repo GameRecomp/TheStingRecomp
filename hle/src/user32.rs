@@ -234,6 +234,13 @@ pub fn post_input(m: Msg) {
                     (m.lparam >> 16) as i16 as i32,
                 );
             }
+            // Over a WebBrowser control of ours, its input (links, scrolling).
+            let (cx, cy) = s.cursor;
+            drop(s);
+            if crate::webbrowser::input(m.msg, m.wparam, cx, cy) {
+                return;
+            }
+            s = st();
             let button = match m.msg {
                 WM_LBUTTONDOWN | WM_LBUTTONUP => Some(0x01),
                 WM_RBUTTONDOWN | WM_RBUTTONUP => Some(0x02),
@@ -361,12 +368,17 @@ fn find_class(s: &State, name: &str) -> Option<usize> {
 }
 
 /// The predefined classes (MFC asks for them by name: `#32770` dialogs, buttons, statics, ...):
-/// windows of them are created with `DefWindowProcA` as their procedure.
+/// windows of them are created with `DefWindowProcA` as their procedure, dialogs with the
+/// dialog manager's.
 fn ensure_system_classes(s: &mut State) {
     if s.classes.iter().any(|k| k.name == "#32770") {
         return;
     }
     let def = imports::address("user32.dll", "DefWindowProcA");
+    // Dialogs have the dialog manager's procedure as their class's (it calls the dialog
+    // procedure), so a subclass made while the dialog is created (MFC's) passes messages on
+    // to it.
+    let dialog = imports::address("user32.dll", "rc_DialogProc");
     for name in [
         "#32770",
         "BUTTON",
@@ -382,7 +394,7 @@ fn ensure_system_classes(s: &mut State) {
             name: name.into(),
             atom,
             style: 0,
-            proc_: def,
+            proc_: if name == "#32770" { dialog } else { def },
             cls_extra: 0,
             wnd_extra: if name == "#32770" { 30 } else { 0 },
             instance: 0,
@@ -1530,6 +1542,10 @@ fn set_focus(c: &mut Cpu, h: u32) -> u32 {
 
 fn ShowWindow(c: &mut Cpu) {
     let (h, cmd) = (arg(c, 0), arg(c, 1));
+    if rc_runtime::host::env("RC_TRACE").is_some_and(|t| t.contains("windows")) {
+        let from = c.mem().ld32(c.r[rc_runtime::cpu::ESP]);
+        rc_runtime::log!("[windows] ShowWindow({h:#x}, {cmd}) from {from:#x}");
+    }
     let was = with(h, |w| w.style & WS_VISIBLE != 0).unwrap_or(false);
     match cmd {
         0 => show(c, h, false), // SW_HIDE
@@ -1697,6 +1713,9 @@ const SWP_HIDEWINDOW: u32 = 0x80;
 
 /// Move and size a window as `SetWindowPos` does, with `WM_WINDOWPOSCHANGING`/`CHANGED`.
 fn set_pos(c: &mut Cpu, h: u32, x: i32, y: i32, w: i32, hh: i32, flags: u32) {
+    if rc_runtime::host::env("RC_TRACE").is_some_and(|t| t.contains("windows")) {
+        rc_runtime::log!("[windows] position {h:#x}: {x}, {y}, {w} x {hh}, flags {flags:#x}");
+    }
     let Some((ox, oy, ow, oh)) = with(h, |k| (k.x, k.y, k.w, k.h)) else {
         return;
     };
