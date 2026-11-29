@@ -84,7 +84,7 @@ Status: ✅ done · 🔶 in progress · ⬜ not started
 | #   | Milestone | Status | Exit criterion |
 |-----|-----------|--------|----------------|
 | M0  | Foundation | 🔶 | Plan and docs; TechnoMageRecomp's workspace imported at `48d90c3` and renamed (`games/thesting`); the game's root and executable as runtime settings; CI and audit hook; `games/thesting/game.toml` pins the German and English media and every binary; `recomp identify` recognises them. |
-| M1  | Read the inputs | ⬜ | `recomp extract` turns every pinned medium into `orig/thesting/<variant>/` without third-party tools: the data track, the Wise installer (every file by its CRC-32, then by the manifest's SHA-256), the executable, the videos and the audio tracks (`cd/`); the registry values the installer would write. |
+| M1  | Read the inputs | 🔶 | `recomp extract` turns every pinned medium into `orig/thesting/<variant>/` without third-party tools: the data track, the Wise installer (every file by its CRC-32, then by the manifest's SHA-256), the executable, the videos and the audio tracks (`cd/`); the registry values the installer would write. |
 | M2  | Find the code | ⬜ | Coverage report for `Clou2.exe`, `MFC42.DLL` and `MSVCIRT.DLL`: 100 % classified, every leftover settled by analysis or a manifest hint; the Direct3D 8 calls and the MCI commands listed; the versions measured against each other (`recomp codediff`). |
 | M3  | Lift and build | ⬜ | Every function lifts; no trap in reachable code; `rc-emit-rust` output compiles warning-free into `thesting`; difftests for every new instruction form (SSE, 3DNow! if used). |
 | M3c | C++ runtime | ⬜ | `rc-hle::msvcrt` covers the imports of the game, MFC42 and MSVCIRT; C++ exceptions thrown and caught across lifted code (tests with a hand-made guest program); MFC42 lifted, its `DllMain` and `AfxWinInit` run. |
@@ -111,9 +111,11 @@ Status: ✅ done · 🔶 in progress · ⬜ not started
 - [x] `games/thesting/game.toml`: the German and English media and their binaries by hash
 - [ ] The other media pinned once their executables are measured: French, Spanish, Polish, Hungarian, Russian
       (TARGETS lists what is measured so far)
-- [ ] The cue sheets pinned beside the German and Hungarian images (they carry the audio tracks' positions)
-- [ ] `recomp identify` recognises the media and every binary
-- [ ] The web page's game table (`web/games.js`): The Sting, its languages as flags, the media
+- [x] The German audio tracks' places in the image pinned in the manifest (`cd_audio`, written by `recomp cue` from
+      `2003-07.CUE`), so the cue sheet is not downloaded
+- [x] `recomp identify` recognises the German medium and every binary
+- [x] The web page's game table (`web/games.js`): The Sting with the German release (the other flags follow
+      their manifest entries)
 - [ ] CI green on GitHub (audit, fmt, clippy, tests, wasm)
 - [ ] Remove what only TechnoMage needs from the shared crates' tests (its fixtures and manifest names)
 
@@ -132,18 +134,21 @@ Binary treatment (German; the others in TARGETS):
 
 ### M1 – Read the inputs
 
-- [ ] `rc-media` **raw CD with audio**: a cue sheet's tracks (one file or one file a track), the data track read as
-      ISO 9660 as today, each audio track's PCM (2352-byte frames, 44.1 kHz, 16-bit stereo, little-endian) written
-      to `cd/tracks/NN.wav` (or kept raw with a table: decided in M6 by what MCI's seeking needs)
-- [ ] The German image without its cue: the track table pinned in the manifest (from `2003-07.CUE`), or the cue
-      downloaded beside it (decide; the cue is 775 bytes on archive.org)
-- [ ] `rc-media` **Wise**: the PE overlay's raw-deflate streams with their CRC-32 (the exploratory reader found 66
-      in the German installer), the script that names them and their target folders (`%MAINDIR%`, `%SYS%`); the
-      script's encoding **(open)**; every file checked by CRC-32 and the manifest's SHA-256
-- [ ] The executable copied from the CD's `Setup/` folder (the installer does not carry it)
-- [ ] The videos (`Game/Movies/`) copied to `cd/Movies`, the disc's label to `cd/volume-label.txt`
-- [ ] The registry values the installer writes (install path, CD path, language, video settings): read from the
-      Wise script, written to the user directory's `registry.txt` on the first start (M4)
+- [x] `rc-media::cue`: cue sheets (`FILE`, `TRACK`, `INDEX 00/01`, `PREGAP`), the audio tracks' places in one
+      image file and on the disc (LBA, pregaps not in the file counted); `recomp cue SHEET IMAGE` prints the
+      manifest's `cd_audio` lines
+- [x] `recomp extract` writes each audio track's PCM as `cd/tracks/NN.wav` (44.1 kHz, 16-bit stereo) and the table
+      of contents as `cd/tracks/toc.txt` (track, LBA, sectors); German: 11 tracks, checked as music
+- [ ] A medium with one file a track (the English redump zip; `cd_audio` by file)
+- [x] `rc-media::wise`: the overlay's raw deflate streams with their CRC-32 (66 in the German installer), the
+      script's file records (`0x00`) checked against the streams (base by majority, size, CRC, length), its copies
+      from the medium (`0x12`) and registry values (`0x0a`); only `%MAINDIR%` files are the install's; a CD with a
+      Wise `Setup.exe` in its root opens as the installed files plus the copies (`MediaType::IsoWise`); German:
+      0.5 s to list, 5 s to extract
+- [x] The executable copied from the CD's `Setup/` folder (the script's copy record), checked by the manifest
+- [x] The videos (`Game/Movies/`) copied to `cd/Game` (`cd_dirs`), the disc's label to `cd/volume-label.txt`
+- [x] The installer's registry values (`CdPath` = `{src}\Game`, `InstallPath` = `{app}`, the uninstaller) to
+      `registry-install.txt`; read by the runtime's registry in M4
 - [ ] English: the redump zip (`Sting!, The (USA).zip`, twelve track files) read in place (zip in `packed`), or its
       `(Track 01).bin` downloaded on its own through archive.org's member download
 - [ ] Polish: the Nero image (`.nrg`, NER5 trailer, cooked 2048-byte sectors); its InstallShield setup

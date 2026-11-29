@@ -26,8 +26,8 @@ Download URLs of the pinned media (fixed; the page uses `/cors/` instead of `/do
 
 The German cue sheet (`2003-07.CUE`, 775 bytes, SHA-256
 `a863e034b300602dbc4d469848ec19c9751316bf5ed7198b01b472921fc0eddf`) carries the audio tracks' positions in the one
-image file (track 2 at 57:51:18 after a two-second pregap, track 12 at 75:27:60); it is to be pinned beside the
-image or its track table put into the manifest (PLAN, M1). The Hungarian one: 527 bytes,
+image file (track 2 at 57:51:18 after a two-second pregap, track 12 at 75:27:60); its track table is in the manifest
+(`cd_audio`, written by `recomp cue`), so the sheet is not downloaded. The Hungarian one: 527 bytes,
 `73515c40380d7287ff98c44e1a5c11c6cd97088378d8e30907b644cb3e4708e0`.
 
 ## Executables

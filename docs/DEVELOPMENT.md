@@ -14,7 +14,7 @@ Put the media into `orig/` (git-ignored), or let the recompiler download them (M
 
 ```sh
 cargo run -p rc-cli --release -- download --dest orig thesting de   # archive.org, checked by SHA-256
-cargo run -p rc-cli --release -- extract orig/2003-07.BIN            # → orig/thesting/cd-de/
+cargo run -p rc-cli --release -- extract orig/2003-07.BIN            # → orig/thesting/cd-de/ (about 5 s)
 ```
 
 The other languages the same way (`en`, and those docs/TARGETS.md lists once they are pinned). `extract` reads the

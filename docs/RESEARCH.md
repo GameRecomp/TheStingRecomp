@@ -29,7 +29,8 @@ Measured 2026-11-29 from the archived media (TARGETS.md). The version string is 
   (0x16492) and `.data` sizes within 0x140 bytes of each other: one code base, built per language. Their `.rsrc`
   differs (8.3 to 8.6 MiB): the localised user interface. No string table among the resources (types: cursors,
   bitmaps, icons, menus, dialogs, version, MFC's dialog init data and two custom types holding TIFF pictures).
-  Where the texts of the game itself are (the world file, other data, code) is **(open)**.
+  The dialogue texts are a data file (`Data/Dialogs_Ger.txt`, bytes inverted; the installer section); whether
+  the menus' texts are in the executable's dialogs and pictures is **(open)**.
 - **Patches**: none found on archive.org (searched 2026-11-29). A German site lists a "servicepack #3" for
   *Der Clou! II* but refuses automated reads **(open, to check by hand)**; a "fixed EXE" for the German v1.0 is
   offered on a no-CD site (not a source for this project). Magazine CDs of 2001 may carry official patches
@@ -55,22 +56,35 @@ Measured 2026-11-29 from the archived media (TARGETS.md). The version string is 
   MPEG-1 too, re-encoded smaller); InstallShield setup. **Russian (Va-Bank!)**: a RAR holding the raw image
   (`VABANK.bin`, 11 audio tracks), its world file again and a `Content.bin`; InstallShield with version-4
   cabinets.
+- The German audio tracks: 11, from sector 260 343 of the image to its end, 1:18 to 2:23 each (`cd_audio` in
+  the manifest, from the cue sheet); `recomp extract` writes them as WAVs.
 - Every release has **eleven audio tracks** but the Polish (none: its music is **(open)**: perhaps the
   re-release dropped it or the dump did).
 
 ## The installer (Wise)
 
 - `Setup.exe` is a Wise installer ("Wise Installationsassistent"; `Wise0132.dll`). After the PE (overlay from
-  0x3a00 in the German one) follow raw deflate streams, each with its CRC-32 behind it. An exploratory reader
-  (inflate at each stream's end) walks all 66 of the German installer and 63 of the English one with matching
-  CRCs. In order: Wise's own pictures and DLLs, its script, the world file (`WRLD` magic, 89.6 MB), a text, the
-  three shared DLLs (`MFC42.DLL`, `MSVCIRT.DLL`, `SHLWAPI.DLL`, by their version resources), 40 WAV files
-  (PCM, 8 and 16 bit), and two small tables.
-- The names and target folders of the files are in Wise's script (stream 18 of the German installer, 62 KB),
-  which does not read as plain text: its encoding is **(open)** (Wise 8/9 scripts are known to be stored this
-  way; to research before writing the reader).
-- The executable is **not** in the installer: it is copied from the CD's `Setup/` (German) or `setup/` (English)
-  folder.
+  0x3a00 in the German one) comes a header (the packed sizes of the first streams plus four, the fonts' and the
+  title's strings), then raw deflate streams, each with the CRC-32 of its inflated bytes behind it: 66 in the
+  German installer, 63 in the English one. In order: Wise's own picture, **the script** (stream 1, 12 855 bytes,
+  plain), Wise's DLLs and dialogs, then the files: `Data/Dialogs_Ger.txt`, the world file, `Data/Sounds.txt`, the
+  three shared DLLs, 40 WAVs; at the end two more of Wise's own.
+- **The script** is a sequence of records, each an opcode byte and its fields (`rc-media::wise` documents the
+  three it reads). Install a file (`0x00`): flags, the start and end of its stream relative to a base (the
+  offset of stream 6 in the German installer: the streams before it are the installer's own), DOS date and
+  time, size, 20 bytes (a version for the DLLs), CRC-32, the destination (`%MAINDIR%\Clou2.wld`). Copy from the
+  medium (`0x12`): size, destination, source (`%INST%\Setup\Clou2.exe`, `%INST%\DerClou!2.exe`,
+  `%INST%\readme.txt`). Registry (`0x0a`): root (2: HKLM), key, value, name. The script's head holds the
+  installer's texts and a dummy file name (`%MAINDIR%\INSTALL.LOG`) that a loose search takes for a record.
+- What it installs (German): `%PROGRAM_FILES%\neoSoftware\DerClou!2` (`MAINDIR`) with `Clou2.exe`,
+  `Clou2.wld`, `DerClou!2.exe`, `readme.txt`, `Mfc42.dll`, `Msvcirt.dll`, `Shlwapi.dll` (in the game's folder,
+  not the system's), `Data/Dialogs_Ger.txt`, `Data/Sounds.txt`, `Sounds/SFX_Loop/*.wav` (13),
+  `Sounds/SFX_OneShot/*.wav` (27). Registry `HKLM\SOFTWARE\neoSoftware\DerClou!2`: `CdPath` =
+  `<CD>\Game`, `InstallPath` = the folder, `UninstallCommand`.
+- `Data/Dialogs_Ger.txt` (62 149 bytes) is stored with every byte inverted (`0xdf` is a space): the game's
+  dialogue texts, decoded by the game. So the language's texts are data, not resources (Versions).
+- The magazine replaced the CD's `readme.txt` (5 517 bytes; the script expects 5 454): copies from the CD are
+  taken as they are; the manifest checks what matters by SHA-256.
 
 ## The executable
 
