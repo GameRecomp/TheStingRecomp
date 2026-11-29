@@ -12,7 +12,7 @@
 //!   stream (relative to a base in the overlay), `u16` DOS date and time, `u32` size, 20 bytes
 //!   (a version), `u32` CRC-32, the destination (`%MAINDIR%\Clou2.wld`), more strings;
 //! - `0x12`, copy a file from the medium: `u16` flags, 8 bytes, `u16` date and time, `u32` size,
-//!   24 bytes, the destination, empty strings, the source (`%INST%\Setup\Clou2.exe`);
+//!   24 bytes, the destination, descriptions, the source (`%INST%\Setup\Clou2.exe`);
 //! - `0x0a`, write a registry value: `u16` root, the key, the value, the name.
 //!
 //! The records are found by their shape and every installed file is checked: its stream must
@@ -254,13 +254,20 @@ fn script_records(s: &[u8]) -> (Vec<FileRecord>, Vec<MediumCopy>, Vec<RegistryVa
                 if !is_target(&dest) {
                     continue;
                 }
-                while s.get(q) == Some(&0) {
-                    q += 1;
+                // The source follows the destination, after the descriptions (one a language,
+                // possibly empty).
+                let mut source = None;
+                for _ in 0..6 {
+                    let Some((text, next)) = cstr(s, q) else {
+                        break;
+                    };
+                    q = next;
+                    if let Some(rest) = text.strip_prefix("%INST%\\") {
+                        source = Some(rest.to_string());
+                        break;
+                    }
                 }
-                let Some((source, _)) = cstr(s, q) else {
-                    continue;
-                };
-                let Some(rest) = source.strip_prefix("%INST%\\") else {
+                let Some(rest) = source else {
                     continue;
                 };
                 let Some(path) = install_path(&dest) else {

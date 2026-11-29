@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 //! A CD image packed for archiving: a file split into parts (`.001`, `.002`, …), a tar archive,
-//! a 7z archive, or one inside the other, as archive.org holds some releases. The image is taken
+//! a 7z archive, or one inside the other, or a zip whose first entry is the image (The Sting's
+//! French CD), as archive.org holds some releases. The image is taken
 //! out into memory (it must be read randomly, and a 7z stream can only be decoded from its
 //! start); the CD readers then read it as any other image.
 //!
@@ -9,7 +10,7 @@
 //! copy), the header itself LZMA-compressed or not. Several folders, filters (BCJ) and
 //! encryption are refused.
 
-use crate::{format_err, lzma, ReadSeek, Result, SubReader};
+use crate::{format_err, lzma, Archive as _, ReadSeek, Result, SubReader};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::sync::Arc;
 
@@ -100,7 +101,17 @@ pub fn is_packed(r: &mut dyn ReadSeek) -> bool {
     let mut head = [0u8; 512];
     let ok = r.seek(SeekFrom::Start(0)).is_ok() && r.read_exact(&mut head).is_ok();
     let _ = r.seek(SeekFrom::Start(0));
-    ok && (is_tar(&head) || head.starts_with(SEVENZIP))
+    ok && (is_tar(&head) || head.starts_with(SEVENZIP) || is_image_zip(&head))
+}
+
+/// A zip whose first local entry is named like a CD image.
+fn is_image_zip(head: &[u8; 512]) -> bool {
+    if !head.starts_with(b"PK\x03\x04") {
+        return false;
+    }
+    let n = usize::from(u16::from_le_bytes([head[26], head[27]]));
+    head.get(30..30 + n)
+        .is_some_and(|name| is_image_name(&String::from_utf8_lossy(name)))
 }
 
 fn is_tar(head: &[u8; 512]) -> bool {
@@ -124,6 +135,13 @@ pub fn unpack(parts: Vec<Box<dyn ReadSeek>>) -> Result<Option<Image>> {
     let mut head = [0u8; 512];
     r.read_exact(&mut head)?;
     r.seek(SeekFrom::Start(0))?;
+    if is_image_zip(&head) {
+        let mut z = crate::zip::Zip::from_reader(r)?;
+        let Some(k) = z.entries().iter().position(|e| is_image_name(&e.path)) else {
+            return format_err("zip: no CD image in it");
+        };
+        return Ok(Some(Image(Arc::new(z.read_entry(k)?))));
+    }
     if is_tar(&head) {
         let (name, offset, size) = tar_member(&mut *r)?;
         let mut sub = SubReader::new(r, offset, size);

@@ -151,6 +151,70 @@ pub fn audio_tracks(tracks: &[CueTrack], file_size: u64) -> Result<Vec<AudioTrac
     Ok(out)
 }
 
+/// The audio tracks of a raw image without a cue sheet, worked out from the image itself: the
+/// data track ends where the sectors stop starting with the MODE1 sync pattern; a track starts
+/// after a run of digital silence (a pregap) of at least `min_gap` sectors; a piece shorter than
+/// two seconds (the data track's postgap) joins the track after it. A track that begins with
+/// silence of its own starts that much later than on the disc (harmless for playing it).
+pub fn guess_audio_tracks(r: &mut dyn crate::ReadSeek, min_gap: u64) -> Result<Vec<AudioTrack>> {
+    use std::io::SeekFrom;
+    const SYNC: [u8; 12] = [
+        0, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0,
+    ];
+    let total = r.seek(SeekFrom::End(0))? / SECTOR;
+    r.seek(SeekFrom::Start(0))?;
+    let mut buf = vec![0u8; SECTOR as usize];
+    let mut starts: Vec<u64> = Vec::new();
+    let mut audio = false;
+    let mut silent = 0u64;
+    for i in 0..total {
+        r.read_exact(&mut buf)?;
+        if !audio {
+            if buf[..12] == SYNC {
+                continue;
+            }
+            audio = true;
+            starts.push(i);
+            continue;
+        }
+        if buf.iter().all(|&b| b == 0) {
+            silent += 1;
+        } else {
+            if silent >= min_gap {
+                starts.push(i);
+            }
+            silent = 0;
+        }
+    }
+    if starts.is_empty() {
+        return format_err("no audio tracks: the image is all data");
+    }
+    let mut spans: Vec<(u64, u64)> = starts.windows(2).map(|w| (w[0], w[1] - w[0])).collect();
+    let last = *starts.last().expect("one");
+    spans.push((last, total - last));
+    // Short pieces (under two seconds) join the next track.
+    let mut merged: Vec<(u64, u64)> = Vec::new();
+    let mut carry: Option<u64> = None;
+    for (s, n) in spans {
+        let s0 = carry.take().unwrap_or(s);
+        if n < 150 {
+            carry = Some(s0);
+            continue;
+        }
+        merged.push((s, n + (s - s0)));
+    }
+    Ok(merged
+        .into_iter()
+        .enumerate()
+        .map(|(k, (s, n))| AudioTrack {
+            track: k as u32 + 2,
+            start: s,
+            sectors: n,
+            lba: s as u32,
+        })
+        .collect())
+}
+
 /// A WAV header for `sectors` raw audio sectors (44.1 kHz, 16-bit, stereo, little-endian).
 pub fn wav_header(sectors: u64) -> [u8; 44] {
     let data = (sectors * SECTOR) as u32;
@@ -214,6 +278,39 @@ mod tests {
             ]
         );
         assert!(audio_tracks(&t, t2 * SECTOR).is_err());
+    }
+
+    #[test]
+    fn tracks_from_silences() {
+        let sector = |b: u8, sync: bool| {
+            let mut s = vec![b; SECTOR as usize];
+            if sync {
+                s[..12].copy_from_slice(&[
+                    0, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0,
+                ]);
+            }
+            s
+        };
+        let mut img = Vec::new();
+        for _ in 0..10 {
+            img.extend(sector(7, true)); // data
+        }
+        for _ in 0..20 {
+            img.extend(sector(1, false)); // a postgap, too short for a track
+        }
+        for _ in 0..200 {
+            img.extend(sector(3, false)); // track 2
+        }
+        for _ in 0..80 {
+            img.extend(sector(0, false)); // a pregap
+        }
+        for _ in 0..300 {
+            img.extend(sector(5, false)); // track 3
+        }
+        let t = guess_audio_tracks(&mut std::io::Cursor::new(img), 60).unwrap();
+        assert_eq!(t.len(), 2);
+        assert_eq!((t[0].track, t[0].start, t[0].sectors), (2, 30, 280));
+        assert_eq!((t[1].track, t[1].start, t[1].sectors), (3, 310, 300));
     }
 
     #[test]

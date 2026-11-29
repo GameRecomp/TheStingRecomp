@@ -154,6 +154,45 @@ pub fn extract_game(
     ))
 }
 
+/// A file of the medium written under another name (`keep`).
+fn keep_file(
+    ar: &mut dyn rc_media::Archive,
+    dest: &Path,
+    k: &rc_manifest::Keep,
+) -> Result<(), String> {
+    struct Renamed<'a> {
+        inner: rc_media::DirSink<'a>,
+        to: &'a str,
+    }
+    impl rc_media::Sink for Renamed<'_> {
+        fn dir(&mut self, path: &str) -> rc_media::Result<()> {
+            self.inner.dir(path)
+        }
+        fn begin(&mut self, _path: &str, size: u64) -> rc_media::Result<()> {
+            self.inner.begin(self.to, size)
+        }
+        fn write(&mut self, data: &[u8]) -> rc_media::Result<()> {
+            self.inner.write(data)
+        }
+        fn end(&mut self) -> rc_media::Result<()> {
+            self.inner.end()
+        }
+    }
+    let want = k.path.to_ascii_lowercase();
+    let mut sink = Renamed {
+        inner: rc_media::DirSink::new(dest),
+        to: &k.as_path,
+    };
+    let n = ar
+        .extract_to(&mut sink, &|e| e.path.to_ascii_lowercase() == want)
+        .map_err(|e| format!("keeping {}: {e}", k.path))?;
+    if n != 1 {
+        return Err(format!("{}: not on the medium, cannot keep it", k.path));
+    }
+    println!("kept {} as {}", k.path, k.as_path);
+    Ok(())
+}
+
 /// Take a supplement's files from its media (found in `beside`, where `recomp download` puts
 /// them) into `dest`, each checked by size and SHA-256.
 fn extract_supplement(
@@ -256,6 +295,23 @@ pub fn cue(sheet: &Path, image: &Path) -> Result<ExitCode, String> {
     Ok(ExitCode::SUCCESS)
 }
 
+/// `recomp tracks`: the audio tracks of a raw image without a cue sheet, as `cd_audio` lines.
+pub fn tracks(medium: &Path) -> Result<ExitCode, String> {
+    let mut r = rc_media::cd_reader(medium).map_err(|e| format!("{}: {e}", medium.display()))?;
+    let audio = rc_media::cue::guess_audio_tracks(&mut *r, 60)
+        .map_err(|e| format!("{}: {e}", medium.display()))?;
+    println!("# worked out from the image's silences (recomp tracks): no cue sheet is archived");
+    println!("cd_audio = [");
+    for a in &audio {
+        println!(
+            "  {{ track = {}, start = {}, sectors = {}, lba = {} }},",
+            a.track, a.start, a.sectors, a.lba
+        );
+    }
+    println!("]");
+    Ok(ExitCode::SUCCESS)
+}
+
 /// The audio tracks of the medium's raw image, each as `dest/tracks/NN.wav`, and their table of
 /// contents as `dest/tracks/toc.txt` (a line a track: number, LBA, sectors).
 fn copy_cd_audio(
@@ -266,8 +322,11 @@ fn copy_cd_audio(
     use std::io::{Read, Seek, SeekFrom, Write};
     let dir = dest.join("tracks");
     fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    let mut f = fs::File::open(media).map_err(|e| format!("{}: {e}", media.display()))?;
-    let len = f.metadata().map(|m| m.len()).unwrap_or(0);
+    // The image (taken out of a packed medium first).
+    let mut f = rc_media::cd_reader(media).map_err(|e| format!("{}: {e}", media.display()))?;
+    let len = f
+        .seek(SeekFrom::End(0))
+        .map_err(|e| format!("{}: {e}", media.display()))?;
     let mut toc = String::new();
     let mut buf = vec![0u8; 1 << 20];
     for t in tracks {
@@ -400,9 +459,28 @@ pub fn extract(
         .map_err(|e| format!("extracting {}: {e}", media.display()))?;
     if let Some((m, v)) = variant {
         if let Some(var) = m.variants.iter().find(|x| x.id == v) {
+            for k in &var.keep {
+                keep_file(ar.as_mut(), &dest, k)?;
+            }
             let beside = media.parent().unwrap_or(Path::new("."));
             for s in &var.supplements {
                 extract_supplement(s, beside, &dest)?;
+            }
+            if !var.resource_map.is_empty() {
+                let text: String = var
+                    .resource_map
+                    .iter()
+                    .map(|r| format!("{} {} {}\n", r.type_name(), r.from, r.to))
+                    .collect();
+                let p = dest.join("resource-map.txt");
+                fs::write(&p, text).map_err(|e| format!("{}: {e}", p.display()))?;
+            }
+            for c in &var.copies {
+                let from = find_path(&dest, &c.from)
+                    .ok_or_else(|| format!("{}: not in the install, cannot copy it", c.from))?;
+                let to = dest.join(rc_media::safe_relative(&c.to).map_err(|e| e.to_string())?);
+                fs::copy(&from, &to).map_err(|e| format!("{}: {e}", to.display()))?;
+                println!("copied {} → {}", c.from, c.to);
             }
         }
     }

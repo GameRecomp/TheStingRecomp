@@ -80,6 +80,56 @@ pub struct Variant {
     /// from instead (the German TechnoMage cover CD's 20 unreadable sound banks).
     #[serde(default, rename = "supplement")]
     pub supplements: Vec<Supplement>,
+    /// Files of the main medium that a supplement replaces, kept under another name (the English
+    /// CD's executable as `Sting.exe.res`: its resources are read, its code is not run).
+    #[serde(default)]
+    pub keep: Vec<Keep>,
+    /// Files of the install copied to a second name after extraction (the English dialogue under
+    /// the name the French build loads).
+    #[serde(default)]
+    pub copies: Vec<CopyFile>,
+    /// Resources of the executable read under another id (the French build's French loading
+    /// text, bitmap 621, as the English one, 599): written to `resource-map.txt` in the install.
+    #[serde(default)]
+    pub resource_map: Vec<ResourceMap>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ResourceMap {
+    /// The resource type (2: bitmap) or its name (`IMAGES`).
+    #[serde(rename = "type")]
+    pub kind: toml::Value,
+    pub from: u32,
+    pub to: u32,
+}
+
+impl ResourceMap {
+    /// The type as `resource-map.txt` writes it: a number or a name.
+    pub fn type_name(&self) -> String {
+        match &self.kind {
+            toml::Value::Integer(n) => n.to_string(),
+            toml::Value::String(s) => s.clone(),
+            other => other.to_string(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Keep {
+    /// Path in the install, `/`-separated, as the main medium names it.
+    pub path: String,
+    /// Where it is kept.
+    #[serde(rename = "as")]
+    pub as_path: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CopyFile {
+    pub from: String,
+    pub to: String,
 }
 
 /// One audio track: its first sector (`INDEX 01`) and length in sectors of the raw image file, and
