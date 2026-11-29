@@ -281,13 +281,15 @@ Binary treatment (German; the others in TARGETS):
 
 - [x] `recomp convert` for every pinned release (German, English with its supplement, French, Hungarian): Linux
       AppImages made and started
-- [ ] The converter page for The Sting (the page's flags, the media in parts) tried in a browser
+- [x] The converter page's flow in headless Firefox (`tools/web-test/flow`): the English CD and its French
+      supplement converted by the worker in 33 s, stored and played
 - [ ] Windows, Linux (x86-64, ARM64), macOS, Android, iOS templates in the Pages and release workflows, as in
       TechnoMageRecomp
 - [x] The browser player runs the game (Node 24, software rendering): MFC42 and MSVCIRT lifted at bases of ours
       below the browser's 768 MiB of guest memory, jumps between functions as WebAssembly tail calls
-- [ ] The browser player in a browser: Direct3D 7 on WebGL2 (`web/gl.js`), MPEG and CD audio in the worker's
-      storage
+- [x] The browser player in headless Firefox: Direct3D 7 on WebGL2 (`web/gl.js`), 20 frames a second, the intro
+      video
+- [ ] The browser player by hand in Chrome and Firefox (sound, the CD's music, input)
 - [ ] Android and iOS: touch as the mouse, the data unpacked on the first start
 - [ ] Each platform started and the city reached (by hand where CI cannot)
 

@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: MIT
+# Run the converter page's own flow in headless Firefox (flow.html): the release in LANGUAGE
+# from orig/ (its files named as games.js names them, links to orig/media/... will do)
+# converted by the site's worker into the browser's storage, then played.
+#
+#   tools/web-test/flow SITE_DIR OUT_DIR "lang=en&RC_FRAMES=1500&shots=60,120"
+#
+# SITE_DIR is a built site (tools/build-web).
+set -euo pipefail
+cd "$(git rev-parse --show-toplevel)"
+site=${1:?site directory}
+out=${2:?output directory}
+query=${3:-lang=de}
+here=tools/web-test
+port=${PORT:-8766}
+mkdir -p "$out"
+rm -f "$out"/log
+profile=$(mktemp -d)
+cp "$here/firefox-user.js" "$profile/user.js"
+python3 "$here/serve.py" "$site" "$out" "$out" "$port" &
+server=$!
+trap 'kill $server 2>/dev/null; pkill -f "profile $profile" 2>/dev/null; rm -rf "$profile"' EXIT
+sleep 1
+timeout "${TIMEOUT:-3600}" firefox --headless --no-remote --profile "$profile" \
+    "http://127.0.0.1:$port/t/flow.html?$query" >/dev/null 2>&1 &
+until [ -f "$out/log" ] && grep -qE '^(exit|convert error|error|rejection)' "$out/log"; do
+    sleep 2
+    pgrep -f "profile $profile" >/dev/null || break
+done
+cat "$out/log"
