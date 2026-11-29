@@ -16,6 +16,7 @@ gpu = ["rc-platform/gpu"]
 [dependencies]
 rc-runtime.workspace = true
 rc-platform.workspace = true
+rc-mpeg.workspace = true
 rayon = "1"
 # Smooth fonts: the outline fonts rasterized (`glyphs`).
 ab_glyph = "0.2"

@@ -350,6 +350,20 @@ pub fn display_mode() -> (u32, u32, u32) {
     st().mode
 }
 
+/// An off-screen surface in the display's pixel format (DirectShow's samples made without one):
+/// its object.
+pub fn create_offscreen(m: Mem, width: u32, height: u32) -> u32 {
+    let bpp = display_mode().2;
+    new_surface(
+        m,
+        width,
+        height,
+        bpp,
+        0x40 | DDSCAPS_VIDEOMEMORY | DDSCAPS_LOCALVIDMEM, // DDSCAPS_OFFSCREENPLAIN
+        default_masks(bpp),
+    )
+}
+
 fn new_surface(m: Mem, width: u32, height: u32, bpp: u32, caps: u32, masks: [u32; 4]) -> u32 {
     let ox = if of_screen(caps, width, height, display_mode()) {
         margin()

@@ -5,19 +5,21 @@
 //! (`IDirectDrawStreamSample`), and each `Update` of the sample puts the next frame there until
 //! the end of the stream.
 //!
-//! The streams are opened and their pictures' size read from the MPEG sequence header, but no
-//! frame is decoded yet: the first `Update` reports the end of the stream, so the game goes on
-//! as after a video. The MPEG-1 decoder of our own comes in M6 (docs/PLAN.md).
+//! The movies are decoded by `rc-mpeg` (MPEG-1 video, MP2 sound): the sound whole when the file
+//! is opened, played through the mixer when the stream runs, and its position is the clock the
+//! pictures follow; each `Update` waits for the next picture's time, as DirectShow's does, and
+//! converts it into the sample's surface.
 
 #![allow(non_snake_case)]
 
 use crate::com::{self, Interface, S_OK};
+use crate::mixer;
 use rc_runtime::cpu::Cpu;
 use rc_runtime::imports::ret_stdcall;
 use rc_runtime::mem::Mem;
 use rc_runtime::{host, vfs};
 use std::collections::BTreeMap;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 /// {49C47CE5-9BA4-11D0-8212-00C04FC32C45}
 const CLSID_AMMULTIMEDIASTREAM: [u8; 16] = com::guid(
@@ -38,7 +40,10 @@ const MS_S_ENDOFSTREAM: u32 = 0x0004_0003;
 const E_FAIL: u32 = 0x8000_4005;
 const MS_E_NOSTREAM: u32 = 0x8004_0401;
 
-#[derive(Debug, Default, Clone)]
+/// The mixer voice of a movie's sound (one movie plays at a time).
+const VOICE: u32 = 0xd700_0000;
+
+#[derive(Default)]
 struct Stream {
     /// The movie's file, once opened.
     file: Option<std::path::PathBuf>,
@@ -47,6 +52,38 @@ struct Stream {
     /// The guest objects of its video stream and of the samples made on it.
     video: u32,
     running: bool,
+    /// The decoder (pictures) and the decoded sound.
+    mpeg: Option<rc_mpeg::Mpeg>,
+    sound: Option<Arc<mixer::Pcm>>,
+    /// The next picture, decoded ahead.
+    next: Option<rc_mpeg::Frame>,
+    /// No picture is left.
+    ended: bool,
+    /// When the stream started running (the clock without sound), and the time it started at.
+    started: Option<host::Stamp>,
+    start_time: f64,
+}
+
+impl Stream {
+    /// The stream's time in seconds: the sound's position, or the time since it started.
+    fn time(&self) -> f64 {
+        if !self.running {
+            return self.start_time;
+        }
+        if let Some(pcm) = &self.sound {
+            if let Some(pos) = mixer::position(VOICE) {
+                return pos / f64::from(pcm.rate.max(1));
+            }
+        }
+        self.start_time + self.started.map_or(0.0, |t| t.elapsed_secs())
+    }
+
+    fn next_picture(&mut self) {
+        self.next = self.mpeg.as_mut().and_then(rc_mpeg::Mpeg::decode_video);
+        if self.next.is_none() {
+            self.ended = true;
+        }
+    }
 }
 
 static STREAMS: Mutex<(u32, BTreeMap<u32, Stream>)> = Mutex::new((1, BTreeMap::new()));
@@ -130,21 +167,50 @@ fn mms_OpenFile(c: &mut Cpu) {
         crate::kernel32::log::info(&format!("amstream: {name}: not found"));
         return ret_stdcall(c, 0x8007_0002, 3);
     };
-    let head = {
-        let mut f = host::File::open(&path, host::Open::default()).ok();
-        let mut b = vec![0u8; 0x1_0000];
-        let n = f.as_mut().and_then(|f| f.read(&mut b).ok()).unwrap_or(0);
-        b.truncate(n);
-        b
-    };
-    let (w, h) = mpeg_size(&head).unwrap_or((320, 240));
+    let data = host::read(&path).unwrap_or_default();
+    let (w, h) = mpeg_size(&data[..data.len().min(0x1_0000)]).unwrap_or((320, 240));
+    let mut mpeg = rc_mpeg::Mpeg::new(data);
+    // The sound, decoded whole (a minute of it is 10 MB).
+    let sound = mpeg.as_mut().and_then(|v| {
+        let rate = v.samplerate();
+        let mut samples = Vec::new();
+        while let Some(s) = v.decode_audio() {
+            samples.extend(
+                s.interleaved
+                    .iter()
+                    .map(|&x| (x.clamp(-1.0, 1.0) * 32767.0) as i16),
+            );
+        }
+        v.rewind();
+        (rate != 0 && !samples.is_empty()).then(|| {
+            Arc::new(mixer::Pcm {
+                samples,
+                channels: 2,
+                rate,
+            })
+        })
+    });
     crate::kernel32::log::info(&format!(
-        "amstream: {name}: MPEG-1 {w}x{h} (not decoded yet: skipped)"
+        "amstream: {name}: MPEG-1 {w}x{h}, {:.1} s{}",
+        mpeg.as_ref().map_or(0.0, rc_mpeg::Mpeg::duration),
+        if mpeg.is_none() {
+            " (not decodable: skipped)"
+        } else {
+            ""
+        }
     ));
     with(sid, |s| {
         s.file = Some(path);
         s.width = w;
         s.height = h;
+        s.ended = mpeg.is_none();
+        s.mpeg = mpeg;
+        s.sound = sound;
+        s.next = None;
+        s.start_time = 0.0;
+        if !s.ended {
+            s.next_picture();
+        }
     });
     ok(c, 3)
 }
@@ -170,24 +236,70 @@ fn mms_GetState(c: &mut Cpu) {
     ok(c, 2)
 }
 
+/// `SetState(this, STREAMSTATE_RUN 1 or STOP 0)`: the sound starts or stops with it.
 fn mms_SetState(c: &mut Cpu) {
-    let st = c.arg(1);
-    with(id(c), |s| s.running = st == 1);
+    let run = c.arg(1) == 1;
+    with(id(c), |s| {
+        if run == s.running {
+            return;
+        }
+        if run {
+            if let Some(pcm) = &s.sound {
+                let at = s.start_time * f64::from(pcm.rate);
+                mixer::play(VOICE, pcm.clone(), 0, 1, 1.0, 0.0);
+                mixer::seek(VOICE, at);
+            }
+            s.started = Some(host::Stamp::now());
+            s.running = true;
+        } else {
+            s.start_time = s.time();
+            s.running = false;
+            if s.sound.is_some() {
+                mixer::stop(VOICE);
+            }
+        }
+    });
     ok(c, 2)
 }
 
-/// Times in 100 ns units (`STREAM_TIME`, 64 bits).
+/// Seconds as `STREAM_TIME` (100 ns units, 64 bits).
+fn stream_time(t: f64) -> u64 {
+    (t.max(0.0) * 1e7) as u64
+}
+
 fn mms_GetTime(c: &mut Cpu) {
-    c.mem().st64(c.arg(1), 0);
+    let t = with(id(c), |s| s.time()).unwrap_or(0.0);
+    c.mem().st64(c.arg(1), stream_time(t));
     ok(c, 2)
 }
 
 fn mms_GetDuration(c: &mut Cpu) {
-    c.mem().st64(c.arg(1), 0);
+    let d = with(id(c), |s| {
+        s.mpeg.as_ref().map_or(0.0, rc_mpeg::Mpeg::duration)
+    })
+    .unwrap_or(0.0);
+    c.mem().st64(c.arg(1), stream_time(d));
     ok(c, 2)
 }
 
+/// `Seek(this, time)`: only back to the start is needed (the game replays nothing else).
 fn mms_Seek(c: &mut Cpu) {
+    let t = c.mem().ld64(c.arg(1));
+    with(id(c), |s| {
+        if t != 0 {
+            return;
+        }
+        if let Some(m) = &mut s.mpeg {
+            m.rewind();
+            s.ended = false;
+            s.start_time = 0.0;
+            s.started = Some(host::Stamp::now());
+            s.next_picture();
+            if s.running && s.sound.is_some() {
+                mixer::seek(VOICE, 0.0);
+            }
+        }
+    });
     ok(c, 3)
 }
 
@@ -249,7 +361,7 @@ static MMS: Interface = Interface {
 // --- IDirectDrawMediaStream ----------------------------------------------------------------------
 
 /// `GetFormat(this, &current, &palette, &desired, &flags)`: DDSURFACEDESC (108 bytes) of the
-/// pictures: their size, 16-bit RGB 565.
+/// pictures: their size, the display's RGB format.
 fn ms_GetFormat(c: &mut Cpu) {
     let m = c.mem();
     let (cur, pal, des, flags) = (c.arg(1), c.arg(2), c.arg(3), c.arg(4));
@@ -267,10 +379,16 @@ fn ms_GetFormat(c: &mut Cpu) {
         m.st32(d + 12, w);
         m.st32(d + 72, 32); // DDPIXELFORMAT.dwSize
         m.st32(d + 76, 0x40); // DDPF_RGB
-        m.st32(d + 84, 16);
-        m.st32(d + 88, 0xf800);
-        m.st32(d + 92, 0x07e0);
-        m.st32(d + 96, 0x001f);
+        let bpp = crate::ddraw::display_mode().2;
+        let masks: [u32; 3] = if bpp == 16 {
+            [0xf800, 0x07e0, 0x001f]
+        } else {
+            [0x00ff_0000, 0x0000_ff00, 0x0000_00ff]
+        };
+        m.st32(d + 84, bpp);
+        m.st32(d + 88, masks[0]);
+        m.st32(d + 92, masks[1]);
+        m.st32(d + 96, masks[2]);
         m.st32(d + 104, 0x40); // DDSCAPS_OFFSCREENPLAIN
     }
     if pal != 0 {
@@ -289,9 +407,13 @@ fn ms_SetFormat(c: &mut Cpu) {
 /// `CreateSample(this, surface, rect, flags, &sample)`.
 fn ms_CreateSample(c: &mut Cpu) {
     let m = c.mem();
-    let (surface, out) = (c.arg(1), c.arg(4));
+    let (mut surface, out) = (c.arg(1), c.arg(4));
     if surface != 0 {
         com::add_ref_raw(m, surface);
+    } else {
+        // Without a surface the stream makes one of its pictures' size (the game's way).
+        let (w, h) = with(id(c), |s| (s.width, s.height)).unwrap_or((320, 240));
+        surface = crate::ddraw::create_offscreen(m, w, h);
     }
     let sample = com::new_object(m, &SAMPLE, id(c));
     // The surface beside the stream's id: [vtable][refs][stream][surface].
@@ -334,14 +456,76 @@ static MEDIA_STREAM: Interface = Interface {
 
 // --- IDirectDrawStreamSample ---------------------------------------------------------------------
 
-/// `Update(this, flags, event, apc, apc data)`: the next frame into the surface; for now the
-/// end of the stream at once.
+/// `Update(this, flags, event, apc, apc data)`: waits for the next picture's time and puts the
+/// latest due picture into the sample's surface; the end of the stream after the last.
 fn smp_Update(c: &mut Cpu) {
-    ret_stdcall(c, MS_S_ENDOFSTREAM, 5);
+    let m = c.mem();
+    let (this, sid) = (c.arg(0), id(c));
+    let surface = m.ld32(this + 12);
+    // Wait for the next picture (as DirectShow's synchronous Update), in short sleeps.
+    loop {
+        let wait = with(sid, |s| {
+            let due = s.next.as_ref()?.time;
+            s.running.then(|| due - s.time())
+        })
+        .flatten();
+        match wait {
+            Some(w) if w > 0.0 => host::sleep_ms(((w * 1000.0).ceil() as u32).min(20)),
+            _ => break,
+        }
+    }
+    // The latest picture due (late pictures are skipped).
+    let frame = with(sid, |s| {
+        let now = s.time();
+        let mut f = s.next.take()?;
+        s.next_picture();
+        while s.next.as_ref().is_some_and(|n| n.time <= now) {
+            f = s.next.take()?;
+            s.next_picture();
+        }
+        Some(f)
+    })
+    .flatten();
+    let Some(frame) = frame else {
+        return ret_stdcall(c, MS_S_ENDOFSTREAM, 5);
+    };
+    if let Some(info) = crate::ddraw::info(m, surface) {
+        put_picture(m, &info, &frame);
+    }
+    ok(c, 5)
+}
+
+/// A decoded picture into a surface, converted to its pixel format (16 or 32 bits by its masks).
+fn put_picture(m: Mem, info: &crate::ddraw::SurfaceInfo, f: &rc_mpeg::Frame) {
+    let rgba = f.to_rgba();
+    let (w, h) = (f.width.min(info.width), f.height.min(info.height));
+    let field = |mask: u32, v: u8| -> u32 {
+        if mask == 0 {
+            return 0;
+        }
+        let shift = mask.trailing_zeros();
+        let bits = (mask >> shift).count_ones();
+        ((u32::from(v) >> (8 - bits.min(8))) << shift) & mask
+    };
+    let bytes = info.bpp / 8;
+    let mut row = vec![0u8; (w * bytes) as usize];
+    for y in 0..h {
+        let src = &rgba[(y * f.width * 4) as usize..];
+        for x in 0..w as usize {
+            let p = &src[x * 4..x * 4 + 3];
+            let v = field(info.masks[0], p[0])
+                | field(info.masks[1], p[1])
+                | field(info.masks[2], p[2]);
+            let o = x * bytes as usize;
+            row[o..o + bytes as usize].copy_from_slice(&v.to_le_bytes()[..bytes as usize]);
+        }
+        m.write(info.buf + y * info.pitch, &row);
+    }
 }
 
 fn smp_CompletionStatus(c: &mut Cpu) {
-    ret_stdcall(c, MS_S_ENDOFSTREAM, 3);
+    let ended = with(id(c), |s| s.ended).unwrap_or(true);
+    ret_stdcall(c, if ended { MS_S_ENDOFSTREAM } else { S_OK }, 3);
 }
 
 /// `GetSurface(this, &surface, &rect)`.
