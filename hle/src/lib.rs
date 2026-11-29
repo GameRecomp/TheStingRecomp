@@ -34,6 +34,7 @@ pub mod dsound;
 mod enlarging;
 pub mod glyphs;
 pub mod kernel32;
+pub mod kernel32_mfc;
 pub mod mixer;
 pub mod mss32;
 pub mod msvcrt;
@@ -123,6 +124,7 @@ pub fn register_all() {
     rc_platform::set_input_sink(on_input);
     rc_platform::audio::set_mixer(mixer::mix);
     kernel32::register();
+    kernel32_mfc::register();
     user32::register();
     small::register();
     mss32::register();
