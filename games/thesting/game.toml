@@ -186,6 +186,35 @@ files = [
   { path = "Sting.exe", size = 10448896, sha256 = "f5402a55911ec001e416bdc1993a30d2c2bf0b5f0fd516122e06567fd42fc713" },
 ]
 
+[[variant]]
+id = "cd-pl"
+store = "cd"
+language = "pl"
+content = ["base"]
+notes = """The Sting! - Kariera Gangstera (Polish, V2.0f, linked 2001-07-23; the 2003 re-release), as \
+archived on archive.org (item the-sting-pl): a Nero image (the data track in 2048-byte sectors and \
+eleven audio tracks, their table in the image's DAOX chunk), read as a raw image. InstallShield 6 \
+installer; its script copies the plain executable Setup/Sting.exe from the CD, which is lifted itself."""
+cd_dirs = ["Game", "TheSting!.exe"]
+from_cd = [{ from = "Setup/Sting.exe", to = "Sting.exe" }]
+# from the Nero image's track list (recomp tracks)
+cd_audio = [
+  { track = 2, start = 104565, sectors = 8697, lba = 104565 },
+  { track = 3, start = 113262, sectors = 19294, lba = 113262 },
+  { track = 4, start = 132556, sectors = 8933, lba = 132556 },
+  { track = 5, start = 141489, sectors = 11789, lba = 141489 },
+  { track = 6, start = 153278, sectors = 15903, lba = 153278 },
+  { track = 7, start = 169181, sectors = 13929, lba = 169181 },
+  { track = 8, start = 183110, sectors = 11365, lba = 183110 },
+  { track = 9, start = 194475, sectors = 9493, lba = 194475 },
+  { track = 10, start = 203968, sectors = 9955, lba = 203968 },
+  { track = 11, start = 213923, sectors = 10458, lba = 213923 },
+  { track = 12, start = 224381, sectors = 12725, lba = 224381 },
+]
+media = [
+  { file = "The Sting!.nrg", kind = "iso", size = 526239146, sha256 = "5ab76c36efb891f024d221da248c386207d90491a08fc338d087eda352d13dfd", url = "https://archive.org/download/the-sting-pl/The%20Sting%21.nrg" },
+]
+
 # --- Binaries ---------------------------------------------------------------------------------
 
 [[binary]]
@@ -309,3 +338,51 @@ size = 114688
 sha256 = "3226164e93a2b3ff6b795ab4ee7a0792f92197c347f03fa14a31bd058b11a13a"
 variants = ["cd-es"]
 notes = "The Spanish CD's start program (install, DirectX 8). Not the game."
+
+[[binary]]
+name = "Sting.exe"
+role = "main"
+treatment = "lift"
+size = 10219520
+sha256 = "866867868588748383fbd2eae76b7b2d023f2fba284bba5763ccebc373cc14d0"
+variants = ["cd-pl"]
+notes = "The Polish CD's V2.0f, linked 2001-07-23, plain; copied from the CD's Setup folder by the installer's script. MSVC 6, MFC 4.2, base 0x400000, no relocations."
+
+[[binary]]
+name = "MFC42.DLL"
+role = "library"
+treatment = "lift"
+size = 995383
+sha256 = "ec63a85030c60716acdcf060abfaa95a6a3528631622fa60e7d17fbea2f751f9"
+variants = ["cd-pl"]
+# As the other MFC42.DLL: beyond a browser's guest memory at its own base.
+base = 0x01000000
+notes = "MFC 4.2 (6.00.8665.0), the Polish CD's (its InstallShield setup ships a newer one)."
+
+[[binary]]
+name = "MSVCIRT.DLL"
+role = "library"
+treatment = "lift"
+size = 77878
+sha256 = "197861c071a58745285c08f2a82a4563ec48029af3d4cc03acfff22588c804df"
+variants = ["cd-pl"]
+base = 0x01100000
+notes = "The old iostream library (6.00.8168.0) as the Polish CD ships it (another build than the other CDs')."
+
+[[binary]]
+name = "SHLWAPI.DLL"
+role = "library"
+treatment = "hle"
+size = 300304
+sha256 = "de61b6172fb6805d38874107ad1b0cb74639de31203e70e53027726639281343"
+variants = ["cd-pl"]
+notes = "5.50.4134.600, the Polish CD's. HLE as the other one."
+
+[[binary]]
+name = "TheSting!.exe"
+role = "tool"
+treatment = "ignore"
+size = 114688
+sha256 = "0c139adb90e31f7d63407f198807bc312130db252d2eed93c59754fa902838df"
+variants = ["cd-pl"]
+notes = "The Polish CD's start program. Not the game."

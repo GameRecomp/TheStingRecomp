@@ -275,7 +275,9 @@ Binary treatment (German; the others in TARGETS):
 - [x] A soak: a new game, 8000 frames of clicks across the city, no trap
 - [x] French (`cd-fr`, its own V2.0j) and Hungarian (`cd-hu`, its V2.0h lifted) to their menus
 - [x] Spanish (`cd-es`): its data on the French V2.0j as the English (SecuROM), to its menu
-- [ ] Polish (InstallShield, an image without its audio tracks), Russian (InstallShield, the RARs' members)
+- [x] Polish (`cd-pl`): a Nero image (read as a raw one), InstallShield 6, its executable copied from the CD
+      (`from_cd`), its own MFC42 and MSVCIRT lifted; to its menu
+- [ ] Russian (InstallShield, the RARs' members from archive.org)
 - [ ] Played through by hand
 
 ### M8 – Converter and platforms
