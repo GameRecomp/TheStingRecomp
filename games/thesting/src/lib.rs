@@ -36,9 +36,10 @@ mod generated {
     include!(concat!(env!("OUT_DIR"), "/generated.rs"));
 }
 
-/// The game's executable: the German release names it `Clou2.exe`, the others `Sting.exe`
+/// The game's executable: the German release names it `Clou2.exe`, the Hungarian `nagybalhe.exe`,
+/// the others `Sting.exe`
 /// (docs/TARGETS.md).
-pub const EXE_NAMES: [&str; 2] = ["Clou2.exe", "Sting.exe"];
+pub const EXE_NAMES: [&str; 3] = ["Clou2.exe", "Sting.exe", "nagybalhe.exe"];
 
 /// The DLLs shipped with the game that are lifted (game.toml), mapped before the executable:
 /// MSVCIRT first, which MFC does not need, then MFC.

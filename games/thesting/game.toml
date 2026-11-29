@@ -90,6 +90,60 @@ files = [
   { path = "Sting.exe", size = 10448896, sha256 = "f5402a55911ec001e416bdc1993a30d2c2bf0b5f0fd516122e06567fd42fc713" },
 ]
 
+[[variant]]
+id = "cd-fr"
+store = "cd"
+language = "fr"
+content = ["base"]
+notes = """The Sting! (French, V2.0j, linked 2001-08-24), as archived on archive.org (item \
+the-sting_202510): a zip holding an Alcohol 120% image (MDF: the MODE1/2352 data track and eleven \
+audio tracks, no cue sheet; the tracks pinned from the image's silences by recomp tracks). Wise \
+installer; its executable Setup/Sting.exe is plain (no SecuROM)."""
+cd_dirs = ["Game", "TheSting!.exe"]
+# worked out from the image's silences (recomp tracks): no cue sheet is archived
+cd_audio = [
+  { track = 2, start = 175037, sectors = 8572, lba = 175037 },
+  { track = 3, start = 183609, sectors = 19177, lba = 183609 },
+  { track = 4, start = 202786, sectors = 8791, lba = 202786 },
+  { track = 5, start = 211577, sectors = 11653, lba = 211577 },
+  { track = 6, start = 223230, sectors = 15800, lba = 223230 },
+  { track = 7, start = 239030, sectors = 13792, lba = 239030 },
+  { track = 8, start = 252822, sectors = 11257, lba = 252822 },
+  { track = 9, start = 264079, sectors = 9354, lba = 264079 },
+  { track = 10, start = 273433, sectors = 9816, lba = 273433 },
+  { track = 11, start = 283249, sectors = 10318, lba = 283249 },
+  { track = 12, start = 293567, sectors = 12756, lba = 293567 },
+]
+media = [
+  { file = "TheSting!.zip", kind = "packed", size = 601949216, sha256 = "6ee3896aced4f4c2440788819274488cc7e02141208252829c5ca28f18cc4043", url = "https://archive.org/download/the-sting_202510/TheSting%21.zip" },
+]
+
+[[variant]]
+id = "cd-hu"
+store = "cd"
+language = "hu"
+content = ["base"]
+notes = """A Nagy Balhé! (Hungarian, V2.0h, linked 2001-09-11), as archived on archive.org (item \
+the-sting_202308): one raw image of the MODE1/2352 data track and eleven audio tracks, with its cue \
+sheet. Wise installer; its executable Setup/nagybalhe.exe is plain (no SecuROM) and lifted itself."""
+cd_dirs = ["Game", "ANagyBalhe!.exe"]
+cd_audio = [
+  { track = 2, start = 154056, sectors = 8697, lba = 154056 },
+  { track = 3, start = 162753, sectors = 19294, lba = 162753 },
+  { track = 4, start = 182047, sectors = 8933, lba = 182047 },
+  { track = 5, start = 190980, sectors = 11789, lba = 190980 },
+  { track = 6, start = 202769, sectors = 15903, lba = 202769 },
+  { track = 7, start = 218672, sectors = 13929, lba = 218672 },
+  { track = 8, start = 232601, sectors = 11365, lba = 232601 },
+  { track = 9, start = 243966, sectors = 9493, lba = 243966 },
+  { track = 10, start = 253459, sectors = 9955, lba = 253459 },
+  { track = 11, start = 263414, sectors = 10458, lba = 263414 },
+  { track = 12, start = 273872, sectors = 12725, lba = 273872 },
+]
+media = [
+  { file = "The Sting!.bin", kind = "iso", size = 674076144, sha256 = "52f603783ffda58f347f3b69d849734505b525e6e7e23d0231dbf05935fc8d6d", url = "https://archive.org/download/the-sting_202308/The%20Sting%21.bin" },
+]
+
 # --- Binaries ---------------------------------------------------------------------------------
 
 [[binary]]
@@ -107,7 +161,7 @@ role = "library"
 treatment = "lift"
 size = 995383
 sha256 = "0bd4d2b2fab316e2b6167cba5029721eb5848087645ef44f2ccb09f1108383fd"
-variants = ["cd-de", "cd-en"]
+variants = ["cd-de", "cd-en", "cd-fr", "cd-hu"]
 notes = "MFC 4.2 (6.00.8267.0), shipped in the installer for the system folder. The game imports 241 functions by ordinal."
 
 [[binary]]
@@ -116,7 +170,7 @@ role = "library"
 treatment = "lift"
 size = 77878
 sha256 = "647f7534aaaedffa93534e4cb9b24bfcf91524828ff0364d88973be58139e255"
-variants = ["cd-de", "cd-en"]
+variants = ["cd-de", "cd-en", "cd-fr", "cd-hu"]
 notes = "The old iostream library (6.00.8168.0), shipped in the installer. 14 imports (a log file)."
 
 [[binary]]
@@ -125,7 +179,7 @@ role = "library"
 treatment = "hle"
 size = 131856
 sha256 = "2ea7e3a82eb859f0f97012f68719e0f8f0a7d57a881da7c403fe74cf8c37f5bb"
-variants = ["cd-de", "cd-en"]
+variants = ["cd-de", "cd-en", "cd-fr", "cd-hu"]
 notes = "4.72.3110.0, shipped in the installer. Six path and string helpers: less work in HLE than lifting the library and what it imports."
 
 [[binary]]
@@ -143,8 +197,8 @@ role = "main"
 treatment = "lift"
 size = 10448896
 sha256 = "f5402a55911ec001e416bdc1993a30d2c2bf0b5f0fd516122e06567fd42fc713"
-variants = ["cd-en"]
-notes = "The French CD's V2.0j, linked 2001-08-24, plain: the English variant's executable (a supplement). MSVC 6, MFC 4.2, base 0x400000, no relocations."
+variants = ["cd-en", "cd-fr"]
+notes = "The French CD's V2.0j, linked 2001-08-24, plain: the French variant's executable and the English variant's (a supplement). MSVC 6, MFC 4.2, base 0x400000, no relocations."
 
 [[binary]]
 name = "Sting.exe.res"
@@ -163,3 +217,30 @@ size = 114688
 sha256 = "2542882b0e5cf38ac70c0fd9d8d945f05efdfda04b0e3122e39ba6e31febf478"
 variants = ["cd-en"]
 notes = "The CD's start program (install, DirectX 8). Not the game."
+
+[[binary]]
+name = "TheSting!.exe"
+role = "tool"
+treatment = "ignore"
+size = 114688
+sha256 = "36e0e9a4504d4c0255a26aa43a984b20061aa228e330c94e4e6c81d93d9c932a"
+variants = ["cd-fr"]
+notes = "The French CD's start program (install, DirectX 8). Not the game."
+
+[[binary]]
+name = "nagybalhe.exe"
+role = "main"
+treatment = "lift"
+size = 10522624
+sha256 = "df701e3da07b497c90288f014941f2023545c3a71a80a1ddf5da4352290e234b"
+variants = ["cd-hu"]
+notes = "The Hungarian CD's V2.0h, linked 2001-09-11, plain. MSVC 6, MFC 4.2, base 0x400000, no relocations; its registry key is Software\\neoSoftware\\ANagyBalhe!."
+
+[[binary]]
+name = "ANagyBalhe!.exe"
+role = "tool"
+treatment = "ignore"
+size = 114688
+sha256 = "780836321a1891c0073d6a92b7ceb9f7d9d0e8df5a70b3c2b1bd65dc5e2e1aa2"
+variants = ["cd-hu"]
+notes = "The Hungarian CD's start program (install, DirectX 8). Not the game."

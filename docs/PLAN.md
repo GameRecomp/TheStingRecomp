@@ -270,7 +270,8 @@ Binary treatment (German; the others in TARGETS):
 - [x] English: the English CD's data on the French CD's plain V2.0j (decision log), its loading text and fonts
       from the English executable's resources
 - [ ] The 2.x builds' tutorial: an HTML page in Internet Explorer's WebBrowser control (dialog 603, `Shell.Explorer`)
-- [ ] The other languages
+- [x] French (`cd-fr`, its own V2.0j) and Hungarian (`cd-hu`, its V2.0h lifted) to their menus
+- [ ] Polish (InstallShield, an image without its audio tracks), Spanish (SecuROM, a 7z), Russian (RARs only)
 - [ ] Played through by hand
 
 ### M8 – Converter and platforms

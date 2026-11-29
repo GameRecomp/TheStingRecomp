@@ -34,6 +34,12 @@ export const GAMES = {
           { file: 'TheSting!.zip', size: 601949216, url: `${IA}the-sting_202510/TheSting%21.zip`,
             sha256: '6ee3896aced4f4c2440788819274488cc7e02141208252829c5ca28f18cc4043' },
         ] },
+      { code: 'fr', label: 'Français', title: 'The Sting!', file: 'TheSting!.zip',
+        url: `${IA}the-sting_202510/TheSting%21.zip`, size: 601949216,
+        sha256: '6ee3896aced4f4c2440788819274488cc7e02141208252829c5ca28f18cc4043' },
+      { code: 'hu', label: 'Magyar', title: 'A Nagy Balhé!', file: 'The Sting!.bin',
+        url: `${IA}the-sting_202308/The%20Sting%21.bin`, size: 674076144,
+        sha256: '52f603783ffda58f347f3b69d849734505b525e6e7e23d0231dbf05935fc8d6d' },
     ],
   },
 };
