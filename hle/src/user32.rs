@@ -275,6 +275,11 @@ pub fn post_input(m: Msg) {
     }
 }
 
+/// Queue a message for a window as `PostMessage` does (MCI's notifications).
+pub fn post(m: Msg) {
+    st().queue.push_back(m);
+}
+
 /// The pointer's position in the game's frame.
 pub fn cursor() -> (i32, i32) {
     st().cursor

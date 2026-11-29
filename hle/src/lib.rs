@@ -39,6 +39,7 @@ pub mod gdi;
 pub mod glyphs;
 pub mod kernel32;
 pub mod kernel32_mfc;
+pub mod mci;
 pub mod mfcdelay;
 pub mod mixer;
 pub mod mss32;
@@ -205,10 +206,55 @@ fn measure_fps() {
     }
 }
 
+/// `RC_AUDIO_DUMP=file.wav`: the mixer pulled at each frame for the time the guest's clock moved
+/// on, written as a 16-bit stereo WAV when the run ends (scripted runs hear nothing otherwise).
+mod audio_dump {
+    use std::sync::Mutex;
+
+    static DUMP: Mutex<Option<(u64, Vec<i16>)>> = Mutex::new(None);
+
+    pub fn frame() {
+        let Some(path) = rc_runtime::host::env("RC_AUDIO_DUMP") else {
+            return;
+        };
+        let now = rc_runtime::clock::ticks_ms();
+        let mut d = DUMP.lock().expect("dump");
+        let (last, samples) = d.get_or_insert((now, Vec::new()));
+        let rate = u64::from(rc_platform::audio::RATE);
+        let frames = ((now - *last) * rate / 1000) as usize;
+        *last += frames as u64 * 1000 / rate;
+        let mut buf = vec![0f32; 2 * frames];
+        rc_platform::audio::mix(&mut buf);
+        samples.extend(buf.iter().map(|x| (x.clamp(-1.0, 1.0) * 32767.0) as i16));
+        // Written every frame: the run may end anywhere (a few MB at most).
+        let data: Vec<u8> = samples.iter().flat_map(|s| s.to_le_bytes()).collect();
+        let mut wav = Vec::with_capacity(44 + data.len());
+        wav.extend_from_slice(b"RIFF");
+        wav.extend_from_slice(&(36 + data.len() as u32).to_le_bytes());
+        wav.extend_from_slice(b"WAVEfmt ");
+        for v in [
+            16u32,
+            0x0002_0001,
+            rc_platform::audio::RATE,
+            rc_platform::audio::RATE * 4,
+            0x0010_0004,
+        ] {
+            wav.extend_from_slice(&v.to_le_bytes());
+        }
+        wav.extend_from_slice(b"data");
+        wav.extend_from_slice(&(data.len() as u32).to_le_bytes());
+        wav.extend_from_slice(&data);
+        if samples.len() % (2 * 44_100) < 2 * 1500 {
+            rc_runtime::host::write(std::path::Path::new(&path), &wav);
+        }
+    }
+}
+
 pub(crate) fn frame_done(c: &mut Cpu) {
     if rc_runtime::clock::is_virtual() {
         rc_runtime::clock::advance_ms(16);
     }
+    audio_dump::frame();
     let n = rc_platform::frame_number();
     measure_fps();
     fps_trace(n);
@@ -419,6 +465,25 @@ fn scripted_key(what: &str) -> Option<(u8, u32)> {
         "alt" => (0x38, 0x12),
         "s" => (0x1f, 0x53),
         "q" => (0x10, 0x51),
+        "shift" => (0x2a, 0x10),
+        "backspace" => (0x0e, 0x08),
+        // F1 to F10 (scan codes 0x3b..0x44), the digits 0 to 9, the letters A to Z.
+        k if k.len() >= 2
+            && k.starts_with('f')
+            && k[1..].parse::<u8>().is_ok_and(|n| (1..=10).contains(&n)) =>
+        {
+            let n: u8 = k[1..].parse().ok()?;
+            (0x3a + n, 0x6f + u32::from(n))
+        }
+        k if k.len() == 1 && k.as_bytes()[0].is_ascii_digit() => {
+            let d = k.as_bytes()[0] - b'0';
+            (if d == 0 { 0x0b } else { 0x01 + d }, u32::from(b'0' + d))
+        }
+        k if k.len() == 1 && k.as_bytes()[0].is_ascii_lowercase() => {
+            const SCAN: &[u8; 26] = b"\x1e\x30\x2e\x20\x12\x21\x22\x23\x17\x24\x25\x26\x32\x31\x18\x19\x10\x13\x1f\x14\x16\x2f\x11\x2d\x15\x2c";
+            let i = k.as_bytes()[0] - b'a';
+            (SCAN[usize::from(i)], u32::from(b'A' + i))
+        }
         _ => return None,
     })
 }
@@ -426,5 +491,6 @@ fn scripted_key(what: &str) -> Option<(u8, u32)> {
 /// Where a guest thread may give way to another (`Sleep`, waits, the message loop).
 pub(crate) fn yield_point(c: &mut Cpu) {
     winmm::pump_timers(c);
+    mci::pump(c.mem());
     profile::time(profile::Section::Yield, rc_runtime::threads::yield_now);
 }

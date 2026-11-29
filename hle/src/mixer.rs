@@ -39,8 +39,9 @@ pub struct Voice {
     /// -1 left .. 1 right.
     pub pan: f32,
     pub playing: bool,
-    /// When it started, for the clock fallback.
+    /// When it started, for the clock fallback, and the position it started from.
     pub started: Stamp,
+    pub start_pos: f64,
     /// A streaming buffer (DirectSound): played round and round from this shared copy, which
     /// the game refills ahead of the play position.
     pub stream: Option<Arc<Mutex<Vec<i16>>>>,
@@ -74,6 +75,7 @@ pub fn play(id: u32, pcm: Arc<Pcm>, rate: u32, loops: u32, volume: f32, pan: f32
             pan,
             playing: true,
             started: Stamp::now(),
+            start_pos: 0.0,
             stream: None,
         },
     );
@@ -103,6 +105,7 @@ pub fn play_stream(
             pan,
             playing: true,
             started: Stamp::now(),
+            start_pos: 0.0,
             stream: Some(buf),
         },
     );
@@ -122,7 +125,16 @@ pub fn position(id: u32) -> Option<f64> {
         } else {
             v.pcm.rate.max(1)
         };
-        Some(v.started.elapsed_secs() * f64::from(rate))
+        Some(v.start_pos + v.started.elapsed_secs() * f64::from(rate))
+    }
+}
+
+/// Move a voice to `pos` frames (and its clock with it).
+pub fn seek(id: u32, pos: f64) {
+    if let Some(v) = mx().voices.get_mut(&id) {
+        v.pos = pos;
+        v.start_pos = pos;
+        v.started = Stamp::now();
     }
 }
 
@@ -160,7 +172,8 @@ pub fn playing(id: u32) -> bool {
         } else {
             v.pcm.rate.max(1)
         };
-        let secs = v.pcm.frames() as f64 / f64::from(rate) * f64::from(v.loops);
+        let frames = (v.pcm.frames() as f64 * f64::from(v.loops) - v.start_pos).max(0.0);
+        let secs = frames / f64::from(rate);
         if v.started.elapsed_secs() >= secs {
             v.playing = false;
         }

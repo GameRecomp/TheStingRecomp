@@ -16,6 +16,9 @@ use std::sync::{Arc, Mutex};
 const VOICE_BASE: u32 = 0xd500_0000;
 
 struct Buffer {
+    /// Played once (not DSBPLAY_LOOPING): the mixer's voice ends by itself.
+    once: bool,
+    pan: f32,
     /// Guest bytes (what `Lock` hands out).
     buf: u32,
     size: u32,
@@ -74,6 +77,8 @@ fn ds_DuplicateSoundBuffer(c: &mut Cpu) {
             stream: b.stream.clone(),
             playing: false,
             volume: b.volume,
+            once: false,
+            pan: b.pan,
         })
     };
     let Some(copy) = copy else {
@@ -131,6 +136,8 @@ fn ds_CreateSoundBuffer(c: &mut Cpu) {
             stream: Arc::new(Mutex::new(vec![0; frames * usize::from(channels.max(1))])),
             playing: false,
             volume: 1.0,
+            once: false,
+            pan: 0.0,
         },
     );
     m.st32(out, com::new_object(m, &BUFFER, id));
@@ -200,14 +207,24 @@ fn b_GetFormat(c: &mut Cpu) {
     ret_stdcall(c, S_OK, 4);
 }
 
+/// DSBSTATUS_PLAYING 1, DSBSTATUS_LOOPING 4: a sound played once is over when its voice ends.
 fn b_GetStatus(c: &mut Cpu) {
     let id = bid(c);
-    let playing = BUFFERS
-        .lock()
-        .expect("dsound")
-        .get(&id)
-        .is_some_and(|b| b.playing);
-    c.mem().st32(c.arg(1), if playing { 1 | 4 } else { 0 }); // PLAYING | LOOPING
+    let st = {
+        let mut bs = BUFFERS.lock().expect("dsound");
+        bs.get_mut(&id).map(|b| {
+            if b.playing && b.once && !crate::mixer::playing(VOICE_BASE + id) {
+                b.playing = false;
+            }
+            (b.playing, b.once)
+        })
+    };
+    let v = match st {
+        Some((true, true)) => 1,
+        Some((true, false)) => 1 | 4,
+        _ => 0,
+    };
+    c.mem().st32(c.arg(1), v);
     ret_stdcall(c, S_OK, 2);
 }
 
@@ -283,19 +300,46 @@ fn b_Unlock(c: &mut Cpu) {
     ret_stdcall(c, S_OK, 5);
 }
 
+/// `Play(this, reserved, priority, flags)`: DSBPLAY_LOOPING (1) plays the buffer round and round
+/// as the game refills it (streaming); otherwise its sound once from the start.
 fn b_Play(c: &mut Cpu) {
     let id = bid(c);
+    let looping = c.arg(3) & 1 != 0;
     let v = {
         let mut bs = BUFFERS.lock().expect("dsound");
         bs.get_mut(&id).map(|b| {
             b.playing = true;
-            (b.stream.clone(), b.channels, b.rate, b.volume)
+            b.once = !looping;
+            (b.stream.clone(), b.channels, b.rate, b.volume, b.pan)
         })
     };
-    if let Some((s, ch, rate, vol)) = v {
-        crate::mixer::play_stream(VOICE_BASE + id, s, ch, rate, vol, 0.0);
+    if let Some((s, ch, rate, vol, pan)) = v {
+        if looping {
+            crate::mixer::play_stream(VOICE_BASE + id, s, ch, rate, vol, pan);
+        } else {
+            let samples = s.lock().expect("stream").clone();
+            let pcm = Arc::new(crate::mixer::Pcm {
+                samples,
+                channels: ch,
+                rate,
+            });
+            crate::mixer::play(VOICE_BASE + id, pcm, rate, 1, vol, pan);
+        }
     }
     ret_stdcall(c, S_OK, 4);
+}
+
+/// `SetPan(this, pan)`: hundredths of a decibel, the far side attenuated.
+fn b_SetPan(c: &mut Cpu) {
+    let id = bid(c);
+    let p = (c.arg(1) as i32).clamp(-10000, 10000);
+    let att = 1.0 - 10f32.powf(-(p.unsigned_abs() as f32) / 2000.0);
+    let pan = if p < 0 { -att } else { att };
+    if let Some(b) = BUFFERS.lock().expect("dsound").get_mut(&id) {
+        b.pan = pan;
+    }
+    crate::mixer::set(VOICE_BASE + id, |x| x.pan = pan);
+    ret_stdcall(c, S_OK, 2);
 }
 
 fn b_Stop(c: &mut Cpu) {
@@ -370,7 +414,7 @@ static BUFFER: Interface = Interface {
         ("SetCurrentPosition", Some(ok2)),
         ("SetFormat", Some(ok2)),
         ("SetVolume", Some(b_SetVolume)),
-        ("SetPan", Some(ok2)),
+        ("SetPan", Some(b_SetPan)),
         ("SetFrequency", Some(b_SetFrequency)),
         ("Stop", Some(b_Stop)),
         ("Unlock", Some(b_Unlock)),

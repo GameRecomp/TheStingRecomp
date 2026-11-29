@@ -3,8 +3,7 @@
 //! API (one device with the CD audio and wave volume lines, kept as values), multimedia timers
 //! (their callbacks run at the guest's yield points, on the thread that yields) and MCI.
 //!
-//! MCI answers "no such device" for now: the music (`cdaudio`) and the videos come in M6
-//! (docs/PLAN.md), with the CD's audio tracks and an MPEG-1 decoder of our own.
+//! MCI is [`crate::mci`]: the CD audio device on the audio tracks `recomp extract` took out.
 
 #![allow(non_snake_case)]
 
@@ -413,32 +412,15 @@ pub fn pump_timers(c: &mut Cpu) {
 
 // --- MCI ------------------------------------------------------------------------------------------------
 
-/// `mciSendCommandA(device, message, flags, params)`: no devices yet (MCIERR_DEVICE_NOT_INSTALLED
-/// for an open, MCIERR_INVALID_DEVICE_ID otherwise).
+/// `mciSendCommandA(device, message, flags, params)`: the CD audio device ([`crate::mci`]).
 fn mciSendCommandA(c: &mut Cpu) {
-    let (msg, params) = (arg(c, 1), arg(c, 3));
-    let m = c.mem();
-    let r = if msg == 0x0803 {
-        // MCI_OPEN: say which device was asked for.
-        let ty = m.ld32(params + 8);
-        let name = if ty > 0xffff {
-            crate::codepage::decode(&m.cstr(ty, 128))
-        } else {
-            format!("#{ty}")
-        };
-        let file = m.ld32(params + 12);
-        let file = if file > 0xffff {
-            crate::codepage::decode(&m.cstr(file, 260))
-        } else {
-            String::new()
-        };
-        crate::kernel32::log::info(&format!(
-            "mciSendCommand(MCI_OPEN, {name} {file}): no MCI devices yet (M6)"
+    let (dev, msg, flags, params) = (arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
+    let r = crate::mci::command(c.mem(), dev, msg, flags, params);
+    if r != 0 {
+        crate::kernel32::log::debug(&format!(
+            "mciSendCommand({dev}, {msg:#x}, {flags:#x}) = {r}"
         ));
-        306
-    } else {
-        257
-    };
+    }
     ret_stdcall(c, r, 4);
 }
 
