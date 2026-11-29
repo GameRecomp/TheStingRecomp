@@ -784,6 +784,34 @@ fn s_GetAttachedSurface(c: &mut Cpu) {
     }
 }
 
+/// `EnumAttachedSurfaces(this, context, callback)`: the back buffer and the z-buffer, each as
+/// `callback(surface, desc, context)` (a reference added, as DirectDraw does); stops when the
+/// callback returns DDENUMRET_CANCEL (0).
+fn s_EnumAttachedSurfaces(c: &mut Cpu) {
+    let m = c.mem();
+    let (context, callback) = (c.arg(1), c.arg(2));
+    let attached: Vec<u32> = surface(sid(c))
+        .map(|s| [s.back, s.zbuffer].into_iter().flatten().collect())
+        .unwrap_or_default();
+    let desc = (c.r[rc_runtime::cpu::ESP] - 0x200) & !15;
+    let saved = c.r[rc_runtime::cpu::ESP];
+    for id in attached {
+        let Some(a) = surface(id) else {
+            continue;
+        };
+        com::add_ref_raw(m, a.object);
+        m.st32(desc, 124);
+        put_desc(m, desc, &a, a.buf + a.ox * a.bytes());
+        c.r[rc_runtime::cpu::ESP] = desc - 0x20;
+        let r = rc_runtime::dispatch::call_guest(c, callback, &[a.object, desc, context]);
+        c.r[rc_runtime::cpu::ESP] = saved;
+        if r == 0 {
+            break;
+        }
+    }
+    ret_stdcall(c, S_OK, 3);
+}
+
 fn s_AddAttachedSurface(c: &mut Cpu) {
     let m = c.mem();
     let other = com::id_of(m, c.arg(1));
@@ -1001,6 +1029,40 @@ fn present_if_primary(c: &mut Cpu, id: u32) {
     rc_platform::submit_frame(s.width, s.height, rgba);
     apply_margin(c.mem());
     crate::frame_done(c);
+}
+
+/// `GetDC(this, &hdc)`: a GDI DC over the surface's pixels (the game draws text with GDI).
+fn s_GetDC(c: &mut Cpu) {
+    let m = c.mem();
+    let out = c.arg(1);
+    crate::d3d::flush_if_target(m, c.arg(0));
+    let id = sid(c);
+    let Some(s) = surface(id) else {
+        return ret_stdcall(c, DDERR_GENERIC, 2);
+    };
+    let dc = crate::gdi::surface_dc(
+        s.buf + s.ox * s.bytes(),
+        s.width,
+        s.height,
+        s.pitch,
+        s.bpp,
+        [s.masks[0], s.masks[1], s.masks[2]],
+    );
+    if let Some(x) = st().surfaces.get_mut(&id) {
+        x.version = x.version.wrapping_add(1);
+    }
+    m.st32(out, dc);
+    ret_stdcall(c, S_OK, 2);
+}
+
+fn s_ReleaseDC(c: &mut Cpu) {
+    crate::gdi::release_surface_dc(c.arg(1));
+    let id = sid(c);
+    if let Some(x) = st().surfaces.get_mut(&id) {
+        x.version = x.version.wrapping_add(1);
+    }
+    present_if_primary(c, id);
+    ret_stdcall(c, S_OK, 2);
 }
 
 fn s_Unlock(c: &mut Cpu) {
@@ -1443,7 +1505,7 @@ static SURFACE7: Interface = Interface {
         ("BltBatch", None),
         ("BltFast", Some(s_BltFast)),
         ("DeleteAttachedSurface", Some(ok3)),
-        ("EnumAttachedSurfaces", None),
+        ("EnumAttachedSurfaces", Some(s_EnumAttachedSurfaces)),
         ("EnumOverlayZOrders", None),
         ("Flip", Some(s_Flip)),
         ("GetAttachedSurface", Some(s_GetAttachedSurface)),
@@ -1451,7 +1513,7 @@ static SURFACE7: Interface = Interface {
         ("GetCaps", Some(s_GetCaps)),
         ("GetClipper", None),
         ("GetColorKey", Some(s_GetColorKey)),
-        ("GetDC", None),
+        ("GetDC", Some(s_GetDC)),
         ("GetFlipStatus", Some(ok2)),
         ("GetOverlayPosition", None),
         ("GetPalette", None),
@@ -1460,7 +1522,7 @@ static SURFACE7: Interface = Interface {
         ("Initialize", None),
         ("IsLost", Some(s_IsLost)),
         ("Lock", Some(s_Lock)),
-        ("ReleaseDC", None),
+        ("ReleaseDC", Some(s_ReleaseDC)),
         ("Restore", Some(ok1)),
         ("SetClipper", Some(ok2)),
         ("SetColorKey", Some(s_SetColorKey)),

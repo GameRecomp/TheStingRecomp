@@ -108,6 +108,276 @@ struct Device {
     state: State,
     /// The state the last draw saw, shared by the draws until it changes.
     snapshot: Option<Arc<State>>,
+    /// While a state block is recorded: the state before it began.
+    recording: Option<State>,
+}
+
+/// A state block: the parts of the state it holds, with their values.
+#[derive(Debug, Clone, Default)]
+struct StateBlock {
+    render: BTreeMap<u32, u32>,
+    stages: [BTreeMap<u32, u32>; 8],
+    textures: BTreeMap<usize, Option<(u32, u32)>>,
+    world: Option<Matrix>,
+    view: Option<Matrix>,
+    projection: Option<Matrix>,
+    viewport: Option<[f32; 6]>,
+    material: Option<[f32; 17]>,
+    lights: BTreeMap<u32, ([u8; 104], bool)>,
+}
+
+impl StateBlock {
+    /// What differs between `before` and `after`, with the values of `after`.
+    fn diff(before: &State, after: &State) -> StateBlock {
+        let mut b = StateBlock::default();
+        for (k, v) in &after.render {
+            if before.render.get(k) != Some(v) {
+                b.render.insert(*k, *v);
+            }
+        }
+        for i in 0..8 {
+            for (k, v) in &after.stages[i] {
+                if before.stages[i].get(k) != Some(v) {
+                    b.stages[i].insert(*k, *v);
+                }
+            }
+            if before.textures[i] != after.textures[i] {
+                b.textures.insert(i, after.textures[i]);
+            }
+        }
+        b.world = (before.world != after.world).then_some(after.world);
+        b.view = (before.view != after.view).then_some(after.view);
+        b.projection = (before.projection != after.projection).then_some(after.projection);
+        b.viewport = (before.viewport != after.viewport).then_some(after.viewport);
+        b.material = (before.material != after.material).then_some(after.material);
+        for (k, v) in &after.lights {
+            if before.lights.get(k) != Some(v) {
+                b.lights.insert(*k, *v);
+            }
+        }
+        b
+    }
+
+    /// Everything of `s` (D3DSBT_ALL 1), its pixel states (2) or its vertex states (3).
+    fn of(s: &State, kind: u32) -> StateBlock {
+        let mut b = StateBlock::default();
+        let pixel = kind != 3;
+        let vertex = kind != 2;
+        if pixel || vertex {
+            b.render = s.render.clone();
+        }
+        if pixel {
+            b.stages = s.stages.clone();
+            for (i, t) in s.textures.iter().enumerate() {
+                b.textures.insert(i, *t);
+            }
+        }
+        if vertex {
+            b.world = Some(s.world);
+            b.view = Some(s.view);
+            b.projection = Some(s.projection);
+            b.viewport = Some(s.viewport);
+            b.material = Some(s.material);
+            b.lights = s.lights.clone();
+        }
+        b
+    }
+
+    fn apply(&self, s: &mut State) {
+        for (k, v) in &self.render {
+            s.render.insert(*k, *v);
+        }
+        for i in 0..8 {
+            for (k, v) in &self.stages[i] {
+                s.stages[i].insert(*k, *v);
+            }
+        }
+        for (i, t) in &self.textures {
+            s.textures[*i] = *t;
+        }
+        if let Some(m) = self.world {
+            s.world = m;
+        }
+        if let Some(m) = self.view {
+            s.view = m;
+        }
+        if let Some(m) = self.projection {
+            s.projection = m;
+        }
+        if let Some(v) = self.viewport {
+            s.viewport = v;
+        }
+        if let Some(v) = self.material {
+            s.material = v;
+        }
+        for (k, v) in &self.lights {
+            s.lights.insert(*k, *v);
+        }
+    }
+
+    /// The parts this block holds, with the values `s` has now.
+    fn capture(&mut self, s: &State) {
+        for (k, v) in self.render.iter_mut() {
+            *v = s.render.get(k).copied().unwrap_or(*v);
+        }
+        for i in 0..8 {
+            for (k, v) in self.stages[i].iter_mut() {
+                *v = s.stages[i].get(k).copied().unwrap_or(*v);
+            }
+        }
+        for (i, t) in self.textures.iter_mut() {
+            *t = s.textures[*i];
+        }
+        if self.world.is_some() {
+            self.world = Some(s.world);
+        }
+        if self.view.is_some() {
+            self.view = Some(s.view);
+        }
+        if self.projection.is_some() {
+            self.projection = Some(s.projection);
+        }
+        if self.viewport.is_some() {
+            self.viewport = Some(s.viewport);
+        }
+        if self.material.is_some() {
+            self.material = Some(s.material);
+        }
+        for (k, v) in self.lights.iter_mut() {
+            if let Some(x) = s.lights.get(k) {
+                *v = *x;
+            }
+        }
+    }
+}
+
+static BLOCKS: Mutex<(u32, BTreeMap<u32, StateBlock>)> = Mutex::new((1, BTreeMap::new()));
+
+fn new_block(b: StateBlock) -> u32 {
+    let mut t = BLOCKS.lock().expect("state blocks");
+    let h = t.0;
+    t.0 += 1;
+    t.1.insert(h, b);
+    h
+}
+
+/// The visibility of a sphere (centre in world space, radius) against the frustum of
+/// world × view × projection: the D3DVIS_* bits of each plane (left, right, top, bottom, near,
+/// far: intersect 1, outside 2, two bits each from bit 2) and in the low bits overall (inside 0,
+/// intersects 1, outside 2).
+pub(crate) fn sphere_visibility(m: &Matrix, (x, y, z): (f32, f32, f32), r: f32) -> u32 {
+    // Column j of the row-vector matrix.
+    let col = |j: usize| [m[j], m[4 + j], m[8 + j], m[12 + j]];
+    let (c1, c2, c3, c4) = (col(0), col(1), col(2), col(3));
+    let add = |a: [f32; 4], b: [f32; 4], k: f32| {
+        [
+            a[0] + k * b[0],
+            a[1] + k * b[1],
+            a[2] + k * b[2],
+            a[3] + k * b[3],
+        ]
+    };
+    let planes = [
+        add(c4, c1, 1.0),
+        add(c4, c1, -1.0),
+        add(c4, c2, -1.0),
+        add(c4, c2, 1.0),
+        c3,
+        add(c4, c3, -1.0),
+    ];
+    let mut flags = 0;
+    let (mut any_out, mut any_cut) = (false, false);
+    for (i, p) in planes.iter().enumerate() {
+        let n = (p[0] * p[0] + p[1] * p[1] + p[2] * p[2]).sqrt().max(1e-12);
+        let d = (p[0] * x + p[1] * y + p[2] * z + p[3]) / n;
+        if d < -r {
+            flags |= 2 << (2 + 2 * i);
+            any_out = true;
+        } else if d < r {
+            flags |= 1 << (2 + 2 * i);
+            any_cut = true;
+        }
+    }
+    flags
+        | if any_out {
+            2
+        } else if any_cut {
+            1
+        } else {
+            0
+        }
+}
+
+/// `ComputeSphereVisibility(this, centres, radii, n, flags, results)`.
+fn dev_ComputeSphereVisibility(c: &mut Cpu) {
+    let m = c.mem();
+    let (centres, radii, n, out) = (c.arg(1), c.arg(2), c.arg(3), c.arg(5));
+    let wvp = with_dev(c, |d| {
+        multiply(
+            &multiply(&d.state.world, &d.state.view),
+            &d.state.projection,
+        )
+    })
+    .unwrap_or(IDENTITY);
+    for i in 0..n {
+        let p = centres + 12 * i;
+        let centre = (read_f32(m, p), read_f32(m, p + 4), read_f32(m, p + 8));
+        let v = sphere_visibility(&wvp, centre, read_f32(m, radii + 4 * i));
+        m.st32(out + 4 * i, v);
+    }
+    ret_stdcall(c, S_OK, 6);
+}
+
+fn dev_BeginStateBlock(c: &mut Cpu) {
+    with_dev(c, |d| d.recording = Some(d.state.clone()));
+    ret_stdcall(c, S_OK, 1);
+}
+
+/// `EndStateBlock(this, &handle)`: what the calls since `BeginStateBlock` set, which were
+/// recorded and not applied.
+fn dev_EndStateBlock(c: &mut Cpu) {
+    let out = c.arg(1);
+    let b = with_dev(c, |d| {
+        let before = d.recording.take()?;
+        let b = StateBlock::diff(&before, &d.state);
+        d.state = before;
+        Some(b)
+    })
+    .flatten()
+    .unwrap_or_default();
+    c.mem().st32(out, new_block(b));
+    ret_stdcall(c, S_OK, 2);
+}
+
+fn dev_ApplyStateBlock(c: &mut Cpu) {
+    let h = c.arg(1);
+    let b = BLOCKS.lock().expect("state blocks").1.get(&h).cloned();
+    if let Some(b) = b {
+        with_dev(c, |d| b.apply(&mut d.state));
+    }
+    ret_stdcall(c, S_OK, 2);
+}
+
+fn dev_CaptureStateBlock(c: &mut Cpu) {
+    let h = c.arg(1);
+    let state = with_dev(c, |d| d.state.clone());
+    if let (Some(s), Some(b)) = (state, BLOCKS.lock().expect("state blocks").1.get_mut(&h)) {
+        b.capture(&s);
+    }
+    ret_stdcall(c, S_OK, 2);
+}
+
+fn dev_DeleteStateBlock(c: &mut Cpu) {
+    BLOCKS.lock().expect("state blocks").1.remove(&c.arg(1));
+    ret_stdcall(c, S_OK, 2);
+}
+
+/// `CreateStateBlock(this, type, &handle)`.
+fn dev_CreateStateBlock(c: &mut Cpu) {
+    let (kind, out) = (c.arg(1), c.arg(2));
+    let b = with_dev(c, |d| StateBlock::of(&d.state, kind)).unwrap_or_default();
+    c.mem().st32(out, new_block(b));
+    ret_stdcall(c, S_OK, 3);
 }
 
 struct VertexBuffer {
@@ -962,6 +1232,7 @@ fn d3d_CreateDevice(c: &mut Cpu) {
         Device {
             state,
             snapshot: None,
+            recording: None,
         },
     );
     m.st32(out, com::new_object(m, &DEVICE7, id));
@@ -1649,8 +1920,8 @@ static DEVICE7: Interface = Interface {
         ("GetLight", Some(dev_GetLight)),
         ("SetRenderState", Some(dev_SetRenderState)),
         ("GetRenderState", Some(dev_GetRenderState)),
-        ("BeginStateBlock", None),
-        ("EndStateBlock", None),
+        ("BeginStateBlock", Some(dev_BeginStateBlock)),
+        ("EndStateBlock", Some(dev_EndStateBlock)),
         ("PreLoad", Some(dev_PreLoad)),
         ("DrawPrimitive", Some(dev_DrawPrimitive)),
         ("DrawIndexedPrimitive", Some(dev_DrawIndexedPrimitive)),
@@ -1660,16 +1931,16 @@ static DEVICE7: Interface = Interface {
         ("DrawIndexedPrimitiveStrided", None),
         ("DrawPrimitiveVB", Some(dev_DrawPrimitiveVB)),
         ("DrawIndexedPrimitiveVB", Some(dev_DrawIndexedPrimitiveVB)),
-        ("ComputeSphereVisibility", None),
+        ("ComputeSphereVisibility", Some(dev_ComputeSphereVisibility)),
         ("GetTexture", Some(dev_GetTexture)),
         ("SetTexture", Some(dev_SetTexture)),
         ("GetTextureStageState", Some(dev_GetTextureStageState)),
         ("SetTextureStageState", Some(dev_SetTextureStageState)),
         ("ValidateDevice", Some(dev_ValidateDevice)),
-        ("ApplyStateBlock", None),
-        ("CaptureStateBlock", None),
-        ("DeleteStateBlock", None),
-        ("CreateStateBlock", None),
+        ("ApplyStateBlock", Some(dev_ApplyStateBlock)),
+        ("CaptureStateBlock", Some(dev_CaptureStateBlock)),
+        ("DeleteStateBlock", Some(dev_DeleteStateBlock)),
+        ("CreateStateBlock", Some(dev_CreateStateBlock)),
         ("Load", Some(dev_Load)),
         ("LightEnable", Some(dev_LightEnable)),
         ("GetLightEnable", Some(dev_GetLightEnable)),
@@ -1698,6 +1969,36 @@ static VB7: Interface = Interface {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn spheres_against_the_frustum() {
+        // A projection of x and y onto [-w, w] with w = z, z onto [0, w] for z in [1, 100].
+        let (zn, zf) = (1.0f32, 100.0f32);
+        let q = zf / (zf - zn);
+        let proj: Matrix = [
+            1.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            1.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            q,
+            1.0,
+            0.0,
+            0.0,
+            -q * zn,
+            0.0,
+        ];
+        assert_eq!(sphere_visibility(&proj, (0.0, 0.0, 50.0), 1.0), 0);
+        assert_eq!(sphere_visibility(&proj, (0.0, 0.0, -10.0), 1.0) & 3, 2);
+        assert_eq!(sphere_visibility(&proj, (0.0, 0.0, 1.0), 2.0) & 3, 1);
+        assert_ne!(sphere_visibility(&proj, (200.0, 0.0, 50.0), 1.0) & 0x20, 0);
+        // outside right
+    }
 
     #[test]
     fn vertex_sizes() {

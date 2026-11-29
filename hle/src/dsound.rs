@@ -57,6 +57,40 @@ fn DirectSoundCreate(c: &mut Cpu) {
     ret_stdcall(c, S_OK, 3);
 }
 
+/// `DuplicateSoundBuffer(this, original, &copy)`: a buffer of its own state (playing, volume)
+/// over the original's sound.
+fn ds_DuplicateSoundBuffer(c: &mut Cpu) {
+    let m = c.mem();
+    let (orig, out) = (com::id_of(m, c.arg(1)), c.arg(2));
+    let copy = {
+        let bs = BUFFERS.lock().expect("dsound");
+        bs.get(&orig).map(|b| Buffer {
+            buf: b.buf,
+            size: b.size,
+            channels: b.channels,
+            bits: b.bits,
+            rate: b.rate,
+            block: b.block,
+            stream: b.stream.clone(),
+            playing: false,
+            volume: b.volume,
+        })
+    };
+    let Some(copy) = copy else {
+        m.st32(out, 0);
+        return ret_stdcall(c, 0x8878_0032, 3); // DSERR_INVALIDPARAM
+    };
+    let id = {
+        let mut n = NEXT.lock().expect("dsound");
+        let id = *n;
+        *n += 1;
+        id
+    };
+    BUFFERS.lock().expect("dsound").insert(id, copy);
+    m.st32(out, com::new_object(m, &BUFFER, id));
+    ret_stdcall(c, S_OK, 3);
+}
+
 fn ds_CreateSoundBuffer(c: &mut Cpu) {
     let m = c.mem();
     let (desc, out) = (c.arg(1), c.arg(2));
@@ -307,7 +341,7 @@ static DSOUND: Interface = Interface {
         ("Release", Some(com::release)),
         ("CreateSoundBuffer", Some(ds_CreateSoundBuffer)),
         ("GetCaps", Some(ds_GetCaps)),
-        ("DuplicateSoundBuffer", None),
+        ("DuplicateSoundBuffer", Some(ds_DuplicateSoundBuffer)),
         ("SetCooperativeLevel", Some(ok3)),
         ("Compact", Some(ok1)),
         ("GetSpeakerConfig", Some(ds_GetSpeakerConfig)),

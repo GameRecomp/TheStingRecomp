@@ -271,6 +271,36 @@ pub fn dc_window(dc: u32) -> u32 {
     }
 }
 
+/// A DC drawing into pixels someone else owns (a DirectDraw surface's, `GetDC`): `bpp` 16 or 32
+/// with the colour masks given, rows from the top. [`release_surface_dc`] ends it without
+/// freeing the pixels.
+pub fn surface_dc(bits: u32, w: u32, h: u32, pitch: u32, bpp: u32, masks: [u32; 3]) -> u32 {
+    let b = Bitmap {
+        w: w as i32,
+        h: h as i32,
+        bpp,
+        bits,
+        pitch,
+        top_down: true,
+        masks,
+        palette: Vec::new(),
+        dib: false,
+        header: [0; 40],
+    };
+    let hb = insert(Obj::Bitmap(b));
+    let mut dc = new_dc(0);
+    dc.state.bitmap = hb;
+    insert(Obj::Dc(dc))
+}
+
+pub fn release_surface_dc(dc: u32) {
+    let mut s = st();
+    if let Some(Obj::Dc(d)) = s.objects.remove(&dc) {
+        // The bitmap made for it, not its pixels.
+        s.objects.remove(&d.state.bitmap);
+    }
+}
+
 /// A stock brush's handle (user32's `WM_CTLCOLOR*`, `GetSysColorBrush`).
 pub fn stock_brush(i: u32) -> u32 {
     drop(st()); // the stock objects exist
