@@ -426,6 +426,22 @@ pub fn read(p: &Path) -> io::Result<Vec<u8>> {
     Ok(out)
 }
 
+/// Write a whole file (created or truncated); whether it worked.
+pub fn write(p: &Path, data: &[u8]) -> bool {
+    if let Some(dir) = p.parent() {
+        create_dir_all(dir);
+    }
+    let how = Open {
+        write: true,
+        create: true,
+        truncate: true,
+        ..Open::default()
+    };
+    File::open(p, how)
+        .and_then(|mut f| f.write_all(data))
+        .is_ok()
+}
+
 pub fn read_to_string(p: &Path) -> Option<String> {
     read(p)
         .ok()

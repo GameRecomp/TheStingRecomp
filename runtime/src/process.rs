@@ -100,6 +100,7 @@ pub fn map(
             };
             let target = lifted
                 .and_then(|lm| export_address(lm, &fname))
+                .or_else(|| imports::data_address(m, &dll.dll, &fname))
                 .unwrap_or_else(|| imports::address(&dll.dll, &fname));
             m.st32(base.wrapping_add(f.iat_rva), target);
         }

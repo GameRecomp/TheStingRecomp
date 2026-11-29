@@ -3,6 +3,10 @@
 //! apart), so the game's `call [IAT]` and its vtable calls on COM objects land in the
 //! dispatcher, which runs the HLE function registered for that DLL and name, or stops with
 //! `unimplemented import dll!Name`. As the sister projects' `imports.c`.
+//!
+//! Data imports (variables a DLL exports, such as MSVCRT's `_iob`) are guest memory instead:
+//! an HLE module registers their size and how to fill them ([`register_data`]), and the loader
+//! puts their address into the import table ([`data_address`]).
 
 use crate::cpu::{Cpu, EAX, ESP};
 use crate::dispatch::{fatal, GuestFn};
@@ -18,15 +22,28 @@ struct Slot {
     f: Option<GuestFn>,
 }
 
+/// Fills a data import's guest memory (zeroed before) at the address given.
+pub type DataInit = fn(crate::mem::Mem, u32);
+
+struct DataDef {
+    dll: String,
+    name: String,
+    size: u32,
+    init: DataInit,
+    addr: Option<u32>,
+}
+
 struct Registry {
     /// HLE functions by (dll without `.dll`, lower case; name).
     defs: Vec<(String, String, GuestFn)>,
+    data: Vec<DataDef>,
     slots: Vec<Slot>,
     trace: bool,
 }
 
 static REG: RwLock<Registry> = RwLock::new(Registry {
     defs: Vec::new(),
+    data: Vec::new(),
     slots: Vec::new(),
     trace: false,
 });
@@ -53,6 +70,45 @@ pub fn register(dll: &str, defs: &[(&str, GuestFn)]) {
                 .map(|d| d.2);
         }
     }
+}
+
+/// Register a data import of `dll`: `size` bytes of guest memory, zeroed and filled by `init`
+/// when the first module that imports it is loaded.
+pub fn register_data(dll: &str, name: &str, size: u32, init: DataInit) {
+    REG.write().expect("imports").data.push(DataDef {
+        dll: dll_key(dll),
+        name: name.to_string(),
+        size,
+        init,
+        addr: None,
+    });
+}
+
+/// The guest address of the data import `dll!name`, made on first use; `None` if no HLE module
+/// registered it (then it is a function).
+pub fn data_address(m: crate::mem::Mem, dll: &str, name: &str) -> Option<u32> {
+    let key = dll_key(dll);
+    let (size, init) = {
+        let r = REG.read().expect("imports");
+        let d = r.data.iter().find(|d| d.dll == key && d.name == name)?;
+        if let Some(a) = d.addr {
+            return Some(a);
+        }
+        (d.size, d.init)
+    };
+    let a = crate::vm::heap_alloc(m, size, true);
+    if a == 0 {
+        fatal(&format!("no memory for the data import {dll}!{name}"));
+    }
+    init(m, a);
+    let mut r = REG.write().expect("imports");
+    let d = r
+        .data
+        .iter_mut()
+        .find(|d| d.dll == key && d.name == name)
+        .expect("registered");
+    // Another thread may have made it meanwhile: the first one stays.
+    Some(*d.addr.get_or_insert(a))
 }
 
 /// Log every import call (`RC_TRACE=imports`).
