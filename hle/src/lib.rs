@@ -490,7 +490,6 @@ fn scripted_key(what: &str) -> Option<(u8, u32)> {
 
 /// Where a guest thread may give way to another (`Sleep`, waits, the message loop).
 pub(crate) fn yield_point(c: &mut Cpu) {
-    winmm::pump_timers(c);
     mci::pump(c.mem());
     profile::time(profile::Section::Yield, rc_runtime::threads::yield_now);
 }

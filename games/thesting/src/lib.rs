@@ -268,6 +268,16 @@ fn run(a: &Args) -> Result<ExitCode, String> {
     let module =
         rc_runtime::process::map(mem, exe_name, &image, None, &dlls).map_err(|e| e.to_string())?;
     rc_runtime::vm::set_floor(module.base + module.size);
+    if let Some(map) = find(dir, "resource-map.txt") {
+        rc_hle::kernel32_mfc::set_resource_map(&std::fs::read_to_string(&map).unwrap_or_default());
+    }
+    // A resource donor beside the executable (the English CD's, for the French build).
+    if let Some(res) = find(dir, &format!("{exe_name}.res")) {
+        let data = std::fs::read(&res).map_err(|e| format!("{}: {e}", res.display()))?;
+        if rc_hle::kernel32_mfc::set_resource_donor(mem, &data) {
+            eprintln!("thesting: resources of {} first", res.display());
+        }
+    }
     rc_hle::kernel32::set_image_base(module.base);
     rc_runtime::process::add_module(module.clone());
     if let Code::Rust(build) = &code {

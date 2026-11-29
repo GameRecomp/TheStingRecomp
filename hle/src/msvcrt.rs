@@ -1131,7 +1131,7 @@ fn _endthreadex(c: &mut Cpu) {
 fn _access(c: &mut Cpu) {
     let m = c.mem();
     let name = crate::codepage::decode(&bytes(m, arg(c, 0)));
-    let ok = vfs::host_path(&name).is_some_and(|p| host::exists(&p));
+    let ok = !name.is_empty() && vfs::host_path(&name).is_some_and(|p| host::exists(&p));
     crate::kernel32::log::trace_files(&format!("_access({name}) = {ok}"));
     if !ok {
         set_errno(m, ENOENT);

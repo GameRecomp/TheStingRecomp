@@ -354,7 +354,8 @@ static TIMERS: Mutex<Vec<Timer>> = Mutex::new(Vec::new());
 static NEXT_TIMER: Mutex<u32> = Mutex::new(1);
 
 /// `timeSetEvent(delay, resolution, callback, user, flags)`: TIME_PERIODIC 1; TIME_CALLBACK_EVENT_SET
-/// 0x10 sets an event instead of calling.
+/// 0x10 sets an event instead of calling. The callbacks run on a guest thread of their own, as
+/// Windows runs them (their own TLS, their own MFC thread state), started with the first timer.
 fn timeSetEvent(c: &mut Cpu) {
     let (delay, proc_, user, flags) = (arg(c, 0), arg(c, 2), arg(c, 3), arg(c, 4));
     let id = {
@@ -372,6 +373,12 @@ fn timeSetEvent(c: &mut Cpu) {
         user,
         periodic: flags & 1 != 0,
     });
+    static THREAD: std::sync::Once = std::sync::Once::new();
+    let m = c.mem();
+    THREAD.call_once(|| {
+        let entry = imports::address("winmm.dll", "rc_TimerThread");
+        rc_runtime::threads::spawn(m, entry, 0, 0);
+    });
     ret_stdcall(c, id, 5);
 }
 
@@ -381,33 +388,36 @@ fn timeKillEvent(c: &mut Cpu) {
     ret_stdcall(c, 0, 1);
 }
 
-/// Run the due timer callbacks (`callback(id, 0, user, 0, 0)`, stdcall) at most once each.
-pub fn pump_timers(c: &mut Cpu) {
-    static BUSY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-    use std::sync::atomic::Ordering;
-    if BUSY.swap(true, Ordering::Acquire) {
-        return;
-    }
-    let now = rc_runtime::clock::ticks_ms();
-    let due: Vec<(u32, u32, u32)> = {
-        let mut t = TIMERS.lock().expect("timers");
-        let mut v = Vec::new();
-        t.retain_mut(|k| {
-            if k.due_ms > now {
-                return true;
+/// The timer thread: waits for the next due timer and calls it (`callback(id, 0, user, 0, 0)`,
+/// stdcall); never ends.
+fn rc_TimerThread(c: &mut Cpu) {
+    loop {
+        let now = rc_runtime::clock::ticks_ms();
+        let due: Vec<(u32, u32, u32)> = {
+            let mut t = TIMERS.lock().expect("timers");
+            let mut v = Vec::new();
+            t.retain_mut(|k| {
+                if k.due_ms > now {
+                    return true;
+                }
+                v.push((k.id, k.proc_, k.user));
+                k.due_ms = now + k.period_ms;
+                k.periodic
+            });
+            v
+        };
+        for (id, p, user) in due {
+            if p != 0 {
+                rc_runtime::dispatch::call_guest(c, p, &[id, 0, user, 0, 0]);
             }
-            v.push((k.id, k.proc_, k.user));
-            k.due_ms = now + k.period_ms;
-            k.periodic
-        });
-        v
-    };
-    for (id, p, user) in due {
-        if p != 0 {
-            rc_runtime::dispatch::call_guest(c, p, &[id, 0, user, 0, 0]);
+        }
+        crate::yield_point(c);
+        if rc_runtime::clock::is_virtual() {
+            rc_runtime::clock::advance_ms(1);
+        } else {
+            rc_runtime::host::sleep_ms(1);
         }
     }
-    BUSY.store(false, Ordering::Release);
 }
 
 // --- MCI ------------------------------------------------------------------------------------------------
@@ -452,6 +462,7 @@ pub fn register() {
             mixerSetControlDetails,
             timeSetEvent,
             timeKillEvent,
+            rc_TimerThread,
             mciSendCommandA,
         ],
     );

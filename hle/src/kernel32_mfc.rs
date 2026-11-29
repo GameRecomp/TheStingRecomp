@@ -681,10 +681,107 @@ fn find_resource(m: Mem, base: u32, ty: &ResName, name: &ResName) -> Option<u32>
     (l & 0x8000_0000 == 0).then_some(root + l)
 }
 
+/// Another executable whose resources come before the executable's own (the English CD's
+/// executable for the English data on the French build): its base and size in guest memory.
+static DONOR: Mutex<Option<(u32, u32)>> = Mutex::new(None);
+
+/// Map `pe`'s headers and resource section into guest memory as a resource donor for the
+/// executable. False if it is no PE with resources.
+pub fn set_resource_donor(m: Mem, pe: &[u8]) -> bool {
+    let le32 = |o: usize| {
+        pe.get(o..o + 4)
+            .map(|b| u32::from_le_bytes(b.try_into().unwrap()))
+    };
+    let le16 = |o: usize| {
+        pe.get(o..o + 2)
+            .map(|b| u16::from_le_bytes(b.try_into().unwrap()))
+    };
+    let Some(h) = le32(0x3c).map(|x| x as usize) else {
+        return false;
+    };
+    if pe.get(h..h + 4) != Some(b"PE\0\0") {
+        return false;
+    }
+    let (Some(n), Some(opt), Some(rsrc)) = (le16(h + 6), le16(h + 20), le32(h + 24 + 96 + 16))
+    else {
+        return false;
+    };
+    let Some((va, raw, size)) = (0..usize::from(n)).find_map(|i| {
+        let s = h + 24 + usize::from(opt) + 40 * i;
+        let (vs, va, rs, raw) = (le32(s + 8)?, le32(s + 12)?, le32(s + 16)?, le32(s + 20)?);
+        (va <= rsrc && rsrc < va + vs.max(rs)).then_some((va, raw, rs))
+    }) else {
+        return false;
+    };
+    let headers = pe.len().min(0x1000);
+    let base = vm::heap_alloc(m, va + size, true);
+    if base == 0 || pe.len() < (raw + size) as usize {
+        return false;
+    }
+    m.write(base, &pe[..headers]);
+    m.write(base + va, &pe[raw as usize..(raw + size) as usize]);
+    *DONOR.lock().expect("donor") = Some((base, va + size));
+    true
+}
+
+fn exe_base() -> u32 {
+    rc_runtime::process::module_base(&vfs::exe_name()).unwrap_or(0x40_0000)
+}
+
+/// The module holding the resource data entry `entry` (the donor's or `fallback`).
+pub(crate) fn owner_of(entry: u32, fallback: u32) -> u32 {
+    match *DONOR.lock().expect("donor") {
+        Some((b, n)) if (b..b + n).contains(&entry) => b,
+        _ => fallback,
+    }
+}
+
+/// Resources of the executable read under another id: (type, from, to).
+static RESOURCE_MAP: Mutex<Vec<(ResName, u32, u32)>> = Mutex::new(Vec::new());
+
+/// Set the executable's resource map from `resource-map.txt` (a line a resource: type, from
+/// id, to id; the type a number or a name).
+pub fn set_resource_map(text: &str) {
+    let mut v = RESOURCE_MAP.lock().expect("resource map");
+    v.clear();
+    for line in text.lines() {
+        let p: Vec<&str> = line.split_whitespace().collect();
+        let [ty, from, to] = p.as_slice() else {
+            continue;
+        };
+        let (Ok(from), Ok(to)) = (from.parse(), to.parse()) else {
+            continue;
+        };
+        let ty = match ty.parse::<u32>() {
+            Ok(n) => ResName::Id(n),
+            Err(_) => ResName::Name(ty.to_ascii_uppercase()),
+        };
+        v.push((ty, from, to));
+    }
+}
+
 /// The resource data entry of `ty`/`name` (ids or guest strings, as `FindResourceA` takes them)
-/// in the module at `base`.
+/// in the module at `base` (for the executable: the donor's first).
 pub(crate) fn find(m: Mem, base: u32, ty: u32, name: u32) -> Option<u32> {
-    find_resource(m, base, &res_name(m, ty), &res_name(m, name))
+    let (ty, mut name) = (res_name(m, ty), res_name(m, name));
+    if base == exe_base() {
+        if let ResName::Id(id) = name {
+            if let Some(&(_, _, to)) = RESOURCE_MAP
+                .lock()
+                .expect("resource map")
+                .iter()
+                .find(|(t, from, _)| *t == ty && *from == id)
+            {
+                name = ResName::Id(to);
+            }
+        }
+    }
+    let donor = (base == exe_base())
+        .then(|| DONOR.lock().expect("donor").map(|d| d.0))
+        .flatten();
+    donor
+        .and_then(|d| find_resource(m, d, &ty, &name))
+        .or_else(|| find_resource(m, base, &ty, &name))
 }
 
 fn module_base(h: u32) -> u32 {
@@ -698,8 +795,7 @@ fn module_base(h: u32) -> u32 {
 fn FindResourceA(c: &mut Cpu) {
     let m = c.mem();
     let base = module_base(arg(c, 0));
-    let (name, ty) = (res_name(m, arg(c, 1)), res_name(m, arg(c, 2)));
-    let r = find_resource(m, base, &ty, &name).unwrap_or(0);
+    let r = find(m, base, arg(c, 2), arg(c, 1)).unwrap_or(0);
     if r == 0 {
         set_error(1814); // ERROR_RESOURCE_NAME_NOT_FOUND
     }
@@ -712,7 +808,7 @@ fn LoadResource(c: &mut Cpu) {
     let a = if r == 0 {
         0
     } else {
-        module_base(h) + m.ld32(r)
+        owner_of(r, module_base(h)) + m.ld32(r)
     };
     ret_stdcall(c, a, 2);
 }

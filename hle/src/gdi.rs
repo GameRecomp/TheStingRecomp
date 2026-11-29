@@ -742,6 +742,9 @@ pub(crate) fn draw_text(
 ) -> i32 {
     use ab_glyph::{point, Font as _, ScaleFont};
     let (w, _) = text_extent(dc, text);
+    if rc_runtime::host::env("RC_TRACE").is_some_and(|t| t.contains("gdi")) {
+        rc_runtime::log!("[gdi] text at {x},{y}: {:?}", crate::codepage::decode(text));
+    }
     let Some((s, b)) = target(dc) else {
         return w;
     };

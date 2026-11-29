@@ -33,7 +33,12 @@ fn resource(m: Mem, h: u32, ty: u32, name: u32) -> Option<(u32, u32)> {
     } else {
         h
     };
-    crate::kernel32_mfc::find(m, base, ty, name).map(|e| (base + m.ld32(e), m.ld32(e + 4)))
+    crate::kernel32_mfc::find(m, base, ty, name).map(|e| {
+        (
+            crate::kernel32_mfc::owner_of(e, base) + m.ld32(e),
+            m.ld32(e + 4),
+        )
+    })
 }
 
 // --- menus -------------------------------------------------------------------------------------
