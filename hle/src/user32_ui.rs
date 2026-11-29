@@ -674,10 +674,13 @@ fn rc_DialogProc(c: &mut Cpu) {
     ret_stdcall(c, r, 4);
 }
 
+/// `EndDialog(hwnd, result)`: hides the dialog, as Windows does; whoever ran it (MFC's modal
+/// loop) destroys it. Destroying it here broke MFC's `CreateDlgIndirect` when a dialog ended
+/// in its WM_INITDIALOG (the 2.x builds' tutorial window without its browser control).
 fn EndDialog(c: &mut Cpu) {
     let h = arg(c, 0);
-    let f = imports::address("user32.dll", "DestroyWindow");
-    call_guest(c, f, &[h]);
+    let f = imports::address("user32.dll", "ShowWindow");
+    call_guest(c, f, &[h, 0]); // SW_HIDE
     ret_stdcall(c, 1, 2);
 }
 

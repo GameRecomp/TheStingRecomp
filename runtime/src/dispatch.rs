@@ -201,14 +201,19 @@ fn lookup(addr: u32) -> Option<Callable> {
 /// An indirect call: the return address is already pushed.
 #[export_name = "rc_rt_dispatch"]
 pub fn dispatch(c: &mut Cpu, target: u32) {
+    if let Some(a) = watch() {
+        watch_check(c, a, target);
+    }
     match lookup(target) {
         Some(f) => f.call(c),
         None => {
             c.eip = target;
             let ret = c.mem().ld32(c.r[ESP]);
             fatal(&format!(
-                "indirect transfer to {target:#010x}, which is not a lifted function (esp {:#010x}, return address {ret:#010x})",
-                c.r[ESP]
+                "indirect transfer to {target:#010x}, which is not a lifted function (esp {:#010x}, ebp {:#010x}, ecx {:#010x}, return address {ret:#010x})",
+                c.r[ESP],
+                c.r[crate::cpu::EBP],
+                c.r[crate::cpu::ECX]
             ));
         }
     }
@@ -239,6 +244,13 @@ pub fn unwind_claim(c: &mut Cpu, ebp: u32, lo: u32, hi: u32, at: &[u32]) {
         return;
     }
     c.unwind = 0;
+    if trace_eh() {
+        crate::log!(
+            "[eh] frame {ebp:#x} continues at {:#x} (esp {:#x})",
+            c.unwind_eip,
+            c.r[ESP]
+        );
+    }
     c.resume_eip = c.unwind_eip;
     let target = c.unwind_eip;
     dispatch(c, target);
@@ -251,6 +263,39 @@ pub fn unwind_begin(c: &mut Cpu, eip: u32) {
     c.unwind_eip = eip;
     c.unwind_ebp = c.r[EBP];
     c.eip = eip;
+}
+
+/// `RC_WATCH=<address>`: a 32-bit value watched at every indirect call and import (a debugging
+/// aid: which call changed it, roughly).
+fn watch() -> Option<u32> {
+    static AT: std::sync::OnceLock<Option<u32>> = std::sync::OnceLock::new();
+    *AT.get_or_init(|| {
+        let v = crate::host::env("RC_WATCH")?;
+        u32::from_str_radix(v.trim_start_matches("0x"), 16).ok()
+    })
+}
+
+fn watch_check(c: &Cpu, a: u32, target: u32) {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static LAST: AtomicU64 = AtomicU64::new(u64::MAX);
+    let v = u64::from(c.mem().ld32(a));
+    let old = LAST.swap(v, Ordering::Relaxed);
+    if old != v {
+        crate::log!(
+            "[watch] [{a:#x}] {old:#x} -> {v:#x} before a call of {target:#x} {:?} (thread {:?}, esp {:#x}, ebp {:#x}, return address {:#x})",
+            crate::imports::name_of(target),
+            std::thread::current().name(),
+            c.r[ESP],
+            c.r[EBP],
+            c.mem().ld32(c.r[ESP])
+        );
+    }
+}
+
+/// `RC_TRACE=eh`: exceptions as they unwind.
+fn trace_eh() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| crate::host::env("RC_TRACE").is_some_and(|t| t.contains("eh")))
 }
 
 /// Stop with a message (the process cannot go on).
@@ -316,7 +361,16 @@ pub const CALLBACK_RETURN: u32 = 0xefff_fff0;
 /// and return `eax`. The callee-saved registers survive as on Windows; `esp` is restored for
 /// cdecl callees too. While an exception unwinds (`c.unwind`), the registers are left as the
 /// callee set them.
+///
+/// A call made while an exception unwinds (an HLE function whose earlier callback threw past
+/// it, going on with its work) is not made: the guest is in the catching frame already.
 pub fn call_guest(c: &mut Cpu, addr: u32, args: &[u32]) -> u32 {
+    if c.unwind != 0 {
+        return 0;
+    }
+    if let Some(a) = watch() {
+        watch_check(c, a, addr);
+    }
     let saved = c.r;
     for &a in args.iter().rev() {
         c.push32(a);
@@ -324,6 +378,13 @@ pub fn call_guest(c: &mut Cpu, addr: u32, args: &[u32]) -> u32 {
     c.push32(CALLBACK_RETURN);
     dispatch(c, addr);
     let eax = c.r[crate::cpu::EAX];
+    if c.unwind != 0 && trace_eh() {
+        crate::log!(
+            "[eh] the exception unwinds past a host call of {addr:#x} {:?} (esp at the call {:#x})",
+            crate::imports::name_of(addr),
+            saved[ESP]
+        );
+    }
     if c.unwind != 0 {
         // The callee continues in a frame further up (an exception): the registers are that
         // frame's now, and the lifted functions return until it takes over.

@@ -521,6 +521,9 @@ fn RaiseException(c: &mut Cpu) {
     let mut frame = m.ld32(c.fs_base);
     while frame != CHAIN_END && frame != 0 {
         let handler = m.ld32(frame + 4);
+        if rc_runtime::host::env("RC_TRACE").is_some_and(|t| t.contains("eh")) {
+            rc_runtime::log!("[eh] dispatch: frame {frame:#x} handler {handler:#x}");
+        }
         let Some(r) = call_handler(c, handler, low, rec, frame, ctx, dc) else {
             c.eh_depth -= 1;
             c.eh_esp = saved_eh_esp;
@@ -572,6 +575,9 @@ fn RtlUnwind(c: &mut Cpu) {
     let mut frame = m.ld32(c.fs_base);
     while frame != CHAIN_END && frame != 0 && frame != target {
         let handler = m.ld32(frame + 4);
+        if rc_runtime::host::env("RC_TRACE").is_some_and(|t| t.contains("eh")) {
+            rc_runtime::log!("[eh] unwind: frame {frame:#x} handler {handler:#x}");
+        }
         if call_handler(c, handler, low, rec, frame, ctx, dc).is_none() {
             return;
         }

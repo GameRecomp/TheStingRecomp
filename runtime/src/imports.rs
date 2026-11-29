@@ -219,13 +219,22 @@ pub fn missing() -> Vec<String> {
 
 /// Return from an stdcall HLE function: result in `eax`, pop the return address and `args`
 /// 32-bit arguments.
+///
+/// While an exception unwinds (a callback the function made threw past it), the registers are
+/// the catching frame's already: nothing is changed.
 pub fn ret_stdcall(c: &mut Cpu, result: u32, args: u32) {
+    if c.unwind != 0 {
+        return;
+    }
     c.r[EAX] = result;
     c.r[ESP] = c.r[ESP].wrapping_add(4 + 4 * args);
 }
 
 /// Return from a cdecl HLE function: the caller pops the arguments.
 pub fn ret_cdecl(c: &mut Cpu, result: u32) {
+    if c.unwind != 0 {
+        return;
+    }
     c.r[EAX] = result;
     c.r[ESP] = c.r[ESP].wrapping_add(4);
 }

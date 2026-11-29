@@ -336,6 +336,11 @@ fn __CxxFrameHandler(c: &mut Cpu) {
                 dispatch::call_guest(c, dtor, &[]);
             }
             let esp = m.ld32(frame - 4);
+            if rc_runtime::host::env("RC_TRACE").is_some_and(|t| t.contains("eh")) {
+                rc_runtime::log!(
+                    "[eh] caught in frame {frame:#x} (ebp {ebp:#x}, state {state}) by {address:#x}: continues at {cont:#x}, esp {esp:#x}"
+                );
+            }
             return continue_at(c, ebp, esp, cont);
         }
     }

@@ -799,6 +799,13 @@ fn FindResourceA(c: &mut Cpu) {
     if r == 0 {
         set_error(1814); // ERROR_RESOURCE_NAME_NOT_FOUND
     }
+    if rc_runtime::host::env("RC_TRACE").is_some_and(|t| t.contains("res")) {
+        rc_runtime::log!(
+            "[res] FindResourceA({base:#x}, {:?}, {:?}) = {r:#x}",
+            res_name(m, arg(c, 1)),
+            res_name(m, arg(c, 2))
+        );
+    }
     ret_stdcall(c, r, 3);
 }
 
