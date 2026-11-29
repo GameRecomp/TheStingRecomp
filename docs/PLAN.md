@@ -279,10 +279,15 @@ Binary treatment (German; the others in TARGETS):
 
 ### M8 – Converter and platforms
 
-- [ ] `recomp convert` and the converter page for The Sting (the page's flags, the media in parts)
+- [x] `recomp convert` for every pinned release (German, English with its supplement, French, Hungarian): Linux
+      AppImages made and started
+- [ ] The converter page for The Sting (the page's flags, the media in parts) tried in a browser
 - [ ] Windows, Linux (x86-64, ARM64), macOS, Android, iOS templates in the Pages and release workflows, as in
       TechnoMageRecomp
-- [ ] The browser player: Direct3D 8 on WebGL2 (`web/gl.js`), MPEG and CD audio in the worker's storage
+- [x] The browser player runs the game (Node 24, software rendering): MFC42 and MSVCIRT lifted at bases of ours
+      below the browser's 768 MiB of guest memory, jumps between functions as WebAssembly tail calls
+- [ ] The browser player in a browser: Direct3D 7 on WebGL2 (`web/gl.js`), MPEG and CD audio in the worker's
+      storage
 - [ ] Android and iOS: touch as the mouse, the data unpacked on the first start
 - [ ] Each platform started and the city reached (by hand where CI cannot)
 
@@ -393,3 +398,5 @@ Tracked with answers in [RESEARCH.md](RESEARCH.md):
 | 2026-11-29 | **The videos are decoded by `rc-mpeg`**, a Rust port of pl_mpeg (MIT, Dominic Szablewski): one small, well-tested decoder for exactly what the CD holds (MPEG-1 program streams, MP2 sound). |
 | 2026-11-29 | **Exception continuations are taken by the frame that owns them only**: a function with known continuations takes exactly those, one without a frame of its own none, and only the rest fall back to their code's span (`rc_ir::Function::unwind_ranges`). MFC's frames are found through `_EH_prolog` too. The span alone let a frameless function of MFC, whose span reaches over a far chunk, take a continuation that was `CWnd::UpdateData`'s. |
 | 2026-11-29 | **The WebBrowser control is ours** (`hle::webbrowser`): the 2.x tutorial is plain HTML 3 (text, lists, tables as rows, rules, JPEG pictures, links), so a small layout of ours draws it over the frame where the control's window is, rather than a browser engine. JPEGs through `zune-jpeg` (pure Rust, MIT/Apache/Zlib). |
+| 2026-11-29 | **MFC42.DLL and MSVCIRT.DLL are lifted at bases of ours** (`base` in game.toml: 0x01000000 and 0x01100000, their relocations applied before lifting), for every target: their own bases (0x5f400000, 0x780a0000) are beyond the guest memory a browser gives (768 MiB), and one layout for all builds keeps the native, converted and browser code the same. A converted package names the base beside each DLL; the loaders map it there. |
+| 2026-11-29 | **Jumps between lifted functions are WebAssembly tail calls** (`return_call`, WebAssembly 3.0: Chrome 112, Firefox 121, Safari 18.2, Node 20): a loop whose blocks are separate functions (the game's decompressor) overflowed the browser's stack as ordinary calls. |

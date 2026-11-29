@@ -1288,8 +1288,10 @@ impl<'a> Emitter<'a> {
             let d = self.depth_top();
             self.i().i32_const(k as i32).local_set(L_PC).br(d);
         } else if let Some(&fi) = self.cx.index.get(&t) {
+            // A tail call (WebAssembly 3.0's return_call): a loop that jumps between the
+            // functions of its blocks (the game's decompressor) does not grow the stack.
             self.spill(true);
-            self.i().local_get(L_C).call(fi).return_();
+            self.i().local_get(L_C).return_call(fi);
         } else if self.f.insns.iter().any(|i| i.addr == t) {
             return Err(Error(format!(
                 "function {:#010x}: jump to {t:#010x} inside a block",

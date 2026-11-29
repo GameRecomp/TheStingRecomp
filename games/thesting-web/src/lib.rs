@@ -155,10 +155,12 @@ mod web {
 
     fn run() -> Result<i32, String> {
         let dir = Path::new("/game");
-        let (exe_name, exe_path) = ["Clou2.exe", "Sting.exe"]
+        // The executables of the releases (games/thesting/src/lib.rs, EXE_NAMES).
+        let names = ["Clou2.exe", "Sting.exe", "nagybalhe.exe"];
+        let (exe_name, exe_path) = names
             .iter()
             .find_map(|n| find(dir, n).map(|p| (*n, p)))
-            .ok_or("no Clou2.exe or Sting.exe in the game")?;
+            .ok_or_else(|| format!("no {} in the game", names.join(" or ")))?;
         let exe = host::read(&exe_path).map_err(|e| format!("{exe_name}: {e}"))?;
         rc_runtime::vfs::set_exe_name(exe_name);
         rc_runtime::clock::init_from_env();
@@ -177,8 +179,10 @@ mod web {
                 continue;
             };
             let data = host::read(&path).map_err(|e| format!("{name}: {e}"))?;
+            // At the base the code was lifted at (game.toml's `base`).
+            let base = rc_runtime::native::module_base(name);
             let m =
-                rc_runtime::process::map(mem, name, &data, None, &[]).map_err(|e| e.to_string())?;
+                rc_runtime::process::map(mem, name, &data, base, &[]).map_err(|e| e.to_string())?;
             if rc_runtime::dispatch::is_known(m.entry) {
                 rc_runtime::process::add_module(m.clone());
                 rc_runtime::log!("thesting: {name} at {:#010x}", m.base);
@@ -189,6 +193,18 @@ mod web {
         let module = rc_runtime::process::map(mem, exe_name, &image, None, &dlls)
             .map_err(|e| e.to_string())?;
         rc_runtime::vm::set_floor(module.base + module.size);
+        // The variant's resource map and a resource donor beside the executable (the English
+        // CD's executable, for the French build English runs on), as the native program.
+        if let Some(map) = find(dir, "resource-map.txt") {
+            let text = host::read(&map).unwrap_or_default();
+            rc_hle::kernel32_mfc::set_resource_map(&String::from_utf8_lossy(&text));
+        }
+        if let Some(res) = find(dir, &format!("{exe_name}.res")) {
+            let data = host::read(&res).map_err(|e| format!("{exe_name}.res: {e}"))?;
+            if rc_hle::kernel32_mfc::set_resource_donor(mem, &data) {
+                rc_runtime::log!("thesting: resources of {exe_name}.res first");
+            }
+        }
         rc_hle::kernel32::set_image_base(module.base);
         rc_runtime::process::add_module(module.clone());
         rc_runtime::threads::init_main();

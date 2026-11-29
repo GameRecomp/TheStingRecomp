@@ -162,6 +162,9 @@ treatment = "lift"
 size = 995383
 sha256 = "0bd4d2b2fab316e2b6167cba5029721eb5848087645ef44f2ccb09f1108383fd"
 variants = ["cd-de", "cd-en", "cd-fr", "cd-hu"]
+# Lifted at a base of ours (its relocations applied): its own, 0x5f400000, is beyond the guest
+# memory a browser gives (768 MiB); here it sits above the largest executable's image.
+base = 0x01000000
 notes = "MFC 4.2 (6.00.8267.0), shipped in the installer for the system folder. The game imports 241 functions by ordinal."
 
 [[binary]]
@@ -171,6 +174,8 @@ treatment = "lift"
 size = 77878
 sha256 = "647f7534aaaedffa93534e4cb9b24bfcf91524828ff0364d88973be58139e255"
 variants = ["cd-de", "cd-en", "cd-fr", "cd-hu"]
+# As MFC42.DLL: its own base, 0x780a0000, is beyond a browser's guest memory.
+base = 0x01100000
 notes = "The old iostream library (6.00.8168.0), shipped in the installer. 14 imports (a log file)."
 
 [[binary]]

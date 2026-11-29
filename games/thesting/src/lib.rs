@@ -227,7 +227,7 @@ fn run(a: &Args) -> Result<ExitCode, String> {
     }
     let mem = rc_runtime::mem::GuestMemory::get(u64::from(rc_runtime::mem::GUEST_TOP)).mem();
     // The lifted DLLs beside the executable first (MFC42.DLL, MSVCIRT.DLL): matched by hash (Rust), or the
-    // ones a native blob holds, at their preferred base.
+    // ones a native blob holds, at the base they were lifted at (game.toml's `base`).
     let mut dlls = Vec::new();
     let dll_names: Vec<(
         String,
@@ -241,7 +241,7 @@ fn run(a: &Args) -> Result<ExitCode, String> {
             .collect(),
         Code::Native => LIFTED_DLLS
             .iter()
-            .map(|n| (n.to_string(), None, None))
+            .map(|n| (n.to_string(), rc_runtime::native::module_base(n), None))
             .collect(),
     };
     for (name, base, b) in dll_names {

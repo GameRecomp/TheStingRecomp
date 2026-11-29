@@ -275,6 +275,28 @@ fn rd32(b: &[u8], o: usize) -> u32 {
     u32::from_le_bytes([b[o], b[o + 1], b[o + 2], b[o + 3]])
 }
 
+/// The modules of the blobs loaded so far, as the converter names them (`NAME` or `NAME@base`,
+/// the base in hex when the DLL was lifted at another one than its own).
+static MODULES: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+/// The base a loaded blob lifted the DLL `name` at, if not its own (map it there).
+pub fn module_base(name: &str) -> Option<u32> {
+    MODULES.lock().expect("modules").iter().find_map(|m| {
+        let (n, base) = m.split_once('@')?;
+        if !n.eq_ignore_ascii_case(name) {
+            return None;
+        }
+        u32::from_str_radix(base.trim_start_matches("0x"), 16).ok()
+    })
+}
+
+fn note_modules(modules: &[String]) {
+    MODULES
+        .lock()
+        .expect("modules")
+        .extend(modules.iter().cloned());
+}
+
 /// A loaded blob: the modules (DLL names) whose code it holds.
 pub struct Loaded {
     pub modules: Vec<String>,
@@ -463,6 +485,7 @@ fn read_tables(
     }
     let functions = table.len();
     dispatch::add_native(Box::leak(table.into_boxed_slice()));
+    note_modules(&modules);
     Ok(Loaded { modules, functions })
 }
 
