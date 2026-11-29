@@ -18,6 +18,10 @@ pub const REGISTRY_FILE: &str = "registry-install.txt";
 /// and code page.
 pub const VARIANT_FILE: &str = "recomp-variant.txt";
 
+/// Where the install keeps the variant's resource map (`games/*/game.toml`'s `resource_map`), as
+/// the game project reads it.
+pub const RESOURCE_MAP_FILE: &str = "resource-map.txt";
+
 pub struct Install {
     pub installer: Box<dyn Archive>,
     pub manifest: Manifest,
@@ -40,6 +44,24 @@ impl Sink for Prefixed<'_> {
     }
     fn begin(&mut self, path: &str, size: u64) -> rc_media::Result<()> {
         self.0.begin(&format!("{}{path}", self.1), size)
+    }
+    fn write(&mut self, data: &[u8]) -> rc_media::Result<()> {
+        self.0.write(data)
+    }
+    fn end(&mut self) -> rc_media::Result<()> {
+        self.0.end()
+    }
+}
+
+/// Writes the one file it is given under another path.
+struct Renamed<'a>(&'a mut dyn Sink, &'a str);
+
+impl Sink for Renamed<'_> {
+    fn dir(&mut self, _: &str) -> rc_media::Result<()> {
+        Ok(())
+    }
+    fn begin(&mut self, _: &str, size: u64) -> rc_media::Result<()> {
+        self.0.begin(self.1, size)
     }
     fn write(&mut self, data: &[u8]) -> rc_media::Result<()> {
         self.0.write(data)
@@ -172,6 +194,14 @@ impl Install {
                 .map_err(|e| e.to_string())?;
             let vols = readers.drain(1..).map(Some).collect();
             Box::new(rc_media::iscab::Cabinet::open_volumes(&hdr, vols).map_err(|e| e.to_string())?)
+        } else if sup.media[0].kind == rc_manifest::MediaKind::Packed {
+            // A packed CD (a zip, 7z or tar of its image): the image, read as the medium.
+            let image = rc_media::packed::unpack(readers)
+                .map_err(|e| e.to_string())?
+                .ok_or("a packed supplement holds no CD image")?;
+            rc_media::open_readers(Box::new(image.reader()), Vec::new())
+                .map_err(|e| e.to_string())?
+                .1
         } else {
             let first = readers.remove(0);
             rc_media::open_readers(first, readers)
@@ -257,6 +287,39 @@ impl Install {
         Ok(progs)
     }
 
+    /// Files of the installer written once more under another name: the variant's `keep`
+    /// (a file a supplement replaces, kept as well) and `copies`: (from, to, size).
+    fn renamed(&self) -> Vec<(String, String, u64)> {
+        let Some(v) = self.variant_entry() else {
+            return Vec::new();
+        };
+        let pairs: Vec<(&str, &str)> = v
+            .keep
+            .iter()
+            .map(|k| (k.path.as_str(), k.as_path.as_str()))
+            .chain(v.copies.iter().map(|c| (c.from.as_str(), c.to.as_str())))
+            .collect();
+        let entries = self.installer.entries();
+        pairs
+            .into_iter()
+            .filter_map(|(from, to)| {
+                let e = entries.iter().find(|e| e.path.eq_ignore_ascii_case(from))?;
+                Some((e.path.clone(), to.to_string(), e.size))
+            })
+            .collect()
+    }
+
+    /// The variant's resource map as the runtime reads it (`resource-map.txt`), if it has one.
+    fn resource_map(&self) -> Option<String> {
+        let v = self.variant_entry()?;
+        (!v.resource_map.is_empty()).then(|| {
+            v.resource_map
+                .iter()
+                .map(|r| format!("{} {} {}\n", r.type_name(), r.from, r.to))
+                .collect()
+        })
+    }
+
     /// The game's directories and files (path, size) as [`Install::files`] writes them.
     pub fn plan(&self) -> (Vec<String>, Vec<(String, u64)>) {
         let dirs = self.dirs();
@@ -284,6 +347,12 @@ impl Install {
                     .map(|e| (format!("cd/{}", e.path), e.size)),
             );
             files.push(("cd/volume-label.txt".into(), label.len() as u64 + 1));
+        }
+        for (_, to, size) in self.renamed() {
+            files.push((to, size));
+        }
+        if let Some(map) = self.resource_map() {
+            files.push((RESOURCE_MAP_FILE.into(), map.len() as u64));
         }
         if !self.registry.is_empty() {
             files.push((REGISTRY_FILE.into(), self.registry.len() as u64));
@@ -359,6 +428,17 @@ impl Install {
             sink.begin("cd/volume-label.txt", text.len() as u64)
                 .map_err(err)?;
             sink.write(text.as_bytes()).map_err(err)?;
+            sink.end().map_err(err)?;
+        }
+        for (from, to, _) in self.renamed() {
+            self.installer
+                .extract_to(&mut Renamed(sink, &to), &|e| e.path == from)
+                .map_err(err)?;
+        }
+        if let Some(map) = self.resource_map() {
+            sink.begin(RESOURCE_MAP_FILE, map.len() as u64)
+                .map_err(err)?;
+            sink.write(map.as_bytes()).map_err(err)?;
             sink.end().map_err(err)?;
         }
         if !self.registry.is_empty() {

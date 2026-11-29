@@ -7,6 +7,8 @@
 /build/
 /out/
 /web/pkg/
+# Converter templates (the shells, built locally) and converted packages
+/templates/
 # Editors / OS
 # The shared VS Code setup is tracked (docs/DEVELOPMENT.md); personal files are not.
 .vscode/*

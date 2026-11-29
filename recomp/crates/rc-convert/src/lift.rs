@@ -406,33 +406,60 @@ pub fn programs(loaded: &[Loaded]) -> Result<Vec<Program>, Error> {
     Ok(out)
 }
 
-/// The game and variant of an install, by the hash of an executable (the main one first; DLLs
-/// only as a last resort: the same `binkw32.dll` ships with several games). `file(name)` returns
-/// a file of the install (any case) or None.
+/// The game and variant of an install, by the hashes of its executables. Each binary of the
+/// install that a manifest pins counts for every variant it belongs to: a main executable most,
+/// libraries least (the same `binkw32.dll` ships with several games, the same `MFC42.DLL` with
+/// every release), so a binary several variants share (the French build English runs on) is
+/// told apart by the others (the French CD's start program). `file(name)` returns a file of the
+/// install (any case) or None.
 pub fn identify<'a>(
     ms: &'a [Manifest],
     file: &mut dyn FnMut(&str) -> Option<Vec<u8>>,
 ) -> Option<(&'a Manifest, String)> {
-    let rank = |r: Role| match r {
-        Role::Main => 0,
-        Role::Library => 2,
-        _ => 1,
+    let weight = |r: Role| match r {
+        Role::Main => 8,
+        Role::Library => 1,
+        _ => 3,
     };
-    for pass in 0..3 {
-        for m in ms {
-            for b in m.binaries.iter().filter(|b| rank(b.role) == pass) {
-                let Some(data) = file(&b.name) else {
-                    continue;
-                };
-                if rc_manifest::sha256_hex(&data) == b.sha256
-                    && let Some(v) = b.variants.first()
-                {
-                    return Some((m, v.clone()));
+    let mut hashes: BTreeMap<String, Option<String>> = BTreeMap::new();
+    let mut best: Option<(u32, usize, usize, &Manifest, String)> = None;
+    for m in ms {
+        let mut score: BTreeMap<&str, u32> = BTreeMap::new();
+        let mut main_order: BTreeMap<&str, usize> = BTreeMap::new();
+        for b in &m.binaries {
+            let sha = hashes
+                .entry(b.name.to_ascii_lowercase())
+                .or_insert_with(|| file(&b.name).map(|d| rc_manifest::sha256_hex(&d)));
+            if sha.as_deref() != Some(b.sha256.as_str()) {
+                continue;
+            }
+            for (k, v) in b.variants.iter().enumerate() {
+                *score.entry(v.as_str()).or_insert(0) += weight(b.role);
+                if matches!(b.role, Role::Main) {
+                    main_order.entry(v.as_str()).or_insert(k);
                 }
             }
         }
+        // The variant listed first in the manifest wins a tie, then the one a main executable
+        // names first.
+        for (pos, v) in m.variants.iter().enumerate() {
+            let Some(&sc) = score.get(v.id.as_str()) else {
+                continue;
+            };
+            let order = main_order.get(v.id.as_str()).copied().unwrap_or(usize::MAX);
+            let better = match &best {
+                None => true,
+                Some((bs, bo, bp, _, _)) => {
+                    (sc, std::cmp::Reverse(order), std::cmp::Reverse(pos))
+                        > (*bs, std::cmp::Reverse(*bo), std::cmp::Reverse(*bp))
+                }
+            };
+            if better {
+                best = Some((sc, order, pos, m, v.id.clone()));
+            }
+        }
     }
-    None
+    best.map(|(_, _, _, m, v)| (m, v))
 }
 
 /// The lifted programs of an install (`file` as for [`identify`]): its game, variant and
