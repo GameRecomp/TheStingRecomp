@@ -25,6 +25,8 @@ USAGE:
     recomp info [--games DIR] [--imports] FILE
                                             show PE facts and manifest matches for one file
     recomp list MEDIA                       list the files of an installer, CD image or zip
+    recomp cue SHEET.cue IMAGE              the audio tracks of a mixed-mode CD image, as the
+                                            manifest's cd_audio lines
     recomp extract [--games DIR] [--dest DIR] [--force] MEDIA
                                             unpack MEDIA (default: orig/<game>/<variant>/) and
                                             verify the binaries against the manifest
@@ -215,6 +217,12 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
             Ok(ExitCode::SUCCESS)
         }
         "info" => info(parse_opts(rest)?),
+        "cue" => {
+            let [cue, image] = rest else {
+                return Err("usage: recomp cue SHEET.cue IMAGE".into());
+            };
+            media::cue(Path::new(cue), Path::new(image))
+        }
         "list" => {
             let o = parse_opts(rest)?;
             media::list(&o.paths)

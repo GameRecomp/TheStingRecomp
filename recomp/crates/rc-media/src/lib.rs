@@ -18,6 +18,7 @@
 pub mod cab;
 pub mod cfb;
 pub mod codepage;
+pub mod cue;
 pub mod inno;
 pub mod inno3;
 pub mod iscab;

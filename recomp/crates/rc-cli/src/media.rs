@@ -234,6 +234,77 @@ fn find_path(dir: &Path, rel: &str) -> Option<PathBuf> {
     Some(p)
 }
 
+/// `recomp cue`: the audio tracks of a raw image by its cue sheet, as `cd_audio` lines for the
+/// manifest.
+pub fn cue(sheet: &Path, image: &Path) -> Result<ExitCode, String> {
+    let text = fs::read(sheet).map_err(|e| format!("{}: {e}", sheet.display()))?;
+    let tracks = rc_media::cue::parse(&String::from_utf8_lossy(&text))
+        .map_err(|e| format!("{}: {e}", sheet.display()))?;
+    let size = fs::metadata(image)
+        .map_err(|e| format!("{}: {e}", image.display()))?
+        .len();
+    let audio = rc_media::cue::audio_tracks(&tracks, size)
+        .map_err(|e| format!("{}: {e}", sheet.display()))?;
+    println!("cd_audio = [");
+    for a in &audio {
+        println!(
+            "  {{ track = {}, start = {}, sectors = {}, lba = {} }},",
+            a.track, a.start, a.sectors, a.lba
+        );
+    }
+    println!("]");
+    Ok(ExitCode::SUCCESS)
+}
+
+/// The audio tracks of the medium's raw image, each as `dest/tracks/NN.wav`, and their table of
+/// contents as `dest/tracks/toc.txt` (a line a track: number, LBA, sectors).
+fn copy_cd_audio(
+    media: &Path,
+    dest: &Path,
+    tracks: &[rc_manifest::CdAudioTrack],
+) -> Result<(), String> {
+    use std::io::{Read, Seek, SeekFrom, Write};
+    let dir = dest.join("tracks");
+    fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let mut f = fs::File::open(media).map_err(|e| format!("{}: {e}", media.display()))?;
+    let len = f.metadata().map(|m| m.len()).unwrap_or(0);
+    let mut toc = String::new();
+    let mut buf = vec![0u8; 1 << 20];
+    for t in tracks {
+        let (start, bytes) = (
+            t.start * rc_media::cue::SECTOR,
+            t.sectors * rc_media::cue::SECTOR,
+        );
+        if start + bytes > len {
+            return Err(format!(
+                "{}: track {} lies outside the image",
+                media.display(),
+                t.track
+            ));
+        }
+        let path = dir.join(format!("{:02}.wav", t.track));
+        let mut out = std::io::BufWriter::new(
+            fs::File::create(&path).map_err(|e| format!("{}: {e}", path.display()))?,
+        );
+        let io = |e: std::io::Error| format!("{}: {e}", path.display());
+        out.write_all(&rc_media::cue::wav_header(t.sectors))
+            .map_err(io)?;
+        f.seek(SeekFrom::Start(start)).map_err(io)?;
+        let mut left = bytes;
+        while left > 0 {
+            let n = buf.len().min(left as usize);
+            f.read_exact(&mut buf[..n]).map_err(io)?;
+            out.write_all(&buf[..n]).map_err(io)?;
+            left -= n as u64;
+        }
+        out.flush().map_err(io)?;
+        toc.push_str(&format!("{} {} {}\n", t.track, t.lba, t.sectors));
+    }
+    fs::write(dir.join("toc.txt"), toc).map_err(|e| format!("{}: {e}", dir.display()))?;
+    println!("{} audio tracks → {}", tracks.len(), dir.display());
+    Ok(())
+}
+
 /// The folders a game reads from its CD at run time, copied from the image into `dest`, and the
 /// disc's label into `dest/volume-label.txt`.
 fn copy_cd_dirs(media: &Path, dest: &Path, dirs: &[String]) -> Result<(), String> {
@@ -338,6 +409,9 @@ pub fn extract(
     println!("{n} files written in {:.1}s", t0.elapsed().as_secs_f64());
     if let Some((m, v)) = variant {
         if let Some(var) = m.variants.iter().find(|x| x.id == v) {
+            if !var.cd_audio.is_empty() {
+                copy_cd_audio(media, &dest.join("cd"), &var.cd_audio)?;
+            }
             if !var.cd_dirs.is_empty() {
                 copy_cd_dirs(media, &dest.join("cd"), &var.cd_dirs)?;
             }

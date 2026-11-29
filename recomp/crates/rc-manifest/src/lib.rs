@@ -70,10 +70,26 @@ pub struct Variant {
     /// `cd/volume-label.txt`, and the runtime presents that folder as the CD drive.
     #[serde(default)]
     pub cd_dirs: Vec<String>,
+    /// The audio tracks of a mixed-mode CD in the medium's one raw image (`recomp cue` writes
+    /// them from the cue sheet): `recomp extract` writes each as `cd/tracks/NN.wav` and their table
+    /// of contents as `cd/tracks/toc.txt`, which the runtime's CD drive plays (MCI `cdaudio`).
+    #[serde(default)]
+    pub cd_audio: Vec<CdAudioTrack>,
     /// Files the medium lacks or holds damaged, and the other archived media they are taken
     /// from instead (the German TechnoMage cover CD's 20 unreadable sound banks).
     #[serde(default, rename = "supplement")]
     pub supplements: Vec<Supplement>,
+}
+
+/// One audio track: its first sector (`INDEX 01`) and length in sectors of the raw image file, and
+/// its start on the disc (LBA, without the two-second lead-in).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CdAudioTrack {
+    pub track: u32,
+    pub start: u64,
+    pub sectors: u64,
+    pub lba: u32,
 }
 
 /// Other media that supply some of a variant's files: downloaded beside the main medium, and
