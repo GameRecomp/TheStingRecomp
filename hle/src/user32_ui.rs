@@ -1152,6 +1152,9 @@ fn load_bitmap(c: &mut Cpu, h: u32, name: u32) -> u32 {
         let mut buf = vec![0u8; (pitch * hh) as usize];
         m.read(bits, &mut buf);
         m.write(dst, &buf);
+        if rc_runtime::host::env("RC_TRACE").is_some_and(|t| t.contains("gdi")) {
+            rc_runtime::log!("[gdi] bitmap {name:#x}: {w}x{hh}x{bpp} at {a:#x}, {} bytes from {bits:#x} to {dst:#x}: {:02x?}", buf.len(), &buf[..buf.len().min(24)]);
+        }
     }
     hb
 }

@@ -411,6 +411,11 @@ impl Bitmap {
                 .get(usize::from(m.ld8(a + x as u32)))
                 .copied()
                 .unwrap_or(0),
+            4 => {
+                let byte = m.ld8(a + x as u32 / 2);
+                let i = if x % 2 == 0 { byte >> 4 } else { byte & 15 };
+                self.palette.get(usize::from(i)).copied().unwrap_or(0)
+            }
             1 => {
                 let byte = m.ld8(a + x as u32 / 8);
                 let bit = (byte >> (7 - (x % 8))) & 1;
@@ -472,6 +477,19 @@ impl Bitmap {
                 );
             }
             8 => m.st8(a + x as u32, self.nearest_index(rgb)),
+            4 => {
+                let p = a + x as u32 / 2;
+                let i = self.nearest_index(rgb) & 15;
+                let v = m.ld8(p);
+                m.st8(
+                    p,
+                    if x % 2 == 0 {
+                        (v & 0x0f) | (i << 4)
+                    } else {
+                        (v & 0xf0) | i
+                    },
+                );
+            }
             1 => {
                 let p = a + x as u32 / 8;
                 let bit = 7 - (x % 8) as u8;
@@ -1613,6 +1631,16 @@ fn blit(
 
 fn bitblt(c: &mut Cpu, dst: u32, d: [i32; 4], src: u32, s: [i32; 4], rop: u32) -> bool {
     let m = c.mem();
+    if rc_runtime::host::env("RC_TRACE").is_some_and(|t| t.contains("gdi")) {
+        let desc = |dc: u32| {
+            target(dc).map(|(_, b)| format!("{}x{}x{} bits {:#x}", b.w, b.h, b.bpp, b.bits))
+        };
+        rc_runtime::log!(
+            "[gdi] blt {dst:#x} {d:?} ({:?}) <- {src:#x} {s:?} ({:?}) rop {rop:#x}",
+            desc(dst),
+            desc(src)
+        );
+    }
     let Some((ds, db)) = target(dst) else {
         return dc_state(dst).is_some(); // a window's DC: nothing to draw into
     };
@@ -1636,6 +1664,20 @@ fn bitblt(c: &mut Cpu, dst: u32, d: [i32; 4], src: u32, s: [i32; 4], rop: u32) -
         Some((&sb, [u0, v0, u1 - u0, v1 - v0])),
         rop,
     );
+    if rc_runtime::host::env("RC_TRACE").is_some_and(|t| t.contains("gdi")) {
+        let row = |b: &Bitmap, y: i32| {
+            (0..b.w.min(8))
+                .map(|x| format!("{:06x}", b.get(m, x, y)))
+                .collect::<Vec<_>>()
+                .join(" ")
+        };
+        rc_runtime::log!(
+            "[gdi]   src row 5: {} | dst row 5: {} | src palette {:x?}",
+            row(&sb, 5),
+            row(&db, 5),
+            &sb.palette[..sb.palette.len().min(4)]
+        );
+    }
     true
 }
 
