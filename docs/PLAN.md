@@ -85,10 +85,10 @@ Status: ✅ done · 🔶 in progress · ⬜ not started
 |-----|-----------|--------|----------------|
 | M0  | Foundation | 🔶 | Plan and docs; TechnoMageRecomp's workspace imported at `48d90c3` and renamed (`games/thesting`); the game's root and executable as runtime settings; CI and audit hook; `games/thesting/game.toml` pins the German and English media and every binary; `recomp identify` recognises them. |
 | M1  | Read the inputs | 🔶 | `recomp extract` turns every pinned medium into `orig/thesting/<variant>/` without third-party tools: the data track, the Wise installer (every file by its CRC-32, then by the manifest's SHA-256), the executable, the videos and the audio tracks (`cd/`); the registry values the installer would write. |
-| M2  | Find the code | ⬜ | Coverage report for `Clou2.exe`, `MFC42.DLL` and `MSVCIRT.DLL`: 100 % classified, every leftover settled by analysis or a manifest hint; the Direct3D 8 calls and the MCI commands listed; the versions measured against each other (`recomp codediff`). |
-| M3  | Lift and build | ⬜ | Every function lifts; no trap in reachable code; `rc-emit-rust` output compiles warning-free into `thesting`; difftests for every new instruction form (SSE, 3DNow! if used). |
-| M3c | C++ runtime | ⬜ | `rc-hle::msvcrt` covers the imports of the game, MFC42 and MSVCIRT; C++ exceptions thrown and caught across lifted code (tests with a hand-made guest program); MFC42 lifted, its `DllMain` and `AfxWinInit` run. |
-| M4  | Boots | ⬜ | MFC's `WinMain`: the application object, the main window (window classes, message maps through `AfxWndProc`), the registry read, the CD found, DirectDraw 7 enumerated, Direct3D 8 created. |
+| M2  | Find the code | 🔶 | Coverage report for `Clou2.exe`, `MFC42.DLL` and `MSVCIRT.DLL`: 100 % classified, every leftover settled by analysis or a manifest hint; the Direct3D 8 calls and the MCI commands listed; the versions measured against each other (`recomp codediff`). |
+| M3  | Lift and build | 🔶 | Every function lifts; no trap in reachable code; `rc-emit-rust` output compiles warning-free into `thesting`; difftests for every new instruction form (SSE, 3DNow! if used). |
+| M3c | C++ runtime | 🔶 | `rc-hle::msvcrt` covers the imports of the game, MFC42 and MSVCIRT; C++ exceptions thrown and caught across lifted code (tests with a hand-made guest program); MFC42 lifted, its `DllMain` and `AfxWinInit` run. |
+| M4  | Boots | 🔶 | MFC's `WinMain`: the application object, the main window (window classes, message maps through `AfxWndProc`), the registry read, the CD found, DirectDraw 7 enumerated, Direct3D 8 created. |
 | M5  | Picture and input | ⬜ | The main menu (2D over Direct3D 8) and the city map render in the Bevy window; a burglary scene in 3D (meshes from `.x`/the world file, textures, alpha, z, fog, lights); mouse and keyboard; windowed and full screen. |
 | M6  | Sound, music and video | ⬜ | DirectSound buffers (the sounds), the music from the CD's audio tracks through MCI `cdaudio` (with the mixer's volume), the MPEG-1 intro and cut scenes through MCI `mpegvideo` (our own decoder), timers. |
 | M7  | In game | ⬜ | The German campaign can be played through: planning, the city, burglaries, the gang; saves load; English starts and plays a burglary; scripted soak runs without trap. |
@@ -162,46 +162,60 @@ Binary treatment (German; the others in TARGETS):
 
 ### M2 – Find the code
 
-- [ ] Discovery on `Clou2.exe` without relocations: the entry point, the import thunks, exports of none; pointers
-      from data by the sister projects' heuristics (aligned words into `.text` that decode as a function start)
+- [x] Discovery on `Clou2.exe` without relocations: 100 % of `.text` classified, 6 979 functions (call 2 168,
+      data pointer 3 914, vtable 868, C++ EH 2 357, ...), 292 vtables, 679 EH `FuncInfo` tables, 145 jump tables,
+      3 indirect jumps unresolved; CPU: integer and x87 only, `rdtsc` (no MMX, SSE or 3DNow!)
+- [x] The heuristics checked: `MFC42.DLL` discovered with `--no-relocs` finds exactly the same 10 497 functions as
+      with its relocations
 - [ ] **MFC as a pointer source**: message maps (`AFX_MSGMAP_ENTRY`: the handler at +20), runtime classes
       (`CRuntimeClass`: `CreateObject`), the application object's vtable; **C++** vtables (`.rdata` arrays before
       RTTI complete-object locators), RTTI, the EH `FuncInfo` tables (`__CxxFrameHandler`: unwind actions and catch
       handlers are code), `atexit` and `_initterm` tables, `timeSetEvent` and thread start routines
-- [ ] `MFC42.DLL` and `MSVCIRT.DLL` with their relocations (exact); their exports by ordinal
+- [x] `MFC42.DLL` (10 497 functions, 1 270 EH tables, 148 indirect jumps unresolved **(to settle)**) and
+      `MSVCIRT.DLL` (579) with their relocations, 100 % classified
+- [ ] The 3 + 148 unresolved indirect jumps settled (hints or analysis)
 - [ ] `recomp codediff`: German 1.0d against English 2.0e (inside SecuROM: only what is plain) and Polish 2.0f
 - [ ] The Direct3D 8 interface use: device creation flags (software or hardware vertex processing), FVF or vertex
       shader declarations, render, texture-stage and sampler states, texture formats (DXT?), `.x` meshes through
       d3dxof, the 2D user interface (textured quads or DirectDraw surfaces)
 - [ ] MCI: the command strings or structures for `cdaudio` (play from track to track, status, notify) and the
       video (device type `mpegvideo` or DirectShow through `CoCreateInstance`: **open**)
-- [ ] CPU features: x87 precision, MMX, SSE, 3DNow! (`cpuid` paths), `SetThreadAffinityMask`, the timing loop
+- [ ] x87 precision control (`_controlfp`), `SetThreadAffinityMask` and the `rdtsc` timing
 
 ### M3 – Lift and build
 
-- [ ] `recomp lift` for the game and both DLLs into `generated/thesting/`, 16 shards
-- [ ] Build time and memory measured (TechnoMage: about 5 to 7 minutes on 8 cores); shards rebalanced if needed
+- [x] `recomp lift orig/thesting/cd-de` for the game and both DLLs: 7 016 + 10 603 + 579 functions, **no traps**,
+      170 MB of Rust (TechnoMage: 82 MB), in 6 s
+- [x] Build time measured: a clean release build of `thesting` in 13 minutes on 8 cores (19 GB of memory, no
+      swapping), the binary 684 MB with line tables; a build after a runtime or HLE change in 15 seconds (the
+      shards depend only on `rc-abi`)
+- [x] `thesting --check`: the three binaries mapped and bound (546 imports not implemented at first)
 - [ ] Missing instruction forms in `rc-x86` (difftests with the Rust reference side)
 - [ ] `recomp convert --system linux` (Cranelift) for quick turns
 
 ### M3c – C++ runtime
 
-- [ ] `rc-hle::msvcrt`: stdio (`fopen`, `fread`, `fprintf`, `sscanf`, the `FILE` layout the iostreams see),
-      strings and multibyte (`_mbs*`, `_setmbcp`), math (`_CI*` x87 intrinsics, `_ftol`, `_controlfp`), heap
-      (`malloc`, `realloc`, `free`, `operator new` for MFC), start-up (`__getmainargs`, `_initterm`,
-      `__set_app_type`, `_acmdln`, `__p__fmode`), `_onexit`, `__dllonexit`, `qsort`, `rand`, `time`, `_splitpath`
-- [ ] **C++ exceptions**: `_CxxThrowException` raises `0xE06D7363` with the throw info; `__CxxFrameHandler`
-      finds the try block by the frame's state, matches catch types by their type descriptors, unwinds the
-      destructors (unwind map) and continues at the catch funclet's return address; nested throws, rethrow,
-      `std::terminate`. Tested with hand-written guest code, then MFC's `CException` paths
-- [ ] `MFC42.DLL` lifted: its `DllMain` (`_CRT_INIT`, the TLS of `AfxGetThreadState`: `TlsAlloc` and friends in
-      kernel32), its imports from user32, gdi32, comctl32, comdlg32, oleaut32, winspool, advapi32 listed and
-      implemented as far as the game reaches them
+- [x] Data imports in the runtime (`imports::register_data`: `_iob`, `__pioinfo`, `__badioinfo`, `_mbctype`,
+      `_acmdln`, `_adjust_fdiv`)
+- [x] `rc-hle::msvcrt` (all 151 imports of the three binaries): start-up and exit, heap and `operator new`,
+      strings, single-byte `_mbs*`, conversions, math (doubles on the x87 stack, `_CIpow`, `_CIacos`, `_ftol`),
+      time, `rand`, threads, `qsort`; `msvcrt_io`: descriptors on kernel32 handles, text mode, `FILE` in guest
+      memory, `__pioinfo`; `crtfmt`: `printf`/`scanf` as MSVCRT formats (three-digit exponents), unit-tested
+- [x] SEH and **C++ exceptions** in HLE (`cxx`): `_except_handler3` (scope tables, filters, `__finally`),
+      `_CxxThrowException` (`0xE06D7363`, rethrow), `__CxxFrameHandler` (try blocks by state, catch types by
+      descriptor name, the catch object copied, unwind map, the catch block called, continuation in its frame),
+      `_EH_prolog`
+- [ ] The exception paths tested with hand-written guest code (not yet run: nothing has thrown so far)
+- [x] `MFC42.DLL` lifted and its `DllMain` run (CRT start-up, TLS, critical sections, atoms, resources)
+- [ ] Its imports from user32 and gdi32 implemented as far as the game reaches them
 - [ ] `MSVCIRT.DLL` lifted (`ofstream`, `cout`, `cerr`)
 
 ### M4 – Boots
 
-- [ ] kernel32: the game's 41 imports and MFC's (TLS, `GlobalAlloc`, `LoadLibraryA` for D3D8, ...)
+- [x] kernel32: the 84 missing for MFC, MSVCIRT and the game (`kernel32_mfc`: movable memory, TLS, critical
+      sections, events, `WaitForMultipleObjects`, atoms, resources from the mapped images, INI files, file
+      times, temporary files, `lstr*`); `LoadLibraryA` answers for msvcrt, shlwapi, shell32, d3d8, d3dxof
+- [ ] Next: user32 from `RegisterWindowMessageA` on (MFC's application start-up)
 - [ ] user32: **window classes and window procedures** (`RegisterClass`, `CreateWindowEx` calling the guest's
       procedure with `WM_CREATE`, `WM_SIZE`, ...; `SendMessage` re-entrant, `CallWindowProc`, hooks for MFC's
       `_AfxCbtFilterHook`), menus (`LoadMenuA`, `SetMenu`: the windowed mode's menu bar), timers, the cursor,
