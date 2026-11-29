@@ -22,9 +22,10 @@ archive.org (item SF2003-07): one raw image of a MODE1/2352 data track and eleve
 extras, the game's Wise installer (Setup.exe: the world file clou2.wld and the sounds), the \
 executable Setup/Clou2.exe (copied by the installer, no copy protection) and the videos \
 (Game/Movies/*.mpg, MPEG-1, played from the CD). The .cue beside the image is not needed."""
-# The game reads its videos from the CD (registry CdPath = <CD>\Game) and plays its music
-# from the CD's audio tracks, whose places in the image come from 2003-07.CUE (recomp cue).
-cd_dirs = ["Game"]
+# The game reads its videos from the CD (registry CdPath = <CD>\Game), checks for the CD by
+# its start program in the root (<CdPath>\..\DerClou!2.exe) and plays its music from the CD's
+# audio tracks, whose places in the image come from 2003-07.CUE (recomp cue).
+cd_dirs = ["Game", "DerClou!2.exe"]
 cd_audio = [
   { track = 2, start = 260343, sectors = 8645, lba = 260493 },
   { track = 3, start = 268988, sectors = 10730, lba = 269138 },

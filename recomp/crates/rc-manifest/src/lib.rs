@@ -65,7 +65,8 @@ pub struct Variant {
     #[serde(default)]
     pub notes: Option<String>,
     pub media: Vec<Media>,
-    /// Folders the game reads from its CD at run time (`Mov`, `Mus`, `Spc`): `recomp extract`
+    /// Folders (or files in the root) the game reads from its CD at run time (`Mov`, `Mus`,
+    /// `Spc`; The Sting's `Game` and the start program it checks for): `recomp extract`
     /// copies them from the CD image into `cd/` beside the install, with the disc's label in
     /// `cd/volume-label.txt`, and the runtime presents that folder as the CD drive.
     #[serde(default)]
