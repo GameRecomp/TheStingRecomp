@@ -226,6 +226,61 @@ fn dot(a: [f32; 3], b: [f32; 3]) -> f32 {
 }
 
 /// Read and process the vertices of a draw.
+/// `ProcessVertices`: the vertices of `data` (format `fvf`) transformed, projected and (when
+/// `light`) lit with `st`, written in the destination format `dst_fvf` (XYZRHW, then its
+/// diffuse, specular and texture coordinates).
+pub fn process(m: Mem, st: &State, fvf: u32, data: &[u8], dst_fvf: u32, light: bool) -> Vec<u8> {
+    let mut st = st.clone();
+    st.render.insert(RS_LIGHTING, u32::from(light));
+    let vs = vertices(m, &st, fvf, data);
+    let stride = crate::d3d::fvf_stride(dst_fvf) as usize;
+    let mut out = vec![0u8; stride * vs.len()];
+    let pack = |c: Rgba| -> u32 {
+        let b = |x: f32| (x.clamp(0.0, 1.0) * 255.0).round() as u32;
+        (b(c[3]) << 24) | (b(c[0]) << 16) | (b(c[1]) << 8) | b(c[2])
+    };
+    for (i, v) in vs.iter().enumerate() {
+        let o = &mut out[i * stride..(i + 1) * stride];
+        let mut k = 0;
+        let mut put = |o: &mut [u8], bytes: [u8; 4]| {
+            if k + 4 <= o.len() {
+                o[k..k + 4].copy_from_slice(&bytes);
+            }
+            k += 4;
+        };
+        for x in [v.x, v.y, v.z, v.rhw] {
+            put(o, x.to_le_bytes());
+        }
+        if dst_fvf & 0x10 != 0 {
+            for _ in 0..3 {
+                put(o, [0; 4]); // a normal: not used after transformation
+            }
+        }
+        if dst_fvf & 0x20 != 0 {
+            put(o, [0; 4]);
+        }
+        if dst_fvf & 0x40 != 0 {
+            put(o, pack(v.diffuse).to_le_bytes());
+        }
+        if dst_fvf & 0x80 != 0 {
+            put(o, pack(v.specular).to_le_bytes());
+        }
+        for set in 0..((dst_fvf >> 8) & 0xf) as usize {
+            let size = match (dst_fvf >> (16 + 2 * set)) & 3 {
+                0 => 2,
+                1 => 3,
+                2 => 4,
+                _ => 1,
+            };
+            let uv = v.uv.get(set).copied().unwrap_or([0.0; 2]);
+            for j in 0..size {
+                put(o, uv.get(j).copied().unwrap_or(0.0).to_le_bytes());
+            }
+        }
+    }
+    out
+}
+
 fn vertices(m: Mem, st: &State, fvf: u32, data: &[u8]) -> Vec<Vert> {
     let stride = crate::d3d::fvf_stride(fvf) as usize;
     if stride == 0 {

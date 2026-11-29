@@ -261,10 +261,10 @@ fn new_block(b: StateBlock) -> u32 {
     h
 }
 
-/// The visibility of a sphere (centre in world space, radius) against the frustum of
-/// world × view × projection: the D3DVIS_* bits of each plane (left, right, top, bottom, near,
-/// far: intersect 1, outside 2, two bits each from bit 2) and in the low bits overall (inside 0,
-/// intersects 1, outside 2).
+/// The visibility of a sphere (centre in model space, radius) against the frustum of
+/// world × view × projection, as Direct3D 7 reports it: for each plane (left, right, top, bottom,
+/// front, back: bit `i`) D3DSTATUS_CLIPUNION (`1 << i`) when the sphere is not wholly inside it
+/// and D3DSTATUS_CLIPINTERSECTION (`0x1000 << i`) when it is wholly outside.
 pub(crate) fn sphere_visibility(m: &Matrix, (x, y, z): (f32, f32, f32), r: f32) -> u32 {
     // Column j of the row-vector matrix.
     let col = |j: usize| [m[j], m[4 + j], m[8 + j], m[12 + j]];
@@ -286,26 +286,16 @@ pub(crate) fn sphere_visibility(m: &Matrix, (x, y, z): (f32, f32, f32), r: f32) 
         add(c4, c3, -1.0),
     ];
     let mut flags = 0;
-    let (mut any_out, mut any_cut) = (false, false);
     for (i, p) in planes.iter().enumerate() {
         let n = (p[0] * p[0] + p[1] * p[1] + p[2] * p[2]).sqrt().max(1e-12);
         let d = (p[0] * x + p[1] * y + p[2] * z + p[3]) / n;
         if d < -r {
-            flags |= 2 << (2 + 2 * i);
-            any_out = true;
+            flags |= (1 << i) | (0x1000 << i);
         } else if d < r {
-            flags |= 1 << (2 + 2 * i);
-            any_cut = true;
+            flags |= 1 << i;
         }
     }
     flags
-        | if any_out {
-            2
-        } else if any_cut {
-            1
-        } else {
-            0
-        }
 }
 
 /// `ComputeSphereVisibility(this, centres, radii, n, flags, results)`.
@@ -322,7 +312,11 @@ fn dev_ComputeSphereVisibility(c: &mut Cpu) {
     for i in 0..n {
         let p = centres + 12 * i;
         let centre = (read_f32(m, p), read_f32(m, p + 4), read_f32(m, p + 8));
-        let v = sphere_visibility(&wvp, centre, read_f32(m, radii + 4 * i));
+        let r = read_f32(m, radii + 4 * i);
+        let v = sphere_visibility(&wvp, centre, r);
+        if rc_runtime::host::env("RC_TRACE").is_some_and(|t| t.contains("d3d")) {
+            rc_runtime::log!("[d3d] sphere {centre:?} r {r} = {v:#x}, wvp {wvp:?}");
+        }
         m.st32(out + 4 * i, v);
     }
     ret_stdcall(c, S_OK, 6);
@@ -1865,6 +1859,30 @@ fn vb_Lock(c: &mut Cpu) {
     }
 }
 
+/// `ProcessVertices(this, op, dest index, count, source, source index, device, flags)`: the
+/// source's vertices transformed (D3DVOP_TRANSFORM), lit when D3DVOP_LIGHT (0x400), into this
+/// buffer's format.
+fn vb_ProcessVertices(c: &mut Cpu) {
+    let m = c.mem();
+    let (op, di, n, src, si, dev) = (c.arg(1), c.arg(2), c.arg(3), c.arg(4), c.arg(5), c.arg(6));
+    let (Some((dbuf, dfvf, dcount)), Some((sbuf, sfvf, _))) = (vb(m, c.arg(0)), vb(m, src)) else {
+        return ret_stdcall(c, D3DERR_INVALIDCALL, 8);
+    };
+    let state = {
+        let id = com::id_of(m, dev);
+        g().devices.get(&id).map(|d| d.state.clone())
+    };
+    let Some(state) = state else {
+        return ret_stdcall(c, D3DERR_INVALIDCALL, 8);
+    };
+    let n = n.min(dcount.saturating_sub(di));
+    let ss = fvf_stride(sfvf);
+    let data = read_bytes(m, sbuf + ss * si, ss * n);
+    let out = crate::raster::process(m, &state, sfvf, &data, dfvf, op & 0x400 != 0);
+    m.write(dbuf + fvf_stride(dfvf) * di, &out);
+    ret_stdcall(c, S_OK, 8);
+}
+
 fn vb_GetVertexBufferDesc(c: &mut Cpu) {
     let m = c.mem();
     let p = c.arg(1);
@@ -1959,7 +1977,7 @@ static VB7: Interface = Interface {
         ("Release", Some(com::release)),
         ("Lock", Some(vb_Lock)),
         ("Unlock", Some(ok1)),
-        ("ProcessVertices", None),
+        ("ProcessVertices", Some(vb_ProcessVertices)),
         ("GetVertexBufferDesc", Some(vb_GetVertexBufferDesc)),
         ("Optimize", Some(ok3)),
         ("ProcessVerticesStrided", None),
@@ -1994,10 +2012,21 @@ mod tests {
             0.0,
         ];
         assert_eq!(sphere_visibility(&proj, (0.0, 0.0, 50.0), 1.0), 0);
-        assert_eq!(sphere_visibility(&proj, (0.0, 0.0, -10.0), 1.0) & 3, 2);
-        assert_eq!(sphere_visibility(&proj, (0.0, 0.0, 1.0), 2.0) & 3, 1);
-        assert_ne!(sphere_visibility(&proj, (200.0, 0.0, 50.0), 1.0) & 0x20, 0);
-        // outside right
+        // Behind the front plane: wholly outside it.
+        assert_eq!(
+            sphere_visibility(&proj, (0.0, 0.0, -10.0), 1.0) & 0x10010,
+            0x10010
+        );
+        // Across the front plane.
+        assert_eq!(
+            sphere_visibility(&proj, (0.0, 0.0, 1.0), 2.0) & 0x10010,
+            0x10
+        );
+        // Outside on the right.
+        assert_eq!(
+            sphere_visibility(&proj, (200.0, 0.0, 50.0), 1.0) & 0x2002,
+            0x2002
+        );
     }
 
     #[test]
