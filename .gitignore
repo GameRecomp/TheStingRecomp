@@ -1,0 +1,49 @@
+# Original game files: supplied by each user, never committed.
+/orig/
+# Lifted Rust produced by the recompiler. Derived from copyrighted code: never commit.
+/generated/
+# Build output
+/target/
+/build/
+/out/
+/web/pkg/
+# Editors / OS
+# The shared VS Code setup is tracked (docs/DEVELOPMENT.md); personal files are not.
+.vscode/*
+!.vscode/settings.json
+!.vscode/tasks.json
+!.vscode/launch.json
+!.vscode/extensions.json
+.idea/
+*.swp
+.DS_Store
+.cache/
+# Game files that must never end up in the tree, wherever they are copied to
+*.iso
+*.bin
+*.BIN
+*.cue
+*.CUE
+*.rar
+*.cab
+*.hdr
+*.bik
+*.BIK
+*.wav
+*.WAV
+*.PCK
+*.TPL
+*.cmp
+*.SBK
+*.wld
+*.WLD
+*.mpg
+*.MPG
+*.mdf
+*.mds
+*.nrg
+*.7z
+*.dll
+*.DLL
+*.exe
+*.EXE
