@@ -22,6 +22,7 @@
 //! `ddraw` (software surfaces, frames to the platform). `dinput` (keyboard and mouse state). `dsound` (streaming buffers for Bink), `d3d` (state, recorded draws, the software rasterizer). The others follow in M4–M6
 //! (docs/PLAN.md).
 
+pub mod advapi32;
 pub mod codepage;
 pub mod com;
 pub mod crtfmt;
@@ -29,6 +30,7 @@ pub mod cxx;
 pub mod d3d;
 pub mod ddraw;
 pub mod dinput;
+pub mod dmusic;
 pub mod dsound;
 #[cfg(feature = "gpu")]
 mod enlarging;
@@ -36,16 +38,19 @@ pub mod gdi;
 pub mod glyphs;
 pub mod kernel32;
 pub mod kernel32_mfc;
+pub mod mfcdelay;
 pub mod mixer;
 pub mod mss32;
 pub mod msvcrt;
 pub mod msvcrt_io;
 pub mod profile;
 pub mod raster;
+pub mod shell;
 pub mod small;
 pub mod upscale;
 pub mod user32;
 pub mod user32_ui;
+pub mod winmm;
 
 pub use rc_platform as platform;
 pub use rc_runtime as runtime;
@@ -130,10 +135,15 @@ pub fn register_all() {
     user32::register();
     small::register();
     gdi::register();
+    advapi32::register();
+    shell::register();
+    mfcdelay::register();
+    winmm::register();
     mss32::register();
     msvcrt::register();
     ddraw::register();
     dinput::register();
+    dmusic::register();
     dsound::register();
     rc_runtime::dispatch::set_import_resolver(rc_runtime::imports::resolve);
 }
@@ -413,6 +423,6 @@ fn scripted_key(what: &str) -> Option<(u8, u32)> {
 
 /// Where a guest thread may give way to another (`Sleep`, waits, the message loop).
 pub(crate) fn yield_point(c: &mut Cpu) {
-    let _ = c;
+    winmm::pump_timers(c);
     profile::time(profile::Section::Yield, rc_runtime::threads::yield_now);
 }

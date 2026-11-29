@@ -127,6 +127,12 @@ const HLE_DLLS: &[&str] = &[
     "shell32.dll",
     "d3d8.dll",
     "d3dxof.dll",
+    "dmusic.dll",
+    "comdlg32.dll",
+    "comctl32.dll",
+    "winspool.drv",
+    "oleaut32.dll",
+    "oledlg.dll",
 ];
 
 fn LoadLibraryA(c: &mut Cpu) {

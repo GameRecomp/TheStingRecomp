@@ -347,9 +347,13 @@ static BUFFER: Interface = Interface {
 pub fn register() {
     imports::register(
         "dsound.dll",
-        &[(
-            "DirectSoundCreate",
-            DirectSoundCreate as rc_runtime::dispatch::GuestFn,
-        )],
+        &[
+            (
+                "DirectSoundCreate",
+                DirectSoundCreate as rc_runtime::dispatch::GuestFn,
+            ),
+            // The Sting imports it by ordinal.
+            ("#1", DirectSoundCreate),
+        ],
     );
 }
