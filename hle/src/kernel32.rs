@@ -17,14 +17,14 @@ use std::sync::Mutex;
 static LAST_ERROR: AtomicU32 = AtomicU32::new(0);
 
 const ERROR_FILE_NOT_FOUND: u32 = 2;
-const ERROR_PATH_NOT_FOUND: u32 = 3;
+pub(crate) const ERROR_PATH_NOT_FOUND: u32 = 3;
 const ERROR_ACCESS_DENIED: u32 = 5;
-const ERROR_INVALID_HANDLE: u32 = 6;
+pub(crate) const ERROR_INVALID_HANDLE: u32 = 6;
 const ERROR_NO_MORE_FILES: u32 = 18;
 const ERROR_FILE_EXISTS: u32 = 80;
 const ERROR_ENVVAR_NOT_FOUND: u32 = 203;
 
-fn set_error(e: u32) {
+pub(crate) fn set_error(e: u32) {
     LAST_ERROR.store(e, Ordering::Relaxed);
 }
 
@@ -32,7 +32,7 @@ fn arg(c: &Cpu, n: u32) -> u32 {
     c.arg(n)
 }
 
-fn guest_str(m: Mem, a: u32) -> String {
+pub(crate) fn guest_str(m: Mem, a: u32) -> String {
     if a == 0 {
         return String::new();
     }
@@ -41,7 +41,7 @@ fn guest_str(m: Mem, a: u32) -> String {
 
 /// Write `s` (ANSI) with a NUL into a buffer of `cap` bytes; returns the length without the
 /// NUL, or the size needed (with the NUL) when it does not fit.
-fn put_str(m: Mem, buf: u32, cap: u32, s: &str) -> u32 {
+pub(crate) fn put_str(m: Mem, buf: u32, cap: u32, s: &str) -> u32 {
     let bytes: Vec<u8> = s
         .chars()
         .map(|ch| codepage::from_unicode(ch as u16).unwrap_or(b'?'))
@@ -122,6 +122,11 @@ const HLE_DLLS: &[&str] = &[
     "dsound.dll",
     "mss32.dll",
     "advapi32.dll",
+    "msvcrt.dll",
+    "shlwapi.dll",
+    "shell32.dll",
+    "d3d8.dll",
+    "d3dxof.dll",
 ];
 
 fn LoadLibraryA(c: &mut Cpu) {
@@ -659,7 +664,7 @@ fn civil_from_days(z: i64) -> (i64, i64, i64) {
 }
 
 /// A host time (milliseconds since 1970) as a FILETIME.
-fn filetime(ms: u64) -> u64 {
+pub(crate) fn filetime(ms: u64) -> u64 {
     ms * 10_000 + 116_444_736_000_000_000
 }
 
@@ -992,12 +997,11 @@ fn CompareStringW(c: &mut Cpu) {
 
 const GENERIC_WRITE: u32 = 0x4000_0000;
 
-fn CreateFileA(c: &mut Cpu) {
-    let m = c.mem();
-    let name = guest_str(m, arg(c, 0));
-    let (access, disposition) = (arg(c, 1), arg(c, 4));
-    let write = access & GENERIC_WRITE != 0 || matches!(disposition, 1 | 2 | 5);
-    let existing = vfs::host_path(&name);
+/// Opens `name` (a guest path) as `CreateFileA` does: for writing when `write` (the install's
+/// files are copied to the user directory first), with the creation `disposition` (1 new, 2
+/// always, 3 existing, 4 open always, 5 truncate). The new handle, or the Win32 error code.
+pub fn open_file(name: &str, write: bool, disposition: u32) -> Result<u32, u32> {
+    let existing = vfs::host_path(name);
     let result = if !write {
         match &existing {
             Some(p) if host::is_file(p) => {
@@ -1006,7 +1010,7 @@ fn CreateFileA(c: &mut Cpu) {
             _ => Err(std::io::Error::from(std::io::ErrorKind::NotFound)),
         }
     } else {
-        match vfs::host_path_for_write(&name) {
+        match vfs::host_path_for_write(name) {
             None => Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied)),
             Some(target) => {
                 // A file of the install opened for update is copied to the user directory first.
@@ -1035,19 +1039,32 @@ fn CreateFileA(c: &mut Cpu) {
     };
     match result {
         Ok((file, path)) => {
-            log::trace_files(&format!("CreateFileA({name}) = {}", path.display()));
-            let h = handles::insert(Object::File { file, path });
-            set_error(0);
-            ret_stdcall(c, h, 7);
+            log::trace_files(&format!("open({name}) = {}", path.display()));
+            Ok(handles::insert(Object::File { file, path }))
         }
         Err(e) => {
-            let code = match e.kind() {
+            log::trace_files(&format!("open({name}): {e}"));
+            Err(match e.kind() {
                 std::io::ErrorKind::NotFound => ERROR_FILE_NOT_FOUND,
                 std::io::ErrorKind::AlreadyExists => ERROR_FILE_EXISTS,
                 std::io::ErrorKind::PermissionDenied => ERROR_ACCESS_DENIED,
                 _ => ERROR_PATH_NOT_FOUND,
-            };
-            log::trace_files(&format!("CreateFileA({name}): {e}"));
+            })
+        }
+    }
+}
+
+fn CreateFileA(c: &mut Cpu) {
+    let m = c.mem();
+    let name = guest_str(m, arg(c, 0));
+    let (access, disposition) = (arg(c, 1), arg(c, 4));
+    let write = access & GENERIC_WRITE != 0 || matches!(disposition, 1 | 2 | 5);
+    match open_file(&name, write, disposition) {
+        Ok(h) => {
+            set_error(0);
+            ret_stdcall(c, h, 7);
+        }
+        Err(code) => {
             set_error(code);
             ret_stdcall(c, INVALID, 7);
         }
@@ -1444,7 +1461,7 @@ const WAIT_TIMEOUT: u32 = 0x102;
 
 /// Take `h` if it is free. The guest's threads run one at a time, so an object that is not
 /// free can only become free when another guest thread runs: give way once, then report.
-fn try_take(h: u32) -> Option<bool> {
+pub(crate) fn try_take(h: u32) -> Option<bool> {
     handles::with(h, |o| match o {
         Object::Mutex { owned } => {
             *owned += 1;

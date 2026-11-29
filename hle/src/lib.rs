@@ -24,6 +24,8 @@
 
 pub mod codepage;
 pub mod com;
+pub mod crtfmt;
+pub mod cxx;
 pub mod d3d;
 pub mod ddraw;
 pub mod dinput;
@@ -34,6 +36,8 @@ pub mod glyphs;
 pub mod kernel32;
 pub mod mixer;
 pub mod mss32;
+pub mod msvcrt;
+pub mod msvcrt_io;
 pub mod profile;
 pub mod raster;
 pub mod small;
@@ -122,6 +126,7 @@ pub fn register_all() {
     user32::register();
     small::register();
     mss32::register();
+    msvcrt::register();
     ddraw::register();
     dinput::register();
     dsound::register();
