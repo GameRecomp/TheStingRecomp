@@ -343,7 +343,7 @@ impl Renderer {
         // widescreen display).
         let limits = wgpu::Limits::downlevel_defaults().using_resolution(adapter.limits());
         let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
-            label: Some("technomage renderer"),
+            label: Some("thesting renderer"),
             required_features: wgpu::Features::empty(),
             required_limits: limits,
             experimental_features: wgpu::ExperimentalFeatures::disabled(),

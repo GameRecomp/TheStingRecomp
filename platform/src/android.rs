@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 //! Android (tools/build-android): the app is a NativeActivity running this program as
-//! `libtechnomage.so`. A converter package carries the game's code and files as assets under
+//! `libthesting.so`. A converter package carries the game's code and files as assets under
 //! `assets/data/` with an index, `files.txt` (a line per entry: its size and path, directories
 //! ending in `/`). On the first start, and after an update brings a different index, they are
 //! unpacked into the app's own storage, where the shell finds them as beside a desktop program.

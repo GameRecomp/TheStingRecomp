@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: MIT -->
+<!-- The app icon: tools/icons/thesting.svg (our own drawing, a safe's combination dial) as a
+     vector drawable. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="128" android:viewportHeight="128">
+    <path android:fillColor="#FF26303A" android:pathData="M26,8 H102 A18,18 0 0 1 120,26 V102 A18,18 0 0 1 102,120 H26 A18,18 0 0 1 8,102 V26 A18,18 0 0 1 26,8 Z" />
+    <path android:strokeColor="#FF5D6B78" android:strokeWidth="3" android:pathData="M27,14 H101 A13,13 0 0 1 114,27 V101 A13,13 0 0 1 101,114 H27 A13,13 0 0 1 14,101 V27 A13,13 0 0 1 27,14 Z" />
+    <path android:fillColor="#FFC9A24A" android:strokeColor="#FF7D6125" android:strokeWidth="3"
+        android:pathData="M28,64 A36,36 0 1 0 100,64 A36,36 0 1 0 28,64 Z" />
+    <path android:strokeColor="#FF3B2E12" android:strokeWidth="3" android:strokeLineCap="round"
+        android:pathData="M64,31 L64,39 M97,64 L89,64 M64,97 L64,89 M31,64 L39,64 M87.3,40.7 L83.1,44.9 M87.3,87.3 L83.1,83.1 M40.7,87.3 L44.9,83.1 M40.7,40.7 L44.9,44.9" />
+    <path android:fillColor="#FFE3C06A" android:strokeColor="#FF7D6125" android:strokeWidth="3"
+        android:pathData="M49,64 A15,15 0 1 0 79,64 A15,15 0 1 0 49,64 Z" />
+    <path android:fillColor="#FFE05A47" android:pathData="M64,20 l-6,-9 h12 z" />
+</vector>
