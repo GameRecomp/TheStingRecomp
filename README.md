@@ -6,9 +6,12 @@
 browser.** The burglary strategy game by Neo Software (JoWooD, 2001) is abandonware and archived on archive.org; the
 converter downloads the release in the language you choose and builds the game from it, on your machine.
 
+**▶ [Open the converter page](https://gamerecomp.github.io/TheStingRecomp/)**: pick a language, and the page
+fetches that release from archive.org and converts it in your browser, to play there or to download for your system.
+
 TheStingRecomp is an unofficial project that rebuilds the game as a native program for today's systems: no
 emulator, no Wine. The game's own code is translated ahead of time ("static recompilation") into Rust and runs on a
-small replacement for the parts of Windows, MFC's C runtime and DirectX (Direct3D 8, drawn with Bevy and wgpu) it
+small replacement for the parts of Windows, MFC's C runtime and DirectX (Direct3D 7, drawn with Bevy and wgpu) it
 uses. It follows [TechnoMageRecomp](https://github.com/GameRecomp/TechnoMageRecomp) and shares its toolchain with
 [TropicoRecomp](https://github.com/GameRecomp/TropicoRecomp),
 [CulturesRecomp](https://github.com/GameRecomp/CulturesRecomp),
@@ -22,23 +25,27 @@ uses. It follows [TechnoMageRecomp](https://github.com/GameRecomp/TechnoMageReco
 
 | Game | Languages |
 |------|-----------|
-| The Sting! / Der Clou! 2 | German (SCREENFUN 07/2003 full version, V1.0d); English, French, Spanish, Polish, Hungarian and Russian are measured and follow ([docs/PLAN.md](docs/PLAN.md), "Versions") |
+| The Sting! / Der Clou! 2 | German (SCREENFUN 07/2003 full version, V1.0d), English, French, Spanish, Polish, Hungarian and Russian (Va-Bank!) |
 
 Each is pinned by its checksum ([docs/TARGETS.md](docs/TARGETS.md)).
 
 ## State
 
-**Planning and foundation (M0).** The workspace is set up from TechnoMageRecomp and builds; the game does not run
-yet. The plan, with its milestones and checklists, is [docs/PLAN.md](docs/PLAN.md).
+**In progress (M7–M8).** Every release above reaches its menu. In German the city, the videos, the CD's music and
+saving and loading are checked, in English the 2.x builds' tutorial. The converter makes Linux packages and converts
+in the browser; the other systems' packages come from CI. Not yet played through by hand. The plan, with its milestones and
+checklists, is [docs/PLAN.md](docs/PLAN.md).
 
-## Playing (once the game runs)
+## Playing
+
+The simplest way is the [converter page](https://gamerecomp.github.io/TheStingRecomp/). Without a browser:
 
 1. Download the converter for your system from the releases.
 2. Run `recomp download --dest media thesting de`: it fetches the release from archive.org and checks it.
 3. Run `recomp convert media/2003-07.BIN --system linux` (or `windows`, `macos`, `android`, ...): it writes the
    game ready to run.
 
-Or play in the browser on the converter page.
+Or play in the browser on the [converter page](https://gamerecomp.github.io/TheStingRecomp/).
 
 ## For developers
 

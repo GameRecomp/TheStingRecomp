@@ -1,16 +1,17 @@
 # TheStingRecomp – orientation for a new working session
 
 Static recompilation of Neo Software's burglary strategy game *The Sting!* (German: *Der Clou! 2*, JoWooD, 2001)
-into **Rust**, on a Rust runtime with a Bevy platform layer (Direct3D 8 on wgpu). Built from
+into **Rust**, on a Rust runtime with a Bevy platform layer (Direct3D 7 on wgpu). Built from
 `../TechnoMageRecomp` (github.com/GameRecomp/TechnoMageRecomp, imported at `48d90c3`), the same architecture and
 conventions: **no C anywhere** (not even for lifted code) and **no SDL**. Start here, then read `docs/PLAN.md`
 (milestones, checklists, decision log), `docs/RESEARCH.md` and `docs/TARGETS.md`.
 
 ## State (2026-11-29)
 
-M0 nearly done: plan and docs, the workspace imported and renamed (`games/thesting`), the German medium and its
-binaries pinned; everything builds and the tests pass with `RC_NO_GENERATED=1`. Next: M1 (the Wise installer,
-the audio tracks), M2 (discovery without relocations), M3c (msvcrt, C++ exceptions, MFC lifted).
+M0–M6 done, M7 and M8 mostly: all seven releases (de, en, fr, es, pl, hu, ru) reach their menus; videos, CD music,
+saves, the 2.x tutorial (a WebBrowser of ours) work; the converter makes Linux packages and runs in the browser.
+Open: playing through by hand, the other platforms' packages (CI), M9 (release), M10. A full native build compiles
+about 650 MB of lifted Rust: build with `-j 2` (memory).
 
 ```sh
 cargo run -p rc-cli --release -- extract orig/2003-07.BIN    # M1: → orig/thesting/cd-de/
