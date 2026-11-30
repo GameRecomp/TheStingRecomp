@@ -189,6 +189,8 @@ pub fn run(title: &str, guest: impl FnOnce() + Send + 'static) -> ! {
     }
     #[cfg(target_os = "android")]
     app.add_systems(Update, (refocused, android_mouse));
+    #[cfg(windows)]
+    app.add_systems(Update, window_icon);
     {
         use bevy::render::{Render, RenderApp, RenderStartup, RenderSystems};
         let render = app.sub_app_mut(RenderApp);
@@ -219,27 +221,61 @@ pub fn run(title: &str, guest: impl FnOnce() + Send + 'static) -> ! {
 
 /// The graphics backends Bevy may draw the window with: `WGPU_BACKEND` if set, else OpenGL with
 /// the settings' `renderer=opengl` (`render::opengl`), else the primary ones (Vulkan, Direct3D
-/// 12, Metal) when any of them has an adapter, else all (OpenGL).
+/// 12, Metal) when any of them has an adapter, else all (OpenGL). On Windows: `windows_backends`.
 ///
 /// Bevy's default, all backends at high performance, can choose an OpenGL adapter over a
 /// software Vulkan one (a virtual machine's SVGA3D driver beside lavapipe). Its OpenGL surface for
 /// an X11 window then offers no present modes and Bevy panics creating it ("Fallback system
 /// failed to choose present mode", docs/RESEARCH.md).
 fn window_backends() -> Backends {
-    if let Some(b) = Backends::from_env() {
-        return b;
-    }
-    if crate::render::opengl() {
-        return Backends::GL;
-    }
+    static CHOSEN: std::sync::OnceLock<Backends> = std::sync::OnceLock::new();
+    *CHOSEN.get_or_init(|| {
+        if let Some(b) = Backends::from_env() {
+            return b;
+        }
+        if crate::render::opengl() {
+            return Backends::GL;
+        }
+        if cfg!(windows) {
+            return windows_backends();
+        }
+        if has_adapter(Backends::PRIMARY) {
+            Backends::PRIMARY
+        } else {
+            Backends::all()
+        }
+    })
+}
+
+/// Whether any of the backends has an adapter.
+fn has_adapter(backends: Backends) -> bool {
     let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
-        backends: Backends::PRIMARY,
+        backends,
         ..wgpu::InstanceDescriptor::new_without_display_handle()
     });
-    if pollster::block_on(instance.enumerate_adapters(Backends::PRIMARY)).is_empty() {
-        Backends::all()
+    !pollster::block_on(instance.enumerate_adapters(backends)).is_empty()
+}
+
+/// Windows: Vulkan, else Direct3D 12 when Microsoft's DXC shader compiler (`dxcompiler.dll`) is
+/// there, else OpenGL, else Direct3D 12 all the same. Without DXC, wgpu compiles Direct3D 12's
+/// shaders with the old FXC, which fails on the compute shaders wgpu and Bevy make with the
+/// device ("firstbithigh" undefined, shader model 5.1 resource arrays): the device was lost and
+/// the program stopped as it started (docs/RESEARCH.md). Windows has no DXC of its own.
+fn windows_backends() -> Backends {
+    let dxc = || {
+        #[cfg(windows)]
+        return crate::windows::has_dll("dxcompiler.dll");
+        #[cfg(not(windows))]
+        false
+    };
+    if has_adapter(Backends::VULKAN) {
+        Backends::VULKAN
+    } else if dxc() && has_adapter(Backends::DX12) {
+        Backends::DX12
+    } else if has_adapter(Backends::GL) {
+        Backends::GL
     } else {
-        Backends::PRIMARY
+        Backends::DX12
     }
 }
 
@@ -458,6 +494,24 @@ fn wake_on_frames(proxy: Res<bevy::winit::EventLoopProxyWrapper>) {
     crate::set_wake(Box::new(move || {
         let _ = proxy.send_event(bevy::winit::WinitUserEvent::WakeUp);
     }));
+}
+
+/// Windows: the program's icon (its resources' first icon group, `games/<game>/build.rs`) on the
+/// window's title bar and the taskbar; winit gives a window none of its own.
+#[cfg(windows)]
+fn window_icon(_main_thread: bevy::ecs::system::NonSendMarker, mut done: Local<bool>) {
+    use winit::platform::windows::{IconExtWindows, WindowExtWindows};
+    use winit::window::Icon;
+    if *done {
+        return;
+    }
+    bevy::winit::WINIT_WINDOWS.with_borrow(|ww| {
+        for w in ww.windows.values() {
+            w.set_window_icon(Icon::from_resource(1, None).ok());
+            w.set_taskbar_icon(Icon::from_resource(1, None).ok());
+            *done = true;
+        }
+    });
 }
 
 fn setup(

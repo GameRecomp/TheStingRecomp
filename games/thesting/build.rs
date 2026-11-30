@@ -5,6 +5,7 @@
 use std::path::PathBuf;
 
 include!("build_info.rs");
+include!("build_res.rs");
 
 fn main() {
     build_info(&["src"]);
@@ -13,6 +14,24 @@ fn main() {
     // its own AInputQueue_getEvent, which android-activity calls).
     if std::env::var("CARGO_CFG_TARGET_OS").is_ok_and(|os| os == "android") {
         println!("cargo:rustc-link-arg=-Wl,-Bsymbolic-functions");
+    }
+    // Windows: the program's icon and file information.
+    if std::env::var("CARGO_CFG_TARGET_OS").is_ok_and(|os| os == "windows") {
+        let svg = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tools/icons/thesting.svg");
+        println!("cargo:rerun-if-changed={}", svg.display());
+        let out = PathBuf::from(std::env::var("OUT_DIR").expect("OUT_DIR")).join("resources.o");
+        windows_resources(
+            &std::fs::read(&svg).expect("tools/icons/thesting.svg"),
+            &FileInfo {
+                version: env!("CARGO_PKG_VERSION"),
+                description: "The Sting! (Der Clou! 2)",
+                product: "TheStingRecomp",
+                file_name: "thesting.exe",
+                comments: "The Sting! (Der Clou! 2), recompiled from your own copy",
+                copyright: "TheStingRecomp contributors, MIT License",
+            },
+            &out,
+        );
     }
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../generated/thesting");
     let set = root.join("set.rs");

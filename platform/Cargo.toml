@@ -14,7 +14,7 @@ default = []
 gpu = ["dep:wgpu", "dep:pollster", "dep:bytemuck"]
 # The game's backend: a Bevy window with the frames, input and audio.
 # (wgpu and pollster: it picks the window's graphics backend before Bevy starts.)
-bevy = ["dep:bevy", "dep:blake3", "dep:wgpu", "dep:pollster", "dep:libloading"]
+bevy = ["dep:bevy", "dep:blake3", "dep:wgpu", "dep:pollster", "dep:libloading", "dep:winit"]
 
 [dependencies]
 bytemuck = { version = "1", optional = true, features = ["derive"] }
@@ -61,6 +61,11 @@ pollster = { version = "0.4", optional = true }
 # Linux: PulseAudio (and PipeWire's server for its clients) loaded at run time (`pulse`).
 [target.'cfg(all(target_os = "linux", not(target_os = "android")))'.dependencies]
 libloading = { version = "0.8", optional = true }
+
+# Windows: the window's icon from the program's resources (`bevy_app::window_icon`), through
+# Bevy's winit.
+[target.'cfg(windows)'.dependencies]
+winit = { version = "0.30", optional = true, default-features = false }
 
 # Bevy's log (tracing to the console), but on iOS, where it goes to the system log through
 # tracing-oslog, which builds a C wrapper (Rust only, docs/PLAN.md).

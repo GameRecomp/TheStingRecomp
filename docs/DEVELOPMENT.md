@@ -40,7 +40,7 @@ the template the converter puts its Cranelift code beside; it runs a package's `
 | `RC_USER_DIR` | where saves and `the game's registry key` go (default: the platform's data directory) |
 | `RC_HEADLESS=1` | no window (same as `--headless`); frames only for screenshots |
 | `RC_RENDERER=soft` | Direct3D in the software rasterizer instead of wgpu |
-| `WGPU_BACKEND=vulkan` (or `gl`, `dx12`, `metal`) | the graphics backend, for the window and the headless renderer alike (headless otherwise takes any: OpenGL in a virtual machine with llvmpipe, which misses some copies, docs/RESEARCH.md); without it the window follows the settings' `renderer=auto` (the default: Vulkan, Direct3D 12, Metal) or `renderer=opengl` in `TheStingRecomp.cfg` |
+| `WGPU_BACKEND=vulkan` (or `gl`, `dx12`, `metal`) | the graphics backend, for the window and the headless renderer alike (headless otherwise takes any: OpenGL in a virtual machine with llvmpipe, which misses some copies, docs/RESEARCH.md); without it the window follows the settings' `renderer=auto` (the default: Vulkan, Direct3D 12, Metal; on Windows Vulkan, Direct3D 12 only with DXC's `dxcompiler.dll`, else OpenGL) or `renderer=opengl` in `TheStingRecomp.cfg` |
 | `RC_FRAMES=n` | end after `n` presented frames |
 | `RC_SCREENSHOT=file.ppm`, `RC_SCREENSHOT_FRAME=n` | write frame `n` (default: the first) |
 | `RC_INPUT="frame:key …"` | scripted input: `esc enter space ctrl alt z x m i s q tab f11 f12 up down left right click@x,y move@x,y` (`a-b:key` holds a key from frame a to b), the gamepad held four frames: `pad-square pad-triangle pad-cross pad-circle pad-l1 pad-l2 pad-r1 pad-r2 pad-select pad-start pad-left pad-right pad-up pad-down`, an on-screen button at `tap@x,y`; `fullscreen` switches between window and full screen as F11 does; `point@x,y` moves the pointer to a point of the screen with its margins (`move@` and `click@` take the game's coordinates) |
@@ -122,6 +122,24 @@ Android jobs (`android`): a version tag restores what the last Pages run on `mai
 **Superseded runs.** A new CI run cancels the one still running for the same branch or pull request
 (`concurrency`, keyed by the workflow and the ref); a new Pages run cancels the one before. Release runs are
 never cancelled.
+
+### Windows under Wine
+
+A Windows shell can be built and tried on Linux without Windows' SDK: the GNU target with MinGW, then a template
+and a package as above, run with 64-bit Wine (`wine64`; Debian's packages can be unpacked with `dpkg-deb -x`
+where there is no root, with `zlib1.dll` from `libz-mingw-w64` beside Wine's DLLs).
+
+```sh
+rustup target add x86_64-pc-windows-gnu
+RC_NO_GENERATED=1 CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=x86_64-w64-mingw32-gcc \
+  cargo build --release -p thesting --target x86_64-pc-windows-gnu
+cargo run -p rc-cli --release -- template --game thesting --system windows \
+  --shell target/x86_64-pc-windows-gnu/release/thesting.exe -o templates/TheSting-windows.zip
+cargo run -p rc-cli --release -- convert orig/2003-07.BIN --templates templates --system windows
+```
+
+The releases are built with MSVC on GitHub's Windows runners; the program is the same apart from the C runtime.
+`WGPU_BACKEND` picks the backend there too (under Wine, Direct3D 12 goes through vkd3d).
 
 ### Android
 

@@ -162,3 +162,11 @@ German `Clou2.exe` V1.0d (the plain 2.x builds alike):
 - The videos: MPEG-1 system streams (`file`: "MPEG sequence, v1, system multiplex"); the codecs inside (video
   and Layer II audio expected) **(open)**.
 - `.x` files through d3dxof: where they are (the world file, resources) **(open)**.
+
+## Platforms
+
+- Windows, Direct3D 12 (from TechnoMageRecomp, 2026-11-30): wgpu compiles Direct3D 12's shaders with Microsoft's DXC
+  when `dxcompiler.dll` is there (Windows has none of its own, the program brings none), else with the old FXC
+  (`d3dcompiler_47`), which fails on the compute shaders wgpu and Bevy make ("the GPU device instance has been
+  suspended" as the program starts). On Windows the window therefore takes Vulkan when it has an adapter,
+  Direct3D 12 only with DXC there, else OpenGL (WGL), else Direct3D 12 all the same (`bevy_app::windows_backends`).

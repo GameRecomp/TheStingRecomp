@@ -24,6 +24,8 @@ pub mod ios;
 pub mod overlay;
 #[cfg(all(feature = "bevy", target_os = "linux", not(target_os = "android")))]
 mod pulse;
+#[cfg(windows)]
+pub mod windows;
 
 /// Input from the host, in the terms the HLE layer needs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

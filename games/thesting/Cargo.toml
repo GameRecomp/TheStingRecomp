@@ -49,6 +49,8 @@ thesting-shard-15 = { path = "lifted/shard15" }
 
 [build-dependencies]
 rc-manifest.workspace = true
+# The Windows program's icon, drawn from the SVG (build_res.rs).
+resvg = { version = "0.50", default-features = false }
 
 # The generated dispatch tables declare the shards' functions in unsafe extern blocks.
 [lints.rust]
