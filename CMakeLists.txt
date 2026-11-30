@@ -99,28 +99,22 @@ add_dependencies(lift recomp)
 # The default build lifts again when what the lift reads changed: the executables, the
 # manifest (its patches and discovery hints) or the recompiler. The lifter writes only the files
 # that changed, so cargo then rebuilds only the shards whose code changed. The stamp lives in the
-# build directory: a new build directory lifts once. (A plain cargo build only checks the
-# manifest's part, rc_manifest::stale_lifts in games/thesting/build.rs.)
-set(_lift_stamp "${CMAKE_BINARY_DIR}/lift.stamp")
-set(_lift_deps recomp "${_recomp}" "${_src}/games/thesting/game.toml")
-foreach(_f Clou2.exe MFC42.DLL MSVCIRT.DLL)
-  if(EXISTS "${RC_GAME_DIR}/${_f}")
-    list(APPEND _lift_deps "${RC_GAME_DIR}/${_f}")
-  endif()
-endforeach()
+# build directory: a new build directory lifts once. Whether to lift is decided at build time
+# (tools/lift-if-stale.cmake), so media extracted after configuring are lifted without
+# configuring again. (A plain cargo build only checks the manifest's part,
+# rc_manifest::stale_lifts in games/thesting/build.rs.)
 if(NOT EXISTS "${RC_GAME_DIR}")
   message(WARNING "RC_GAME_DIR (${RC_GAME_DIR}) does not exist: build the 'inputs' target, or set "
-                  "RC_GAME_DIR to an installed game, then configure again. Until then the game builds "
-                  "without lifted code.")
+                  "RC_GAME_DIR to an installed game. Until then the game builds without lifted code.")
 endif()
-add_custom_command(OUTPUT "${_lift_stamp}"
-  COMMAND ${_lift_cmd}
-  COMMAND "${CMAKE_COMMAND}" -E touch "${_lift_stamp}"
-  DEPENDS ${_lift_deps}
+add_custom_target(lifted
+  COMMAND "${CMAKE_COMMAND}" "-DRECOMP=${_recomp}" "-DGAME_DIR=${RC_GAME_DIR}"
+          "-DMANIFEST=${_src}/games/thesting/game.toml" "-DSTAMP=${CMAKE_BINARY_DIR}/lift.stamp"
+          -P "${_src}/tools/lift-if-stale.cmake"
   WORKING_DIRECTORY "${_src}"
-  COMMENT "recomp lift ${RC_GAME_DIR} (its inputs changed)"
+  COMMENT "recomp lift ${RC_GAME_DIR}, if its inputs changed"
   USES_TERMINAL VERBATIM)
-add_custom_target(lifted DEPENDS "${_lift_stamp}")
+add_dependencies(lifted recomp)
 
 # The media from archive.org, checked by hash, unpacked to orig/thesting/<variant>/.
 if(RC_LANGUAGE STREQUAL "en")
@@ -144,7 +138,7 @@ add_custom_target(thesting ALL
   BYPRODUCTS "${_game}"
   COMMENT "cargo build --profile ${RC_CARGO_PROFILE} -p thesting"
   USES_TERMINAL VERBATIM)
-if(NOT RC_NO_GENERATED AND EXISTS "${RC_GAME_DIR}")
+if(NOT RC_NO_GENERATED)
   add_dependencies(thesting lifted)
 endif()
 rc_publish(thesting "${_game}")
