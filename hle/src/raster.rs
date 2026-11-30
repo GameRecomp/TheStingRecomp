@@ -677,6 +677,7 @@ fn texel_hash(d: &Decoded, [x, y, w, h]: [u16; 4]) -> u64 {
     hasher.finish()
 }
 
+#[cfg(feature = "gpu")]
 fn exact_rects(tris: &[rc_platform::gpu::Vertex], width: f32, height: f32) -> Vec<[u16; 4]> {
     let mut out = Vec::new();
     for t in tris.as_chunks::<3>().0 {

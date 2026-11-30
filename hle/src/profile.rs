@@ -225,9 +225,9 @@ pub fn shift(from: Section, to: Section, ns: u64) {
 fn details(own: &[u64; NAMES.len()], total: u64) {
     use Section as S;
     static SUM: Mutex<([u64; 7], u32, Option<Stamp>)> = Mutex::new(([0; 7], 0, None));
-    #[cfg(not(target_family = "wasm"))]
+    #[cfg(all(feature = "gpu", not(target_family = "wasm")))]
     let send = rc_platform::gpu::gate::take_submit_time();
-    #[cfg(target_family = "wasm")]
+    #[cfg(any(not(feature = "gpu"), target_family = "wasm"))]
     let send = 0;
     if rc_platform::render::show_fps() < 2 {
         return;

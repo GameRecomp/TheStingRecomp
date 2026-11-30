@@ -7,6 +7,10 @@
 //! textures) are always on (their registry values are fixed), and its page shows one switch of
 //! ours instead, "Widescreen" in the release's language, kept in our settings file. The first
 //! switch's line and box are ours; the other two and the note under them are hidden.
+//!
+//! Widescreen (`rc_platform::render::set_widescreen`, at once when the page is applied): the
+//! game has Direct3D transform its world, so the shared margins do it all; the world runs on
+//! into them, the interface and videos stay 4:3 (docs/PLAN.md, decision log).
 
 use rc_runtime::cpu::{EAX, ECX, ESI};
 use rc_runtime::dispatch::{call_original, hook, on_point};
@@ -124,7 +128,6 @@ static APPLIED: AtomicBool = AtomicBool::new(false);
 static LABEL: AtomicU32 = AtomicU32::new(0);
 
 /// Whether our widescreen switch is on.
-#[allow(dead_code)]
 pub fn widescreen() -> bool {
     ON.load(Ordering::Relaxed)
 }
@@ -250,6 +253,7 @@ fn apply(c: &mut Cpu) {
         let on = m.ld32(e + 0x28) != 0;
         if on != widescreen() {
             ON.store(on, Ordering::Relaxed);
+            rc_platform::render::set_widescreen(on);
             save_settings();
         }
     }
@@ -264,6 +268,9 @@ fn apply(c: &mut Cpu) {
 /// Installs the hooks for the executable `exe`. Called once before the game's entry point runs.
 pub fn register(exe: &[u8]) {
     load_settings();
+    rc_platform::render::set_widescreen(widescreen());
+    // The still picture of the world behind the menu is such a copy.
+    rc_hle::ddraw::set_wide_copies(true);
     rc_hle::advapi32::set_fixed(fixed);
     let Some(w) = stamp(exe).and_then(|s| MENUS.iter().find(|w| w.stamp == s)) else {
         return;

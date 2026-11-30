@@ -90,6 +90,7 @@ const DDSCAPS_BACKBUFFER: u32 = 0x4;
 const DDSCAPS_COMPLEX: u32 = 0x8;
 const DDSCAPS_FLIP: u32 = 0x10;
 const DDSCAPS_FRONTBUFFER: u32 = 0x20;
+const DDSCAPS_OFFSCREENPLAIN: u32 = 0x40;
 const DDSCAPS_PRIMARYSURFACE: u32 = 0x200;
 const DDSCAPS_TEXTURE: u32 = 0x1000;
 const DDSCAPS_3DDEVICE: u32 = 0x2000;
@@ -232,12 +233,23 @@ pub fn margin_of(m: Mem, obj: u32) -> u32 {
     surface(com::id_of(m, obj)).map_or(0, |s| s.ox)
 }
 
+static WIDE_COPIES: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Widescreen: plain off-screen surfaces of the display mode's size get the margins too (a
+/// game patch's choice): a game that keeps a copy of its screen there (a still picture of its
+/// world behind a menu) blits it whole, margins included.
+pub fn set_wide_copies(on: bool) {
+    WIDE_COPIES.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
 /// Whether a surface made with `caps` at `width` × `height` is one of the screen's.
 fn of_screen(caps: u32, width: u32, height: u32, mode: (u32, u32, u32)) -> bool {
-    caps & DDSCAPS_TEXTURE == 0
-        && (width, height) == (mode.0, mode.1)
-        && caps & (DDSCAPS_PRIMARYSURFACE | DDSCAPS_BACKBUFFER | DDSCAPS_ZBUFFER | DDSCAPS_3DDEVICE)
-            != 0
+    let mut screen =
+        DDSCAPS_PRIMARYSURFACE | DDSCAPS_BACKBUFFER | DDSCAPS_ZBUFFER | DDSCAPS_3DDEVICE;
+    if WIDE_COPIES.load(std::sync::atomic::Ordering::Relaxed) {
+        screen |= DDSCAPS_OFFSCREENPLAIN;
+    }
+    caps & DDSCAPS_TEXTURE == 0 && (width, height) == (mode.0, mode.1) && caps & screen != 0
 }
 
 /// Black margins on a surface just shown: what the game draws over them in the next frame (its

@@ -307,10 +307,20 @@ fn dev_ComputeSphereVisibility(c: &mut Cpu) {
     let m = c.mem();
     let (centres, radii, n, out) = (c.arg(1), c.arg(2), c.arg(3), c.arg(5));
     let wvp = with_dev(c, |d| {
-        multiply(
+        let mut wvp = multiply(
             &multiply(&d.state.world, &d.state.view),
             &d.state.projection,
-        )
+        );
+        // Widescreen: the world is drawn over the margins too (beyond the viewport's sides),
+        // so what is there is visible as well: the frustum as wide as the screen's surfaces.
+        let (ox, w) = (ddraw::margin_of(m, d.state.target), d.state.viewport[2]);
+        if ox > 0 && w > 0.0 {
+            let k = w / (w + 2.0 * ox as f32);
+            for j in [0, 4, 8, 12] {
+                wvp[j] *= k;
+            }
+        }
+        wvp
     })
     .unwrap_or(IDENTITY);
     for i in 0..n {
