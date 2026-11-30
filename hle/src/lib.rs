@@ -75,13 +75,26 @@ fn on_input(i: rc_platform::Input) {
     const HWND: u32 = 0x10010;
     match i {
         Input::Key { scan, vk, down } => {
+            // A repeat (held already) says so, as Windows does (bit 30, the previous state).
+            let repeat = down && dinput::key_down(scan);
+            rc_platform::cursor::key_used();
             dinput::key(scan, down);
             let msg = if down {
                 user32::WM_KEYDOWN
             } else {
                 user32::WM_KEYUP
             };
-            let lp = (u32::from(scan) << 16) | 1 | if down { 0 } else { 0xc000_0000 };
+            let lp = (u32::from(scan) << 16)
+                | 1
+                | if down {
+                    if repeat {
+                        0x4000_0000
+                    } else {
+                        0
+                    }
+                } else {
+                    0xc000_0000
+                };
             user32::post_input(user32::Msg {
                 hwnd: HWND,
                 msg,
@@ -89,8 +102,14 @@ fn on_input(i: rc_platform::Input) {
                 lparam: lp,
             });
         }
-        Input::MouseMotion { dx, dy } => dinput::mouse_motion(dx, dy, 0),
+        Input::MouseMotion { dx, dy } => {
+            if dx != 0 || dy != 0 {
+                rc_platform::cursor::mouse_used();
+            }
+            dinput::mouse_motion(dx, dy, 0)
+        }
         Input::Wheel { dz } => {
+            rc_platform::cursor::mouse_used();
             // Over a WebBrowser control of ours it scrolls the page.
             let (x, y) = user32::cursor();
             let wp = u32::from(dz.clamp(-32768, 32767) as i16 as u16) << 16;
@@ -99,6 +118,7 @@ fn on_input(i: rc_platform::Input) {
             }
         }
         Input::MouseButton { button, down } => {
+            rc_platform::cursor::mouse_used();
             dinput::mouse_button(usize::from(button), down);
             let msg = match (button, down) {
                 (0, true) => user32::WM_LBUTTONDOWN,
@@ -286,7 +306,8 @@ pub(crate) fn frame_done(c: &mut Cpu) {
 }
 
 /// `RC_INPUT="150:esc 400:enter 450:click@320,240 500:pad-cross"`: at the given frames, a key
-/// is pressed for one frame (DirectInput and window messages), the left button clicked at a
+/// is pressed for one frame (DirectInput and window messages; `a-b:key` held between, `a-b:key+`
+/// with the window's repeats), the left button clicked at a
 /// position, or a button of the gamepad (`pad-square` … `pad-start`, `pad-l1` …, a direction
 /// `pad-left` …) held for four frames, or the touch screen's on-screen button at `tap@x,y`;
 /// `fullscreen` switches the window to full screen and back (F11); `point@x,y` moves the pointer
@@ -338,6 +359,20 @@ fn scripted_input(frame: u64) {
         // `a-b:key`: the key held from frame a to frame b.
         if let Some((a, b)) = f.split_once('-') {
             let (a, b) = (a.parse::<u64>().unwrap_or(0), b.parse::<u64>().unwrap_or(0));
+            // `a-b:key+`: with the window's repeats each frame between (a held key as the
+            // platform's keyboard reports it).
+            if let Some(what) = what.strip_suffix('+') {
+                if (a..=b).contains(&frame) {
+                    if let Some((scan, vk)) = scripted_key(what) {
+                        on_input(rc_platform::Input::Key {
+                            scan,
+                            vk,
+                            down: frame < b,
+                        });
+                    }
+                }
+                continue;
+            }
             if frame == a || frame == b {
                 if let Some((scan, vk)) = scripted_key(what) {
                     let down = frame == a;
@@ -408,6 +443,25 @@ fn scripted_input(frame: u64) {
                 rc_platform::touch::set_held(1 << b);
                 *PAD_RELEASE.lock().expect("input") = Some(frame + 4);
             }
+            continue;
+        }
+        // A finger of the touch screen: `finger@id,x,y` put down, `fmove@id,x,y` moved,
+        // `fup@id,x,y` lifted (the game's screen, margins included; `rc_platform::touch`).
+        for (prefix, phase) in [
+            ("finger@", rc_platform::touch::Phase::Start),
+            ("fmove@", rc_platform::touch::Phase::Move),
+            ("fup@", rc_platform::touch::Phase::End),
+        ] {
+            if let Some(args) = what.strip_prefix(prefix) {
+                let v: Vec<f32> = args.split(',').map(|a| a.parse().unwrap_or(0.0)).collect();
+                if let [id, x, y] = v[..] {
+                    rc_platform::touch::set_in_use(true);
+                    let width = crate::ddraw::screen_size().0 as f32;
+                    rc_platform::touch::finger(id as u64, phase, x, y, width);
+                }
+            }
+        }
+        if what.starts_with("finger@") || what.starts_with("fmove@") || what.starts_with("fup@") {
             continue;
         }
         if let Some(pos) = what.strip_prefix("move@") {
