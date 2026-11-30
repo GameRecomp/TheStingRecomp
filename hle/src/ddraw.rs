@@ -1051,11 +1051,112 @@ fn present_if_primary(c: &mut Cpu, id: u32) {
 }
 
 /// `GetDC(this, &hdc)`: a GDI DC over the surface's pixels (the game draws text with GDI).
+/// GDI layers: for a surface whose picture is on the GPU, `GetDC` draws into a layer of ours
+/// instead (a hidden surface of its size and format, filled with a key value), which
+/// `ReleaseDC` lays over the picture on the GPU, keyed, when anything was drawn: the picture
+/// need not come back into guest memory for the text. GDI writes whole pixels (its text too,
+/// unblended), so the layer holds exactly what it drew.
+/// The layer surface (its id) of each target surface (its id), made on first use.
+static LAYERS: Mutex<BTreeMap<u32, u32>> = Mutex::new(BTreeMap::new());
+/// The DCs drawing into a layer: the target's object, the layer's id.
+static OPEN_LAYERS: Mutex<BTreeMap<u32, (u32, u32)>> = Mutex::new(BTreeMap::new());
+
+/// The value a layer's untouched pixels hold: the lowest red and blue together, which GDI's
+/// colours hardly ever are.
+fn layer_key(masks: [u32; 4]) -> u32 {
+    let low = |m: u32| m & m.wrapping_neg();
+    low(masks[0]) | low(masks[2])
+}
+
+/// The layer for the target surface `id`, cleared to its key: its id.
+fn layer_for(m: Mem, id: u32, t: &Surface) -> Option<u32> {
+    let have = LAYERS.lock().expect("layers").get(&id).copied();
+    let lid = match have.filter(|l| surface(*l).is_some()) {
+        Some(l) => l,
+        None => {
+            let obj = new_surface(
+                m,
+                t.width - 2 * t.ox,
+                t.height,
+                t.bpp,
+                0x40, // DDSCAPS_OFFSCREENPLAIN
+                t.masks,
+            );
+            let l = com::id_of(m, obj);
+            LAYERS.lock().expect("layers").insert(id, l);
+            l
+        }
+    };
+    let key = layer_key(t.masks);
+    let mut s = st();
+    let x = s.surfaces.get_mut(&lid)?;
+    if (x.width, x.height, x.bpp) != (t.width, t.height, t.bpp) {
+        return None;
+    }
+    x.src_key = Some((key, key));
+    x.version = x.version.wrapping_add(1);
+    let (buf, pitch, height, bytes) = (x.buf, x.pitch, x.height, x.bytes());
+    drop(s);
+    let row: Vec<u8> = (0..pitch / bytes)
+        .flat_map(|_| key.to_le_bytes().into_iter().take(bytes as usize))
+        .collect();
+    for y in 0..height {
+        m.write(buf + y * pitch, &row);
+    }
+    Some(lid)
+}
+
+/// Whether the layer `lid` holds anything drawn (a pixel that is not its key).
+fn layer_drawn(m: Mem, lid: u32) -> bool {
+    let Some(x) = surface(lid) else {
+        return false;
+    };
+    let key = layer_key(x.masks);
+    let bytes = x.bytes() as usize;
+    let mut row = vec![0u8; (x.width * x.bytes()) as usize];
+    for y in 0..x.height {
+        m.read(x.buf + y * x.pitch, &mut row);
+        for p in row.chunks_exact(bytes) {
+            let mut v = [0u8; 4];
+            v[..bytes].copy_from_slice(p);
+            if u32::from_le_bytes(v) != key {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 fn s_GetDC(c: &mut Cpu) {
     let m = c.mem();
     let out = c.arg(1);
-    crate::d3d::flush_if_target(m, c.arg(0));
     let id = sid(c);
+    // A surface whose picture is on the GPU: a layer of ours to draw into.
+    if crate::d3d::on_gpu(c.arg(0)) {
+        if let Some(t) = surface(id) {
+            if t.bpp >= 16 && t.caps & DDSCAPS_PRIMARYSURFACE == 0 {
+                if let Some(lid) = layer_for(m, id, &t) {
+                    if let Some(l) = surface(lid) {
+                        let dc = crate::gdi::surface_dc(
+                            l.buf + l.ox * l.bytes(),
+                            l.width,
+                            l.height,
+                            l.pitch,
+                            l.bpp,
+                            [l.masks[0], l.masks[1], l.masks[2]],
+                        );
+                        OPEN_LAYERS
+                            .lock()
+                            .expect("layers")
+                            .insert(dc, (c.arg(0), lid));
+                        m.st32(out, dc);
+                        return ret_stdcall(c, S_OK, 2);
+                    }
+                }
+            }
+        }
+    }
+    crate::d3d::flush_if_target(m, c.arg(0));
     let Some(s) = surface(id) else {
         return ret_stdcall(c, DDERR_GENERIC, 2);
     };
@@ -1075,6 +1176,23 @@ fn s_GetDC(c: &mut Cpu) {
 }
 
 fn s_ReleaseDC(c: &mut Cpu) {
+    let m = c.mem();
+    let open = OPEN_LAYERS.lock().expect("layers").remove(&c.arg(1));
+    if let Some((target, lid)) = open {
+        crate::gdi::release_surface_dc(c.arg(1));
+        if layer_drawn(m, lid) {
+            if let (Some(t), Some(l)) = (surface(sid(c)), surface(lid)) {
+                let all = [0, 0, t.width as i32, t.height as i32];
+                if !crate::d3d::gpu_blit(m, target, all, l.object, all, true) {
+                    // The picture came back into guest memory meanwhile: blitted there.
+                    crate::d3d::flush_if_target(m, target);
+                    touched(m, target);
+                    blit(m, &t, whole(&t), &l, whole(&l), l.src_key);
+                }
+            }
+        }
+        return ret_stdcall(c, S_OK, 2);
+    }
     crate::gdi::release_surface_dc(c.arg(1));
     let id = sid(c);
     if let Some(x) = st().surfaces.get_mut(&id) {
@@ -1109,6 +1227,16 @@ fn write_px(m: Mem, s: &Surface, x: u32, y: u32, v: u32) {
 }
 
 /// Copy `src`'s `sr` into `dst`'s `dr`, scaled by nearest pixel, skipping the source key.
+/// A surface's pixels changed in guest memory: its version on (Direct3D's texture cache, which
+/// the blits drawn on the GPU take their source from). Whoever writes a surface's pixels from the
+/// host (a video's pictures) says so here.
+pub fn touched(m: Mem, obj: u32) {
+    let id = com::id_of(m, obj);
+    if let Some(s) = st().surfaces.get_mut(&id) {
+        s.version = s.version.wrapping_add(1);
+    }
+}
+
 fn blit(m: Mem, dst: &Surface, dr: Rect, src: &Surface, sr: Rect, key: Option<(u32, u32)>) {
     let (dw, dh) = ((dr.r - dr.l).max(0), (dr.b - dr.t).max(0));
     let (sw, sh) = ((sr.r - sr.l).max(0), (sr.b - sr.t).max(0));
@@ -1172,11 +1300,55 @@ const DDBLT_DEPTHFILL: u32 = 0x0200_0000;
 fn s_Blt(c: &mut Cpu) {
     let m = c.mem();
     let (drect, src_obj, srect, flags, fx) = (c.arg(1), c.arg(2), c.arg(3), c.arg(4), c.arg(5));
-    crate::d3d::flush_if_target(m, c.arg(0));
+    let dst_obj = c.arg(0);
+    let Some(dst) = surface(sid(c)) else {
+        return ret_stdcall(c, DDERR_GENERIC, 6);
+    };
+    // The screen's surface is shown at once by a blit (a video's pictures): not on the GPU.
+    let onto_screen = dst.caps & DDSCAPS_PRIMARYSURFACE != 0;
+    // A colour fill of a target whose picture is on the GPU: done there.
+    if flags & DDBLT_COLORFILL != 0 && !onto_screen {
+        let dr = if drect == 0 {
+            whole(&dst)
+        } else {
+            read_rect(m, drect, &dst)
+        };
+        let v = if fx != 0 { m.ld32(fx + 0x50) } else { 0 };
+        if crate::d3d::gpu_fill(m, dst_obj, [dr.l, dr.t, dr.r, dr.b], v) {
+            return ret_stdcall(c, S_OK, 6);
+        }
+    }
+    // A surface onto a target whose picture is on the GPU, with the source's own key or none:
+    // drawn there.
+    if flags & (DDBLT_COLORFILL | DDBLT_DEPTHFILL | DDBLT_KEYSRCOVERRIDE) == 0
+        && src_obj != 0
+        && !onto_screen
+    {
+        if let Some(src) = surface(com::id_of(m, src_obj)) {
+            let mut dr = read_rect(m, drect, &dst);
+            let mut sr = read_rect(m, srect, &src);
+            if drect == 0 && srect == 0 && dst.ox == src.ox && dst.width == src.width {
+                (dr, sr) = (whole(&dst), whole(&src));
+            }
+            let keyed = flags & DDBLT_KEYSRC != 0 && src.src_key.is_some();
+            if crate::d3d::gpu_blit(
+                m,
+                dst_obj,
+                [dr.l, dr.t, dr.r, dr.b],
+                src_obj,
+                [sr.l, sr.t, sr.r, sr.b],
+                keyed,
+            ) {
+                return ret_stdcall(c, S_OK, 6);
+            }
+        }
+    }
+    crate::d3d::flush_if_target(m, dst_obj);
     crate::d3d::flush_if_target(m, src_obj);
     let Some(dst) = surface(sid(c)) else {
         return ret_stdcall(c, DDERR_GENERIC, 6);
     };
+    touched(m, dst_obj);
     let mut dr = read_rect(m, drect, &dst);
     if flags & (DDBLT_COLORFILL | DDBLT_DEPTHFILL) != 0 {
         if drect == 0 {
@@ -1211,8 +1383,6 @@ fn s_Blt(c: &mut Cpu) {
 
 fn s_BltFast(c: &mut Cpu) {
     let m = c.mem();
-    crate::d3d::flush_if_target(m, c.arg(0));
-    crate::d3d::flush_if_target(m, c.arg(3));
     let (x, y, src_obj, srect, trans) = (
         c.arg(1) as i32,
         c.arg(2) as i32,
@@ -1220,6 +1390,7 @@ fn s_BltFast(c: &mut Cpu) {
         c.arg(4),
         c.arg(5),
     );
+    let dst_obj = c.arg(0);
     let (Some(dst), Some(src)) = (surface(sid(c)), surface(com::id_of(m, src_obj))) else {
         return ret_stdcall(c, DDERR_GENERIC, 6);
     };
@@ -1231,6 +1402,27 @@ fn s_BltFast(c: &mut Cpu) {
         r: x + sr.r - sr.l,
         b: y + sr.b - sr.t,
     };
+    // Onto a target whose picture is on the GPU: drawn there (DDBLTFAST_SRCCOLORKEY 1); not
+    // onto the screen's surface, which a blit shows at once.
+    let keyed = trans & 1 != 0 && src.src_key.is_some();
+    if dst.caps & DDSCAPS_PRIMARYSURFACE == 0
+        && crate::d3d::gpu_blit(
+            m,
+            dst_obj,
+            [dr.l, dr.t, dr.r, dr.b],
+            src_obj,
+            [sr.l, sr.t, sr.r, sr.b],
+            keyed,
+        )
+    {
+        return ret_stdcall(c, S_OK, 6);
+    }
+    crate::d3d::flush_if_target(m, dst_obj);
+    crate::d3d::flush_if_target(m, src_obj);
+    let (Some(dst), Some(src)) = (surface(sid(c)), surface(com::id_of(m, src_obj))) else {
+        return ret_stdcall(c, DDERR_GENERIC, 6);
+    };
+    touched(m, dst_obj);
     let key = if trans & 1 != 0 { src.src_key } else { None };
     blit(m, &dst, dr, &src, sr, key);
     ret_stdcall(c, S_OK, 6);

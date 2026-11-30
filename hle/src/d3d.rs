@@ -526,6 +526,29 @@ mod batch {
         shift(S::FlushRender, S::GpuUnpack, t[2] + t[3]);
     }
 
+    /// Whether `obj`'s picture is on the GPU and not in guest memory: draws to it collected,
+    /// or it is the target kept on the GPU, or the front surface's picture kept there.
+    pub fn on_gpu(obj: u32) -> bool {
+        if obj == 0 || !resident_on() {
+            return false;
+        }
+        let pending = {
+            let b = BATCH.lock().expect("batch");
+            b.0 == obj && !b.1.is_empty()
+        };
+        pending
+            || RESIDENT
+                .lock()
+                .expect("resident")
+                .as_ref()
+                .is_some_and(|r| r.obj == obj)
+            || FRONT
+                .lock()
+                .expect("front")
+                .as_ref()
+                .is_some_and(|f| f.obj == obj)
+    }
+
     pub fn flush_if(m: Mem, obj: u32) {
         let pending = {
             let b = BATCH.lock().expect("batch");
@@ -1047,6 +1070,169 @@ pub fn flip_on_gpu(
     }
 }
 
+/// Whether `obj`'s picture is on the GPU rather than in guest memory (draws to it collected, or
+/// kept there), so a CPU access to it would read it back first.
+pub fn on_gpu(obj: u32) -> bool {
+    #[cfg(feature = "gpu")]
+    {
+        batch::available() && batch::on_gpu(obj)
+    }
+    #[cfg(not(feature = "gpu"))]
+    {
+        let _ = obj;
+        false
+    }
+}
+
+/// DirectDraw's `Blt` of `src` (its rectangle `sr`, [left, top, right, bottom], in its buffer's
+/// pixels, margins included) onto `dst`'s rectangle `dr` done on the GPU, when `dst`'s picture is there: a rectangle textured with the
+/// source (its own colour key when `keyed`), drawn as the game's draws are, so the target need
+/// not come back into guest memory. False when it is not done (the target is in guest memory,
+/// or no GPU draws): the caller blits in guest memory.
+pub fn gpu_blit(m: Mem, dst: u32, dr: [i32; 4], src: u32, sr: [i32; 4], keyed: bool) -> bool {
+    #[cfg(not(feature = "gpu"))]
+    {
+        let _ = (m, dst, dr, src, sr, keyed);
+        return false;
+    }
+    #[cfg(feature = "gpu")]
+    {
+        if !batch::available() || !batch::on_gpu(dst) || batch::on_gpu(src) {
+            return false;
+        }
+        let Some(si) = ddraw::info(m, src) else {
+            return false;
+        };
+        let (sw, sh) = (si.width.max(1) as f32, si.height.max(1) as f32);
+        let uv = |x: i32, y: i32| [x as f32 / sw, y as f32 / sh];
+        let corners = [
+            (dr[0], dr[1], uv(sr[0], sr[1])),
+            (dr[2], dr[1], uv(sr[2], sr[1])),
+            (dr[0], dr[3], uv(sr[0], sr[3])),
+            (dr[2], dr[3], uv(sr[2], sr[3])),
+        ];
+        let mut state = blit_state(m, dst);
+        state.textures[0] = Some((src, ddraw::version_of(m, src)));
+        state.render.insert(41, u32::from(keyed)); // COLORKEYENABLE
+        for (k, v) in [(1, 2), (2, 2), (4, 2), (5, 2)] {
+            // COLOROP and ALPHAOP: SELECTARG1, of the texture
+            state.stages[0].insert(k, v);
+        }
+        let mut data = Vec::with_capacity(4 * 24);
+        for (x, y, [u, v]) in corners {
+            // Pre-transformed (D3DFVF_XYZRHW | D3DFVF_TEX1): pixel centres at whole coordinates.
+            for f in [x as f32 - 0.5, y as f32 - 0.5, 0.0, 1.0, u, v] {
+                data.extend_from_slice(&f.to_le_bytes());
+            }
+        }
+        push_2d(m, dst, &state, 0x104, &data)
+    }
+}
+
+/// DirectDraw's colour fill of `dst`'s rectangle `dr` with the pixel value `v`, on the GPU when
+/// `dst`'s picture is there (as [`gpu_blit`]).
+pub fn gpu_fill(m: Mem, dst: u32, dr: [i32; 4], v: u32) -> bool {
+    let Some(di) = ddraw::info(m, dst) else {
+        return false;
+    };
+    // The pixel value as 8-bit channels by the surface's masks.
+    let ch = |mask: u32| -> u32 {
+        if mask == 0 {
+            return 0xff;
+        }
+        let bits = mask.count_ones();
+        let x = (v & mask) >> mask.trailing_zeros();
+        x * 255 / ((1u32 << bits) - 1).max(1)
+    };
+    let argb = (ch(di.masks[3]) << 24)
+        | (ch(di.masks[0]) << 16)
+        | (ch(di.masks[1]) << 8)
+        | ch(di.masks[2]);
+    gpu_fill_argb(m, dst, &[dr], argb)
+}
+
+/// The rectangles `rects` of `dst` filled with the colour `argb` on the GPU, when `dst`'s
+/// picture is there (DirectDraw's colour fills, Direct3D's clears).
+pub fn gpu_fill_argb(m: Mem, dst: u32, rects: &[[i32; 4]], argb: u32) -> bool {
+    #[cfg(not(feature = "gpu"))]
+    {
+        let _ = (m, dst, rects, argb);
+        return false;
+    }
+    #[cfg(feature = "gpu")]
+    {
+        if !batch::available() || !batch::on_gpu(dst) {
+            return false;
+        }
+        let mut state = blit_state(m, dst);
+        for (k, v) in [(1, 2), (2, 0), (4, 2), (5, 0)] {
+            // COLOROP and ALPHAOP: SELECTARG1, of the diffuse colour
+            state.stages[0].insert(k, v);
+        }
+        for dr in rects {
+            let mut data = Vec::with_capacity(4 * 20);
+            for (x, y) in [
+                (dr[0], dr[1]),
+                (dr[2], dr[1]),
+                (dr[0], dr[3]),
+                (dr[2], dr[3]),
+            ] {
+                // D3DFVF_XYZRHW | D3DFVF_DIFFUSE
+                for f in [x as f32 - 0.5, y as f32 - 0.5, 0.0, 1.0] {
+                    data.extend_from_slice(&f.to_le_bytes());
+                }
+                data.extend_from_slice(&argb.to_le_bytes());
+            }
+            if !push_2d(m, dst, &state, 0x44, &data) {
+                return false;
+            }
+        }
+        true
+    }
+}
+
+/// The state a DirectDraw operation drawn on the GPU takes: the target, its whole size as the
+/// viewport, no depth, no blending, no alpha test, no fog, no culling, point sampling, clamped.
+#[cfg(feature = "gpu")]
+fn blit_state(m: Mem, dst: u32) -> State {
+    let (w, h) = ddraw::info(m, dst).map_or((640, 480), |i| (i.width, i.height));
+    let mut st = State {
+        target: dst,
+        viewport: [0.0, 0.0, w as f32, h as f32, 0.0, 1.0],
+        ..State::default()
+    };
+    for (k, v) in [
+        (7, 0),   // ZENABLE
+        (14, 0),  // ZWRITEENABLE
+        (15, 0),  // ALPHATESTENABLE
+        (22, 1),  // CULLMODE: none
+        (27, 0),  // ALPHABLENDENABLE
+        (28, 0),  // FOGENABLE
+        (137, 0), // LIGHTING
+        (41, 0),  // COLORKEYENABLE
+    ] {
+        st.render.insert(k, v);
+    }
+    for (k, v) in [(11, 0), (13, 3), (14, 3), (16, 1), (17, 1)] {
+        // TEXCOORDINDEX 0, ADDRESSU and V clamp, MAGFILTER and MINFILTER point
+        st.stages[0].insert(k, v);
+    }
+    st.stages[1].insert(1, 1); // stage 1's COLOROP: DISABLE
+    st
+}
+
+/// A rectangle (a triangle strip of four pre-transformed vertices) drawn onto `dst` on the GPU.
+#[cfg(feature = "gpu")]
+fn push_2d(m: Mem, dst: u32, state: &State, fvf: u32, data: &[u8]) -> bool {
+    match crate::raster::gpu_draw(m, state, 5, fvf, data, &[]) {
+        Some(d) => {
+            batch::push(m, dst, rc_platform::gpu::Command::Draw(d));
+            true
+        }
+        None => false,
+    }
+}
+
 pub fn flush_if_target(m: Mem, obj: u32) {
     #[cfg(feature = "gpu")]
     batch::flush_if(m, obj);
@@ -1529,7 +1715,11 @@ fn dev_Clear(c: &mut Cpu) {
     let gpu = batch::available();
     #[cfg(not(feature = "gpu"))]
     let gpu = false;
-    if flags & 1 != 0 {
+    // The colour cleared on the GPU when the target's picture is there (else it would be read
+    // back only to be overwritten).
+    if flags & 1 != 0 && gpu_fill_argb(m, target, &rects, color | 0xff00_0000) {
+        // done
+    } else if flags & 1 != 0 {
         flush_if_target(m, target);
         if let Some((buf, w, h, pitch, bpp)) = ddraw::surface_of(m, target) {
             let v = match bpp {

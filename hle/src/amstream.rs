@@ -493,6 +493,7 @@ fn smp_Update(c: &mut Cpu) {
     };
     if let Some(info) = crate::ddraw::info(m, surface) {
         put_picture(m, &info, &frame);
+        crate::ddraw::touched(m, surface);
     }
     ok(c, 5)
 }
