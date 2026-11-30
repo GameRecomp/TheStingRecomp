@@ -45,7 +45,7 @@ reads its own data files from the user's install. Assets are never converted or 
 | load     | `rc-pe` | Parse the PE: sections, imports (by ordinal for MFC), exports, relocations, resources. Refuse any binary whose hash is not in a manifest. |
 | discover | `rc-discover` | The code map: recursive descent from the entry points, exports and manifest seeds; `switch` tables; for DLLs the relocations as the exact pointer list; for the executable the heuristics and the C++/MFC structures (message maps, vtables, `FuncInfo` unwind and catch entries, `_initterm` tables). Gap filling, no-return functions, the coverage report. |
 | lift     | `rc-x86` → `rc-ir` | Decode with `iced-x86`; integer, string, x87 (fast mode), MMX (and SSE if M2 finds it) into IR; unmodelled instructions become named traps. |
-| emit     | `rc-emit-rust` | One Rust function per guest function, grouped per 64 KiB, spread over 16 shard crates, a sorted dispatch table and the binary record. Deterministic. |
+| emit     | `rc-emit-rust` | One Rust function per guest function, grouped per 64 KiB, spread over 64 shard crates, a sorted dispatch table and the binary record. Deterministic. |
 | convert  | `rc-convert`, `rc-emit-native`, `rc-emit-wasm`, `rc-web` | Without a compiler: medium → identify → lift → native code (Cranelift) into a shell template, or WebAssembly into the browser's storage. |
 | CLI      | `rc-cli` (`recomp`) | `identify`, `info`, `list`, `extract`, `download`, `discover`, `codediff`, `lift`, `convert`, `template`, `package`. |
 
@@ -102,7 +102,7 @@ runs. Nothing above it names Bevy or wgpu types.
 | `game.toml` | Manifest: variants and media (URL, size, SHA-256), binaries with role, treatment and hashes; per binary `[binary.discover]` seeds and hints; patches. |
 | `Cargo.toml`, `src/main.rs`, `src/lib.rs` | The shell: arguments, locating the install (`Clou2.exe` or `Sting.exe`), the hash check, mapping the lifted DLLs and the executable, boot; Android's entry. |
 | `src/patches.rs` | Hooks at guest addresses (none yet), the program's settings file. |
-| `lifted/` | The 16 shard crates the lifted Rust is built in. |
+| `lifted/` | The 64 shard crates the lifted Rust is built in. |
 | `../thesting-web/` | The player's runtime module for the browser. |
 
 ## Generated code (generated/, git-ignored)

@@ -127,6 +127,150 @@ opt-level = 1
 [profile.dev.package.thesting-shard-15]
 opt-level = 1
 
+[profile.dev.package.thesting-shard-16]
+opt-level = 1
+
+[profile.dev.package.thesting-shard-17]
+opt-level = 1
+
+[profile.dev.package.thesting-shard-18]
+opt-level = 1
+
+[profile.dev.package.thesting-shard-19]
+opt-level = 1
+
+[profile.dev.package.thesting-shard-20]
+opt-level = 1
+
+[profile.dev.package.thesting-shard-21]
+opt-level = 1
+
+[profile.dev.package.thesting-shard-22]
+opt-level = 1
+
+[profile.dev.package.thesting-shard-23]
+opt-level = 1
+
+[profile.dev.package.thesting-shard-24]
+opt-level = 1
+
+[profile.dev.package.thesting-shard-25]
+opt-level = 1
+
+[profile.dev.package.thesting-shard-26]
+opt-level = 1
+
+[profile.dev.package.thesting-shard-27]
+opt-level = 1
+
+[profile.dev.package.thesting-shard-28]
+opt-level = 1
+
+[profile.dev.package.thesting-shard-29]
+opt-level = 1
+
+[profile.dev.package.thesting-shard-30]
+opt-level = 1
+
+[profile.dev.package.thesting-shard-31]
+opt-level = 1
+
+[profile.dev.package.thesting-shard-32]
+opt-level = 1
+
+[profile.dev.package.thesting-shard-33]
+opt-level = 1
+
+[profile.dev.package.thesting-shard-34]
+opt-level = 1
+
+[profile.dev.package.thesting-shard-35]
+opt-level = 1
+
+[profile.dev.package.thesting-shard-36]
+opt-level = 1
+
+[profile.dev.package.thesting-shard-37]
+opt-level = 1
+
+[profile.dev.package.thesting-shard-38]
+opt-level = 1
+
+[profile.dev.package.thesting-shard-39]
+opt-level = 1
+
+[profile.dev.package.thesting-shard-40]
+opt-level = 1
+
+[profile.dev.package.thesting-shard-41]
+opt-level = 1
+
+[profile.dev.package.thesting-shard-42]
+opt-level = 1
+
+[profile.dev.package.thesting-shard-43]
+opt-level = 1
+
+[profile.dev.package.thesting-shard-44]
+opt-level = 1
+
+[profile.dev.package.thesting-shard-45]
+opt-level = 1
+
+[profile.dev.package.thesting-shard-46]
+opt-level = 1
+
+[profile.dev.package.thesting-shard-47]
+opt-level = 1
+
+[profile.dev.package.thesting-shard-48]
+opt-level = 1
+
+[profile.dev.package.thesting-shard-49]
+opt-level = 1
+
+[profile.dev.package.thesting-shard-50]
+opt-level = 1
+
+[profile.dev.package.thesting-shard-51]
+opt-level = 1
+
+[profile.dev.package.thesting-shard-52]
+opt-level = 1
+
+[profile.dev.package.thesting-shard-53]
+opt-level = 1
+
+[profile.dev.package.thesting-shard-54]
+opt-level = 1
+
+[profile.dev.package.thesting-shard-55]
+opt-level = 1
+
+[profile.dev.package.thesting-shard-56]
+opt-level = 1
+
+[profile.dev.package.thesting-shard-57]
+opt-level = 1
+
+[profile.dev.package.thesting-shard-58]
+opt-level = 1
+
+[profile.dev.package.thesting-shard-59]
+opt-level = 1
+
+[profile.dev.package.thesting-shard-60]
+opt-level = 1
+
+[profile.dev.package.thesting-shard-61]
+opt-level = 1
+
+[profile.dev.package.thesting-shard-62]
+opt-level = 1
+
+[profile.dev.package.thesting-shard-63]
+opt-level = 1
+
 # Bevy's log on iOS without C (platform/oslog).
 [patch.crates-io]
 tracing-oslog = { path = "platform/oslog" }

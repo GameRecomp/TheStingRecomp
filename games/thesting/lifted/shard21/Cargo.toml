@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: MIT
+[package]
+name = "thesting-shard-21"
+description = "Part 21 of The Sting's lifted code (generated/, see rc-emit-rust)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+build = "../shard-build.rs"
+
+[dependencies]
+rc-abi.workspace = true
+
+# Generated code defines #[no_mangle] functions and declares the other shards' ones in
+# unsafe extern blocks (rc-emit-rust explains why that is sound).
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"

@@ -15,7 +15,7 @@ about 650 MB of lifted Rust: build with `-j 2` (memory).
 
 ```sh
 cargo run -p rc-cli --release -- extract orig/2003-07.BIN    # M1: → orig/thesting/cd-de/
-cargo run -p rc-cli --release -- lift orig/thesting/cd-de    # M3: generated/ (16 shards)
+cargo run -p rc-cli --release -- lift orig/thesting/cd-de    # M3: generated/ (64 shards)
 cargo build --release -p thesting
 target/release/thesting --game-dir orig/thesting/cd-de       # RC_* options: docs/DEVELOPMENT.md
 tools/audit.sh                                               # what the pre-commit hook runs

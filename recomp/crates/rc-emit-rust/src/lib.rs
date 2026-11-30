@@ -887,7 +887,7 @@ const ALLOW: &str = "#![allow(dead_code, unused_mut, unused_variables, unused_as
 /// with the module declarations, the re-exports and `TABLE`, the sorted `(address, function)`
 /// pairs the dispatcher searches. `functions` must be sorted by address.
 /// How many shard crates the functions are spread over (`games/<id>/lifted/shardNN`).
-pub const SHARDS: usize = 16;
+pub const SHARDS: usize = 64;
 
 /// The function names (`<prefix>` and eight hex digits) that `src` mentions, sorted.
 fn named_functions<'a>(prefix: &str, src: &'a str) -> BTreeSet<&'a str> {

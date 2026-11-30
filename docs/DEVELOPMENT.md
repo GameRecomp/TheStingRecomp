@@ -24,7 +24,7 @@ data track (ISO 9660), unpacks the Wise installer, copies the executable from `S
 ## Build and run
 
 ```sh
-cargo run -p rc-cli --release -- lift orig/thesting/cd-de   # → generated/thesting/ (16 shard crates)
+cargo run -p rc-cli --release -- lift orig/thesting/cd-de   # → generated/thesting/ (64 shard crates)
 cargo build --release -p thesting                      # build time measured in M3
 target/release/thesting --game-dir orig/thesting/cd-de
 ```
