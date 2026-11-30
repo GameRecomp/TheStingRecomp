@@ -76,53 +76,56 @@ opt-level = 2
 [profile.dev.package.rc-abi]
 opt-level = 2
 
+# The lifted shards at least at opt-level 1: a jump between lifted functions is `return f(c)`,
+# which only becomes a jump from opt-level 1 on. At 0 every one is a call, and a guest loop whose
+# blocks are separate functions (the decompressor) overflows the stack (decision log).
 [profile.dev.package.thesting-shard-00]
-opt-level = 0
+opt-level = 1
 
 [profile.dev.package.thesting-shard-01]
-opt-level = 0
+opt-level = 1
 
 [profile.dev.package.thesting-shard-02]
-opt-level = 0
+opt-level = 1
 
 [profile.dev.package.thesting-shard-03]
-opt-level = 0
+opt-level = 1
 
 [profile.dev.package.thesting-shard-04]
-opt-level = 0
+opt-level = 1
 
 [profile.dev.package.thesting-shard-05]
-opt-level = 0
+opt-level = 1
 
 [profile.dev.package.thesting-shard-06]
-opt-level = 0
+opt-level = 1
 
 [profile.dev.package.thesting-shard-07]
-opt-level = 0
+opt-level = 1
 
 [profile.dev.package.thesting-shard-08]
-opt-level = 0
+opt-level = 1
 
 [profile.dev.package.thesting-shard-09]
-opt-level = 0
+opt-level = 1
 
 [profile.dev.package.thesting-shard-10]
-opt-level = 0
+opt-level = 1
 
 [profile.dev.package.thesting-shard-11]
-opt-level = 0
+opt-level = 1
 
 [profile.dev.package.thesting-shard-12]
-opt-level = 0
+opt-level = 1
 
 [profile.dev.package.thesting-shard-13]
-opt-level = 0
+opt-level = 1
 
 [profile.dev.package.thesting-shard-14]
-opt-level = 0
+opt-level = 1
 
 [profile.dev.package.thesting-shard-15]
-opt-level = 0
+opt-level = 1
 
 # Bevy's log on iOS without C (platform/oslog).
 [patch.crates-io]

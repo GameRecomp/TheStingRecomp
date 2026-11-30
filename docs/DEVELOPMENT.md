@@ -200,7 +200,7 @@ VS Code picks a preset from `CMakePresets.json`, and `.vscode/` has the tasks an
 | Preset | Cargo profile | For |
 |---|---|---|
 | `release` | `release` (optimised, line tables) | playing, profiling, stepping by line |
-| `dev` | `dev` (full debug information; the lifted shards unoptimised) | debugging the runtime and HLE |
+| `dev` | `dev` (full debug information; the lifted shards at opt-level 1, see `Cargo.toml`) | debugging the runtime and HLE |
 | `release-en` | `release` | the English game (`orig/thesting/cd-en`) |
 | `template` | `release`, `RC_NO_GENERATED=1`, `target/template/` | the converter's shell template |
 
