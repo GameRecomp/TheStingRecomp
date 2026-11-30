@@ -10,10 +10,12 @@
 //!
 //! Widescreen (`rc_platform::render::set_widescreen`, at once when the page is applied): the
 //! game has Direct3D transform its world, so the shared margins do it all; the world runs on
-//! into them, the interface and videos stay 4:3 (docs/PLAN.md, decision log).
+//! into them, the interface and videos stay 4:3 (docs/PLAN.md, decision log). The game cuts its
+//! pointer to the 4:3 screen: on a margin it is drawn there by us.
 
 use rc_runtime::cpu::{EAX, ECX, ESI};
-use rc_runtime::dispatch::{call_original, hook, on_point};
+use rc_runtime::dispatch::{call_guest, call_original, hook, on_point};
+use rc_runtime::imports::ret_cdecl;
 use rc_runtime::mem::Mem;
 use rc_runtime::Cpu;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -30,11 +32,11 @@ pub const RENDERER: &str = "renderer";
 /// The settings' line of our widescreen switch (`widescreen=0` or `1`).
 pub const WIDESCREEN: &str = "widescreen";
 
-/// Where a build keeps its options menu's video page. Element ids are dwords of the menu object
-/// (an index into its element array at `+0x48`); an element is visible while its byte `+0x10`
-/// is set, and the page shows and hides the ones whose mask (`+0x0c`) has its bit; a switch's
-/// state is the dword `+0x28`.
-struct Menu {
+/// Where a build keeps what we change. In the options menu's video page, element ids are dwords
+/// of the menu object (an index into its element array at `+0x48`); an element is visible while
+/// its byte `+0x10` is set, and the page shows and hides the ones whose mask (`+0x0c`) has its
+/// bit; a switch's state is the dword `+0x28`.
+struct Build {
     /// The executable's link time (its PE header's), which tells the builds apart.
     stamp: u32,
     /// The menu's frame (a virtual function, `this` in ecx): loads and applies the pages.
@@ -49,12 +51,17 @@ struct Menu {
     lines: [u32; 3],
     note: u32,
     boxes: [u32; 3],
+    /// The game's sprite blit onto the screen, cut to the screen (its pointer, the bar's
+    /// pictures): cdecl `(surface, x, y, source x, source y, width, height)`.
+    sprite: u32,
+    /// The global with the surface it draws onto (the screen's back buffer).
+    screen: u32,
 }
 
 /// The builds (docs/TARGETS.md): German V1.0d, French V2.0j (also English and Spanish),
 /// Hungarian V2.0h, Polish V2.0f, Russian.
-const MENUS: [Menu; 5] = [
-    Menu {
+const BUILDS: [Build; 5] = [
+    Build {
         stamp: 0x3ab4_afc2,
         frame: 0x44e440,
         label: 0x44cae8,
@@ -63,8 +70,10 @@ const MENUS: [Menu; 5] = [
         lines: [0xd0, 0xdc, 0xe8],
         note: 0xd8,
         boxes: [0xd4, 0xe0, 0xec],
+        sprite: 0x49f010,
+        screen: 0x579a90,
     },
-    Menu {
+    Build {
         stamp: 0x3b86_76b4,
         frame: 0x44f820,
         label: 0x44ded1,
@@ -73,8 +82,10 @@ const MENUS: [Menu; 5] = [
         lines: [0xd4, 0xe0, 0xec],
         note: 0xdc,
         boxes: [0xd8, 0xe4, 0xf0],
+        sprite: 0x4a2f20,
+        screen: 0x57f288,
     },
-    Menu {
+    Build {
         stamp: 0x3b9e_23e8,
         frame: 0x44f7f0,
         label: 0x44dea1,
@@ -83,8 +94,10 @@ const MENUS: [Menu; 5] = [
         lines: [0xd4, 0xe0, 0xec],
         note: 0xdc,
         boxes: [0xd8, 0xe4, 0xf0],
+        sprite: 0x4a2e80,
+        screen: 0x57f288,
     },
-    Menu {
+    Build {
         stamp: 0x3b5c_4e60,
         frame: 0x44f8a0,
         label: 0x44df51,
@@ -93,8 +106,10 @@ const MENUS: [Menu; 5] = [
         lines: [0xd4, 0xe0, 0xec],
         note: 0xdc,
         boxes: [0xd8, 0xe4, 0xf0],
+        sprite: 0x4a2f60,
+        screen: 0x57f138,
     },
-    Menu {
+    Build {
         stamp: 0x3b6e_87b3,
         frame: 0x44f8a0,
         label: 0x44df51,
@@ -103,6 +118,8 @@ const MENUS: [Menu; 5] = [
         lines: [0xd4, 0xe0, 0xec],
         note: 0xdc,
         boxes: [0xd8, 0xe4, 0xf0],
+        sprite: 0x4a2fb0,
+        screen: 0x57f298,
     },
 ];
 
@@ -120,20 +137,22 @@ const LABELS: [(&str, &[u8]); 7] = [
 /// The game's switches that stay on: its registry values under `...\Settings`.
 const ALWAYS_ON: [&str; 3] = ["SHADOWMAPS", "MIPMAP", "HIGHRESTEXTURES"];
 
-static MENU: OnceLock<&'static Menu> = OnceLock::new();
+static BUILD: OnceLock<&'static Build> = OnceLock::new();
 static ON: AtomicBool = AtomicBool::new(false);
 /// The frame wrote the switches (all on): its first box shows ours again after it.
 static APPLIED: AtomicBool = AtomicBool::new(false);
 /// Our switch's text in guest memory (0: not yet).
 static LABEL: AtomicU32 = AtomicU32::new(0);
+/// Two rectangles in guest memory for the sprite blit (0: not yet).
+static RECTS: AtomicU32 = AtomicU32::new(0);
 
 /// Whether our widescreen switch is on.
 pub fn widescreen() -> bool {
     ON.load(Ordering::Relaxed)
 }
 
-fn menu() -> &'static Menu {
-    MENU.get().expect("hooks only installed with a menu")
+fn build() -> &'static Build {
+    BUILD.get().expect("hooks only installed for a known build")
 }
 
 /// The PE header's link time of an executable.
@@ -206,7 +225,7 @@ fn element(m: Mem, this: u32, off: u32) -> Option<u32> {
 /// is ours again.
 fn frame(c: &mut Cpu) {
     let (m, this) = (c.mem(), c.r[ECX]);
-    let w = menu();
+    let w = build();
     call_original(c, w.frame);
     for off in [w.lines[1], w.lines[2], w.note, w.boxes[1], w.boxes[2]] {
         if let Some(e) = element(m, this, off) {
@@ -241,14 +260,14 @@ fn label(c: &mut Cpu) {
 /// The page opened: its first box shows our switch, not the game's shadow maps.
 fn load_done(c: &mut Cpu) {
     let m = c.mem();
-    if let Some(e) = element(m, c.r[ESI], menu().boxes[0]) {
+    if let Some(e) = element(m, c.r[ESI], build().boxes[0]) {
         m.st32(e + 0x28, u32::from(widescreen()));
     }
 }
 
 /// The page is applied: our switch from the first box, and the game's three all on.
 fn apply(c: &mut Cpu) {
-    let (m, this, w) = (c.mem(), c.r[ESI], menu());
+    let (m, this, w) = (c.mem(), c.r[ESI], build());
     if let Some(e) = element(m, this, w.boxes[0]) {
         let on = m.ld32(e + 0x28) != 0;
         if on != widescreen() {
@@ -265,6 +284,54 @@ fn apply(c: &mut Cpu) {
     APPLIED.store(true, Ordering::Relaxed);
 }
 
+/// The game's sprite blit: one that reaches past the 4:3 area onto a margin is cut to the wide
+/// screen, not the game's (the pointer over the world there); any other is the game's own.
+fn sprite(c: &mut Cpu) {
+    let (m, b) = (c.mem(), build());
+    let dst = m.ld32(b.screen);
+    let a: [i32; 7] = std::array::from_fn(|i| c.arg(i as u32) as i32);
+    let src = a[0] as u32;
+    let ox = rc_hle::ddraw::margin_of(m, dst) as i32;
+    let sizes = rc_hle::ddraw::surface_of(m, src).zip(rc_hle::ddraw::surface_of(m, dst));
+    let Some(((_, sw, sh, _, _), (_, dw, dh, _, _))) = sizes.filter(|_| ox > 0) else {
+        return call_original(c, b.sprite);
+    };
+    let sw = (sw - 2 * rc_hle::ddraw::margin_of(m, src)) as i32;
+    let (sh, gw, gh) = (sh as i32, dw as i32 - 2 * ox, dh as i32);
+    // The source's part, as the game cuts it.
+    let (mut sx, mut sy) = (a[3].clamp(0, sw - 1), a[4].clamp(0, sh - 1));
+    let (mut w, mut h) = (a[5].min(sw - sx), a[6].min(sh - sy));
+    let (mut x, mut y) = (a[1], a[2]);
+    if x >= 0 && x + w <= gw {
+        return call_original(c, b.sprite);
+    }
+    if x < -ox {
+        (sx, w, x) = (sx - ox - x, w + ox + x, -ox);
+    }
+    w = w.min(gw + ox - x);
+    if y < 0 {
+        (sy, h, y) = (sy - y, h + y, 0);
+    }
+    h = h.min(gh - y);
+    if w > 0 && h > 0 {
+        let mut r = RECTS.load(Ordering::Relaxed);
+        if r == 0 {
+            r = rc_runtime::vm::heap_alloc(m, 32, true);
+            RECTS.store(r, Ordering::Relaxed);
+        }
+        for (i, v) in [x, y, x + w, y + h, sx, sy, sx + w, sy + h]
+            .into_iter()
+            .enumerate()
+        {
+            m.st32(r + 4 * i as u32, v as u32);
+        }
+        // IDirectDrawSurface7::Blt with the source's colour key, waiting.
+        let blt = m.ld32(m.ld32(dst) + 0x14);
+        call_guest(c, blt, &[dst, r, src, r + 16, 0x0100_8000, 0]);
+    }
+    ret_cdecl(c, 0);
+}
+
 /// Installs the hooks for the executable `exe`. Called once before the game's entry point runs.
 pub fn register(exe: &[u8]) {
     load_settings();
@@ -272,12 +339,13 @@ pub fn register(exe: &[u8]) {
     // The still picture of the world behind the menu is such a copy.
     rc_hle::ddraw::set_wide_copies(true);
     rc_hle::advapi32::set_fixed(fixed);
-    let Some(w) = stamp(exe).and_then(|s| MENUS.iter().find(|w| w.stamp == s)) else {
+    let Some(w) = stamp(exe).and_then(|s| BUILDS.iter().find(|w| w.stamp == s)) else {
         return;
     };
-    MENU.get_or_init(|| w);
+    BUILD.get_or_init(|| w);
     hook(w.frame, frame);
     on_point(w.label, label);
     on_point(w.load_done, load_done);
     on_point(w.apply, apply);
+    hook(w.sprite, sprite);
 }

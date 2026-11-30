@@ -72,8 +72,9 @@ RC_HEADLESS=1 RC_INPUT="20:esc 60:esc 100:enter" RC_FRAMES=600 RC_SCREENSHOT=men
 `patches::register` installs the wrappers, and a wrapper runs the game's own function with
 `dispatch::call_original`. Changing the list needs a new lift: the lift writes what it applied
 (`lift-inputs.txt` beside the lifted code), a cargo build stops when that is not what `game.toml` has
-(`rc_manifest::stale_lifts`), and the CMake build lifts again by itself. There are no hooks yet: the game runs as
-shipped until v0.1 (docs/PLAN.md, M10). The program's own settings (`renderer=auto|opengl`) are in
+(`rc_manifest::stale_lifts`), and the CMake build lifts again by itself. `[binary.patch] points` run our code
+before an instruction, with the CPU's state. The first changes are the video options page's (one widescreen switch
+of ours). The program's own settings (`renderer=auto|opengl`, `widescreen=0|1`) are in
 `TheStingRecomp.cfg` in the user directory; the game's own settings are in its registry key, which the HLE keeps
 in `registry.txt` there (docs/ARCHITECTURE.md).
 
