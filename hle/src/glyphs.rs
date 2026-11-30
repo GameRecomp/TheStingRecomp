@@ -11,7 +11,7 @@
 //! rectangle (the game's glyphs are cut to their ink), in the glyph's own colours: its fill, and
 //! its outline where it has one. Texels around the glyphs stay the page's.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 type Px = [u8; 4];
@@ -36,10 +36,16 @@ struct State {
     sets: HashMap<u32, Arc<GlyphSet>>,
     /// The sets a rectangle is a glyph of.
     by_rect: HashMap<[u16; 4], Vec<u32>>,
-    /// Per texture and set: the glyphs seen drawn from it.
-    seen: HashMap<(u64, u32), HashSet<[u16; 4]>>,
+    /// Per texture and set: the glyphs seen drawn from it, with their texels' hash.
+    seen: HashMap<(u64, u32), HashMap<[u16; 4], u64>>,
     /// The sets tied to a texture.
     tied: HashMap<u64, Vec<u32>>,
+    /// Per set: the first texture tied to it and its glyphs' texels' hashes. Another texture
+    /// is tied to the set only with the same texels in the glyphs seen on both (the font's page
+    /// loaded again): a game may draw a font's rectangles from another page (TechnoMage does, from
+    /// a level's page of rocks with the font's page not bound), which then got letters drawn
+    /// over its rocks.
+    first: HashMap<u32, (u64, HashMap<[u16; 4], u64>)>,
 }
 
 static STATE: Mutex<Option<State>> = Mutex::new(None);
@@ -69,6 +75,7 @@ pub fn register(id: u32, set: GlyphSet) {
         }
         // Its page is found again.
         s.seen.retain(|k, _| k.1 != id);
+        s.first.remove(&id);
         for t in s.tied.values_mut() {
             t.retain(|&k| k != id);
         }
@@ -81,20 +88,40 @@ pub fn any() -> bool {
 }
 
 /// A 2D quad showed exactly `rect` of texture `tex` (the renderer's id for a texture's contents:
-/// its surface and version, so a page loaded anew is found again).
-pub fn note(tex: u64, rect: [u16; 4]) {
+/// its surface and version, so a page loaded anew is found again); `texels` a hash of the
+/// rectangle's texels there.
+pub fn note(tex: u64, rect: [u16; 4], texels: u64) {
     with(|s| {
         let Some(ids) = s.by_rect.get(&rect).cloned() else {
             return;
         };
         for id in ids {
             let seen = s.seen.entry((tex, id)).or_default();
-            seen.insert(rect);
-            if seen.len() >= TIE_AFTER {
-                let tied = s.tied.entry(tex).or_default();
-                if !tied.contains(&id) {
-                    tied.push(id);
+            seen.insert(rect, texels);
+            let seen = seen.clone();
+            if let Some((first, glyphs)) = s.first.get_mut(&id) {
+                if *first == tex {
+                    glyphs.extend(seen.iter().map(|(&r, &h)| (r, h)));
                 }
+            }
+            if seen.len() < TIE_AFTER || s.tied.get(&tex).is_some_and(|t| t.contains(&id)) {
+                continue;
+            }
+            let same = match s.first.get(&id) {
+                None => {
+                    s.first.insert(id, (tex, seen));
+                    true
+                }
+                Some((_, glyphs)) => {
+                    let both: Vec<bool> = seen
+                        .iter()
+                        .filter_map(|(r, h)| glyphs.get(r).map(|g| g == h))
+                        .collect();
+                    both.len() >= TIE_AFTER && both.iter().all(|&b| b)
+                }
+            };
+            if same {
+                s.tied.entry(tex).or_default().push(id);
             }
         }
     });
@@ -390,11 +417,19 @@ mod tests {
                 face: FACE,
             },
         );
-        note(100, cells[0].rect);
-        note(100, cells[1].rect);
+        note(100, cells[0].rect, 1);
+        note(100, cells[1].rect, 2);
         assert!(tied(100).is_none());
-        note(100, cells[2].rect);
+        note(100, cells[2].rect, 3);
         let (sets, _) = tied(100).expect("tied");
+        // Another page with the font's rectangles but other texels (a level's, drawn from by
+        // mistake): not the font's; one with the same texels (the page loaded again) is.
+        for (k, c) in cells.iter().enumerate() {
+            note(200, c.rect, 10 + k as u64);
+            note(300, c.rect, 1 + k as u64);
+        }
+        assert!(tied(200).is_none());
+        assert!(tied(300).is_some());
         // A page of 18 × 8: white blocks on the key's zero.
         let (w, h) = (18usize, 8usize);
         let mut src = vec![[0u8; 4]; w * h];

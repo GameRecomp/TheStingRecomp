@@ -151,6 +151,50 @@ pub fn yield_now() {
     unsafe { web::thread_switch(next) };
 }
 
+/// Threads asleep ([`sleep_ms`]) and the guest time (ms) they wake at.
+static ASLEEP: Mutex<Vec<(u32, u64)>> = Mutex::new(Vec::new());
+
+/// Sleep `ms` milliseconds as a Windows thread does: the other guest threads run meanwhile (the
+/// baton passes on while they are awake); only when all of them sleep too does the process
+/// sleep, until the first of them wakes. `Sleep(0)` gives way once.
+pub fn sleep_ms(ms: u32) {
+    use crate::clock;
+    if clock::is_virtual() {
+        clock::advance_ms(u64::from(ms));
+        yield_now();
+        return;
+    }
+    if ms == 0 {
+        yield_now();
+        return;
+    }
+    let me = current();
+    let until = clock::ticks_ms() + u64::from(ms);
+    ASLEEP.lock().expect("asleep").push((me, until));
+    loop {
+        let now = clock::ticks_ms();
+        if now >= until {
+            break;
+        }
+        // Another thread awake (live, not asleep): it runs; else the earliest wake-up.
+        let (awake, wake) = {
+            let live = SCHED.lock().expect("sched").live.clone();
+            let asleep = ASLEEP.lock().expect("asleep");
+            let awake = live
+                .iter()
+                .any(|&t| t != me && !asleep.iter().any(|&(a, w)| a == t && w > now));
+            let wake = asleep.iter().map(|&(_, w)| w).min().unwrap_or(until);
+            (awake, wake)
+        };
+        if awake || wake <= now {
+            yield_now();
+        } else {
+            crate::host::sleep_ms(u32::try_from(wake.min(until) - now).unwrap_or(1).max(1));
+        }
+    }
+    ASLEEP.lock().expect("asleep").retain(|&(t, _)| t != me);
+}
+
 /// Whether thread `id` has ended, and its exit code.
 pub fn exit_code(id: u32) -> Option<u32> {
     SCHED

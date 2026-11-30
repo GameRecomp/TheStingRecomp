@@ -114,6 +114,13 @@ pub fn key(scan: u8, down: bool) {
     }
     let mut s = STATE.lock().expect("dinput");
     let v = if down { 0x80 } else { 0 };
+    // Only a change goes into the buffer, as DirectInput reports it: a held key's repeats
+    // (the window's) are no events there, and a game following a key's state by them took a
+    // repeat for another press (the hero walked on after the key was let go, until it was
+    // pressed again).
+    if s.keys[usize::from(scan)] == v {
+        return;
+    }
     s.keys[usize::from(scan)] = v;
     let t = rc_runtime::clock::ticks_ms() as u32;
     s.key_events.push_back((u32::from(scan), u32::from(v), t));

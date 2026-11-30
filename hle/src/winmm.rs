@@ -411,12 +411,17 @@ fn rc_TimerThread(c: &mut Cpu) {
                 rc_runtime::dispatch::call_guest(c, p, &[id, 0, user, 0, 0]);
             }
         }
-        crate::yield_point(c);
-        if rc_runtime::clock::is_virtual() {
-            rc_runtime::clock::advance_ms(1);
-        } else {
-            rc_runtime::host::sleep_ms(1);
-        }
+        // Until the next timer is due, without keeping the other threads waiting.
+        let next = TIMERS
+            .lock()
+            .expect("timers")
+            .iter()
+            .map(|t| t.due_ms)
+            .min();
+        let now = rc_runtime::clock::ticks_ms();
+        let ms = next.map_or(10, |d| d.saturating_sub(now).clamp(1, 10));
+        crate::mci::pump(c.mem());
+        rc_runtime::threads::sleep_ms(ms as u32);
     }
 }
 

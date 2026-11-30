@@ -595,12 +595,11 @@ fn RtlUnwind(c: &mut Cpu) {
 
 fn Sleep(c: &mut Cpu) {
     let ms = arg(c, 0);
-    if clock::is_virtual() {
-        clock::advance_ms(u64::from(ms));
-    } else {
-        crate::profile::time(crate::profile::Section::Sleep, || host::sleep_ms(ms));
-    }
-    crate::yield_point(c);
+    crate::mci::pump(c.mem());
+    // The other guest threads run while this one sleeps.
+    crate::profile::time(crate::profile::Section::Sleep, || {
+        rc_runtime::threads::sleep_ms(ms)
+    });
     ret_stdcall(c, 0, 1);
 }
 

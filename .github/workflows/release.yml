@@ -7,6 +7,11 @@ on:
   push:
     tags: ["v*"]
 
+# The converters go to the tag's release: its token may write releases (a repository's default
+# token can only read: "Resource not accessible by integration").
+permissions:
+  contents: write
+
 env:
   CARGO_TERM_COLOR: always
   RC_NO_GENERATED: "1"

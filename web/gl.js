@@ -549,6 +549,8 @@ export function createGL(memory) {
       gl.uniform1f(loc.u_alpha_ref, alphaRef);
       gl.uniform4i(loc.u_misc, alphaFn, 0, fog, (flags & 1) | (flags & 2) | (t0 ? 4 : 0) | (t1 ? 8 : 0));
       gl.uniform4f(loc.u_snap, w / vw, h / vh, (flags & 4) && (w !== vw || h !== vh) ? 1 : 0, flags >> 8);
+      // A target without alpha (flag 8): colour only, its alpha stays opaque.
+      gl.colorMask(true, true, true, (flags & 8) === 0);
       if (src) {
         gl.enable(gl.BLEND);
         gl.blendFunc(blendFactor(src), blendFactor(dst));
@@ -575,6 +577,7 @@ export function createGL(memory) {
       }
       p += 22 * m;
     }
+    gl.colorMask(true, true, true, true);
   }
 
   const imports = {

@@ -257,6 +257,12 @@ pub struct Draw {
     /// shows, sampled within at where the screen's pixel lies in the game's: four times the
     /// detail, never a texel past the game's.
     pub enlarged: u32,
+    /// Whether the target has an alpha channel (a surface with an alpha mask). Without one the
+    /// draws write colour only and its alpha stays opaque: Direct3D 7 has no alpha there to
+    /// change, but a blend's factors apply to the alpha too (zero and the inverse source colour,
+    /// TechnoMage's footprints in the snow, left it at 0), and the window shows the target's
+    /// alpha (black where it is 0).
+    pub target_alpha: bool,
 }
 
 /// Fog: the colour and, for linear table fog, (start, end); vertex fog without.

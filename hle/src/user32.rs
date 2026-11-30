@@ -1046,12 +1046,8 @@ fn GetMessageA(c: &mut Cpu) {
 
 /// Nothing to do: let the frame and the other threads go on.
 fn wait_a_little(c: &mut Cpu) {
-    crate::yield_point(c);
-    if rc_runtime::clock::is_virtual() {
-        rc_runtime::clock::advance_ms(1);
-    } else {
-        rc_runtime::host::sleep_ms(1);
-    }
+    crate::mci::pump(c.mem());
+    rc_runtime::threads::sleep_ms(1);
 }
 
 fn WaitMessage(c: &mut Cpu) {

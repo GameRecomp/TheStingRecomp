@@ -117,7 +117,15 @@ pub fn run(title: &str, guest: impl FnOnce() + Send + 'static) -> ! {
         .set(WindowPlugin {
             primary_window: Some(Window {
                 title: title.to_string(),
-                resolution: (1280u32, 960u32).into(),
+                // `RC_WINDOW_SIZE=WxH` (scripted runs: another window's proportions).
+                resolution: std::env::var("RC_WINDOW_SIZE")
+                    .ok()
+                    .and_then(|v| {
+                        let (w, h) = v.split_once('x')?;
+                        Some((w.parse::<u32>().ok()?, h.parse::<u32>().ok()?))
+                    })
+                    .unwrap_or((1280, 960))
+                    .into(),
                 // A phone's or tablet's screen is the window.
                 mode: if cfg!(any(target_os = "android", target_os = "ios")) {
                     WindowMode::BorderlessFullscreen(MonitorSelection::Current)
@@ -180,7 +188,7 @@ pub fn run(title: &str, guest: impl FnOnce() + Send + 'static) -> ! {
         app.add_audio_source::<GameAudio>();
     }
     #[cfg(target_os = "android")]
-    app.add_systems(Update, refocused);
+    app.add_systems(Update, (refocused, android_mouse));
     {
         use bevy::render::{Render, RenderApp, RenderStartup, RenderSystems};
         let render = app.sub_app_mut(RenderApp);
@@ -783,9 +791,22 @@ fn render_error(
 
 fn keyboard(
     mut keys: MessageReader<KeyboardInput>,
+    mut focus: MessageReader<bevy::window::WindowFocused>,
     held: Res<ButtonInput<KeyCode>>,
     mut windows: Query<&mut Window>,
+    mut down: Local<std::collections::HashSet<(u8, u32)>>,
 ) {
+    // The window lost the focus: the keys held let go (their release goes to another window,
+    // and the hero walked on).
+    if focus.read().any(|f| !f.focused) {
+        for (scan, vk) in down.drain() {
+            input(Input::Key {
+                scan,
+                vk,
+                down: false,
+            });
+        }
+    }
     let toggle = |windows: &mut Query<&mut Window>| {
         if let Ok(mut w) = windows.single_mut() {
             w.mode = match w.mode {
@@ -816,10 +837,16 @@ fn keyboard(
         }
         let code = if back { KeyCode::Escape } else { k.key_code };
         if let Some((scan, vk)) = key_codes(code) {
+            let pressed = k.state == ButtonState::Pressed;
+            if pressed {
+                down.insert((scan, vk));
+            } else {
+                down.remove(&(scan, vk));
+            }
             input(Input::Key {
                 scan,
                 vk,
-                down: k.state == ButtonState::Pressed,
+                down: pressed,
             });
         }
     }
@@ -982,15 +1009,14 @@ fn to_game(win: &Window, screen: &Screen, p: Vec2) -> (i32, i32) {
     (x as i32, y as i32)
 }
 
-/// The fingers on a touch screen, as the mouse: the first one moves the pointer and holds the
-/// left button, a second one meanwhile holds the right button.
+/// The fingers on a touch screen in the game's menus, as the mouse: the first one moves the
+/// pointer and holds the left button, a second one meanwhile holds the right button (while the
+/// game is played its layout takes them, `touch::finger`).
 #[derive(Resource, Default)]
 struct Fingers {
     /// The first finger, where it is in the game, and whether its button is down yet.
     first: Option<(u64, (i32, i32), bool)>,
     second: Option<u64>,
-    /// Fingers on the game's on-screen buttons: which finger, which button.
-    on_buttons: Vec<(u64, u8)>,
 }
 
 fn touch(
@@ -1015,19 +1041,21 @@ fn touch(
         crate::touch::set_in_use(true);
         let pos = to_game(win, &screen, t.position);
         let first = f.first.map(|(id, ..)| id);
-        // A finger that starts on an on-screen button holds it until it is lifted.
-        if t.phase == TouchPhase::Started {
-            if let Some(b) = crate::touch::hit(pos.0 as f32, pos.1 as f32) {
-                f.on_buttons.push((t.id, b));
-                crate::touch::set_held(f.on_buttons.iter().fold(0, |m, (_, b)| m | 1 << b));
-                continue;
-            }
-        }
-        if let Some(i) = f.on_buttons.iter().position(|(id, _)| *id == t.id) {
-            if matches!(t.phase, TouchPhase::Ended | TouchPhase::Canceled) {
-                f.on_buttons.remove(i);
-                crate::touch::set_held(f.on_buttons.iter().fold(0, |m, (_, b)| m | 1 << b));
-            }
+        // While the game is played its layout takes the fingers (`touch::finger`: the buttons,
+        // the directional pad on the left, the action on the right); in its menus they are the
+        // mouse.
+        let phase = match t.phase {
+            TouchPhase::Started => crate::touch::Phase::Start,
+            TouchPhase::Moved => crate::touch::Phase::Move,
+            TouchPhase::Ended | TouchPhase::Canceled => crate::touch::Phase::End,
+        };
+        if crate::touch::finger(
+            t.id,
+            phase,
+            pos.0 as f32,
+            pos.1 as f32,
+            screen.game.0 as f32,
+        ) {
             continue;
         }
         match t.phase {
@@ -1201,5 +1229,57 @@ fn key_codes(k: KeyCode) -> Option<(u8, u32)> {
 fn refocused(mut focus: MessageReader<bevy::window::WindowFocused>) {
     if focus.read().fold(false, |_, f| f.focused) {
         crate::android::immersive();
+        crate::android::mouse_refocused();
+    }
+}
+
+/// A mouse on Android (`android::take_mouse`, taken before winit made it a finger): the pointer
+/// where it is (or moved by it while captured, kept in the window), its buttons and its wheel.
+#[cfg(target_os = "android")]
+fn android_mouse(mut state: Local<(Vec2, u32)>, windows: Query<&Window>, screen: Res<Screen>) {
+    use crate::android::MouseEvent;
+    let events = crate::android::take_mouse();
+    if events.is_empty() {
+        return;
+    }
+    let Ok(win) = windows.single() else {
+        return;
+    };
+    crate::touch::set_in_use(false);
+    let size = Vec2::new(win.physical_width() as f32, win.physical_height() as f32);
+    for e in events {
+        let to = match e {
+            MouseEvent::At(x, y) => Vec2::new(x, y),
+            MouseEvent::By(dx, dy) => state.0 + Vec2::new(dx, dy),
+            MouseEvent::Buttons(b) => {
+                for (bit, button) in [(1, 0), (2, 1), (4, 2)] {
+                    if (b ^ state.1) & bit != 0 {
+                        input(Input::MouseButton {
+                            button,
+                            down: b & bit != 0,
+                        });
+                    }
+                }
+                state.1 = b;
+                continue;
+            }
+            MouseEvent::Wheel(v) => {
+                input(Input::Wheel {
+                    dz: (v * 120.0) as i32,
+                });
+                continue;
+            }
+        };
+        let to = to.clamp(Vec2::ZERO, (size - 1.0).max(Vec2::ZERO));
+        let (from, now) = (state.0.round(), to.round());
+        state.0 = to;
+        if now != from {
+            input(Input::MouseMotion {
+                dx: (now.x - from.x) as i32,
+                dy: (now.y - from.y) as i32,
+            });
+        }
+        let (x, y) = to_game(win, &screen, to / win.scale_factor());
+        input(Input::Cursor { x, y });
     }
 }

@@ -53,11 +53,244 @@ pub mod touch {
 
     static BUTTONS: Mutex<Vec<[f32; 4]>> = Mutex::new(Vec::new());
     static IN_USE: AtomicBool = AtomicBool::new(false);
+    static PAD_LAYOUT: AtomicBool = AtomicBool::new(true);
+
+    /// The layout while the game is played: the directional pad and the action (`finger`, the
+    /// default), or the fingers as the mouse as in the menus (the earlier layout).
+    pub fn set_pad_layout(on: bool) {
+        PAD_LAYOUT.store(on, Ordering::Relaxed);
+    }
+
+    pub fn pad_layout() -> bool {
+        PAD_LAYOUT.load(Ordering::Relaxed)
+    }
     static HELD: AtomicU32 = AtomicU32::new(0);
 
-    /// The buttons shown now (x, y, width, height); none when none are.
+    /// The buttons shown now (x, y, width, height); none when none are. With them the fingers
+    /// play (`finger`): without them (the game's menus) they are the mouse again, and what the
+    /// layout held is let go.
     pub fn set_buttons(b: Vec<[f32; 4]>) {
+        let none = b.is_empty();
         *BUTTONS.lock().expect("touch buttons") = b;
+        if none {
+            let mut l = LAYOUT.lock().expect("touch layout");
+            if let Some(d) = l.dpad.take() {
+                press(d.dir, 0);
+            }
+            if l.action.take().is_some() {
+                key(ACTION_KEY, false);
+            }
+        }
+    }
+
+    /// What the game shows, for the fingers (`finger`): played (the directional pad on the left
+    /// half, the action on the right), a dialogue or a menu (the pad only low on the left, to
+    /// go through answers and options as the arrows do; the rest the mouse's: they are chosen
+    /// there too).
+    #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+    pub enum Mode {
+        Play,
+        Dialog,
+        Menu,
+    }
+
+    static MODE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+    pub fn set_mode(mode: Mode) {
+        MODE.store(mode as u8, Ordering::Relaxed);
+    }
+
+    pub fn mode() -> Mode {
+        match MODE.load(Ordering::Relaxed) {
+            0 => Mode::Play,
+            1 => Mode::Dialog,
+            _ => Mode::Menu,
+        }
+    }
+
+    /// Where a finger puts the pad down in a dialogue or menu: the left part of the screen's
+    /// width, the lower part of its height (480).
+    pub const DIALOG_PAD_WIDTH: f32 = 0.4;
+    pub const DIALOG_PAD_TOP: f32 = 216.0;
+
+    /// A finger's phase.
+    #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+    pub enum Phase {
+        Start,
+        Move,
+        End,
+    }
+
+    /// The directional pad on the left half: where it was put down, where the finger is, the
+    /// direction (0 none, 1 to 8 from right clockwise, y down).
+    #[derive(Clone, Copy, Debug)]
+    pub struct DPad {
+        pub id: u64,
+        pub origin: (f32, f32),
+        pub at: (f32, f32),
+        pub dir: u8,
+    }
+
+    #[derive(Default)]
+    struct Layout {
+        dpad: Option<DPad>,
+        /// The finger on the right half's free part (the action, held while it lies).
+        action: Option<u64>,
+        /// Fingers on the buttons: which finger, which button.
+        on_buttons: Vec<(u64, u8)>,
+    }
+
+    static LAYOUT: Mutex<Layout> = Mutex::new(Layout {
+        dpad: None,
+        action: None,
+        on_buttons: Vec::new(),
+    });
+
+    /// How far (the game's pixels) the finger goes from where it was put down before the pad
+    /// gives a direction, and at most: further, the pad follows the finger.
+    pub const DPAD_DEAD: f32 = 10.0;
+    pub const DPAD_RADIUS: f32 = 56.0;
+
+    /// The action key (Ctrl: act, attack) and the arrows, as scan code and virtual key.
+    const ACTION_KEY: (u8, u32) = (0x1d, 0x11);
+    const ARROWS: [(u8, u32); 4] = [(0xc8, 0x26), (0xd0, 0x28), (0xcb, 0x25), (0xcd, 0x27)];
+
+    fn key((scan, vk): (u8, u32), down: bool) {
+        crate::input(crate::Input::Key { scan, vk, down });
+    }
+
+    /// The arrows a direction holds: up, down, left, right.
+    fn arrows(dir: u8) -> [bool; 4] {
+        match dir {
+            1 => [false, false, false, true],
+            2 => [false, true, false, true],
+            3 => [false, true, false, false],
+            4 => [false, true, true, false],
+            5 => [false, false, true, false],
+            6 => [true, false, true, false],
+            7 => [true, false, false, false],
+            8 => [true, false, false, true],
+            _ => [false; 4],
+        }
+    }
+
+    /// From direction `from` to `to`: the arrows that change go up or down.
+    fn press(from: u8, to: u8) {
+        let (a, b) = (arrows(from), arrows(to));
+        for k in 0..4 {
+            if a[k] != b[k] {
+                key(ARROWS[k], b[k]);
+            }
+        }
+    }
+
+    /// The direction from `origin` to `at`: 0 within the dead zone, else 1 to 8 (eight equal
+    /// sectors from the right, clockwise on the screen).
+    fn direction(origin: (f32, f32), at: (f32, f32)) -> u8 {
+        let (dx, dy) = (at.0 - origin.0, at.1 - origin.1);
+        if dx * dx + dy * dy < DPAD_DEAD * DPAD_DEAD {
+            return 0;
+        }
+        let sector = (dy.atan2(dx) / std::f32::consts::FRAC_PI_4).round() as i32;
+        (sector.rem_euclid(8) + 1) as u8
+    }
+
+    /// A finger on the touch screen, at `(x, y)` of the game's screen (`width` wide, margins
+    /// included). While the buttons are shown (the game is played): a finger put down on a
+    /// button holds it, on the left half the directional pad (it appears where the finger is put
+    /// down, eight directions as the arrows, and follows a finger going past its edge), on the
+    /// right half's free part the action (held while it lies). Returns whether the layout took
+    /// the finger; the others are the mouse's (the menus).
+    pub fn finger(id: u64, phase: Phase, x: f32, y: f32, width: f32) -> bool {
+        let mut l = LAYOUT.lock().expect("touch layout");
+        let held_bits = |l: &Layout| l.on_buttons.iter().fold(0, |m, (_, b)| m | 1 << b);
+        match phase {
+            Phase::Start => {
+                if let Some(b) = hit(x, y) {
+                    l.on_buttons.push((id, b));
+                    set_held(held_bits(&l));
+                    return true;
+                }
+                if !pad_layout() || BUTTONS.lock().expect("touch buttons").is_empty() {
+                    return false;
+                }
+                let pad_here = match mode() {
+                    Mode::Play => x < width / 2.0,
+                    Mode::Dialog | Mode::Menu => {
+                        x < width * DIALOG_PAD_WIDTH && y >= DIALOG_PAD_TOP
+                    }
+                };
+                if !pad_here && mode() != Mode::Play {
+                    return false;
+                }
+                if pad_here {
+                    // A new finger takes the pad over: one whose lifting was lost (a system
+                    // gesture took it) held its direction, and the hero walked on.
+                    if let Some(old) = l.dpad.take() {
+                        press(old.dir, 0);
+                    }
+                    l.dpad = Some(DPad {
+                        id,
+                        origin: (x, y),
+                        at: (x, y),
+                        dir: 0,
+                    });
+                } else if l.action.is_none() {
+                    l.action = Some(id);
+                    key(ACTION_KEY, true);
+                }
+                true
+            }
+            Phase::Move => {
+                if l.on_buttons.iter().any(|(f, _)| *f == id) || l.action == Some(id) {
+                    return true;
+                }
+                let Some(d) = l.dpad.as_mut().filter(|d| d.id == id) else {
+                    return false;
+                };
+                d.at = (x, y);
+                let (dx, dy) = (x - d.origin.0, y - d.origin.1);
+                let far = (dx * dx + dy * dy).sqrt();
+                if far > DPAD_RADIUS {
+                    let k = (far - DPAD_RADIUS) / far;
+                    d.origin = (d.origin.0 + dx * k, d.origin.1 + dy * k);
+                }
+                let dir = direction(d.origin, d.at);
+                if dir != d.dir {
+                    press(d.dir, dir);
+                    d.dir = dir;
+                }
+                true
+            }
+            Phase::End => {
+                if let Some(i) = l.on_buttons.iter().position(|(f, _)| *f == id) {
+                    l.on_buttons.remove(i);
+                    set_held(held_bits(&l));
+                    return true;
+                }
+                if l.dpad.is_some_and(|d| d.id == id) {
+                    let d = l.dpad.take().expect("checked");
+                    press(d.dir, 0);
+                    return true;
+                }
+                if l.action == Some(id) {
+                    l.action = None;
+                    key(ACTION_KEY, false);
+                    return true;
+                }
+                false
+            }
+        }
+    }
+
+    /// The directional pad while a finger holds it.
+    pub fn dpad() -> Option<DPad> {
+        LAYOUT.lock().expect("touch layout").dpad
+    }
+
+    /// Whether a finger holds the action.
+    pub fn action_held() -> bool {
+        LAYOUT.lock().expect("touch layout").action.is_some()
     }
 
     /// The button at a point, if any.
@@ -95,6 +328,26 @@ pub mod touch {
     }
 }
 
+/// Milliseconds of the wall clock (for lapses: the rumble's, the pointer's idle time).
+#[cfg(not(target_family = "wasm"))]
+pub(crate) fn now_ms() -> u64 {
+    use std::time::{SystemTime, UNIX_EPOCH};
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as u64)
+}
+
+/// The page's clock (`std` has none in a browser).
+#[cfg(target_family = "wasm")]
+pub(crate) fn now_ms() -> u64 {
+    #[link(wasm_import_module = "rc_js")]
+    unsafe extern "C" {
+        fn now_ms() -> f64;
+    }
+    // SAFETY: a plain call.
+    unsafe { now_ms() as u64 }
+}
+
 /// The gamepads' vibration, as the game asks for it (its force feedback): a strength from 0 to 1
 /// that the backends follow (Bevy's gamepads, Android's through JNI, the browser's). It lapses
 /// a quarter of a second after the game last set it, so a game that stops asking stops it.
@@ -105,24 +358,7 @@ pub mod rumble {
     static SET_AT: AtomicU64 = AtomicU64::new(0);
     const LAPSE_MS: u64 = 250;
 
-    #[cfg(not(target_family = "wasm"))]
-    fn now_ms() -> u64 {
-        use std::time::{SystemTime, UNIX_EPOCH};
-        SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_or(0, |d| d.as_millis() as u64)
-    }
-
-    /// The page's clock (`std` has none in a browser).
-    #[cfg(target_family = "wasm")]
-    fn now_ms() -> u64 {
-        #[link(wasm_import_module = "rc_js")]
-        unsafe extern "C" {
-            fn now_ms() -> f64;
-        }
-        // SAFETY: a plain call.
-        unsafe { now_ms() as u64 }
-    }
+    use crate::now_ms;
 
     /// The game's force (0 to 1).
     pub fn set(strength: f32) {
@@ -269,18 +505,69 @@ pub mod cursor {
     }
 
     struct Shown {
+        /// The image as the game drew it, and as shown (`set_finish`, made from it once, when
+        /// first asked for: by the backend, not on the game's thread).
+        raw: Option<Arc<Image>>,
         image: Option<Arc<Image>>,
         /// The frame it was last drawn in.
         frame: u64,
         /// Changes with the image.
         generation: u64,
+        /// Whether the game playing with the mouse keeps the pointer shown when it draws none
+        /// (`set_hold`).
+        hold: bool,
     }
 
     static SHOWN: Mutex<Shown> = Mutex::new(Shown {
+        raw: None,
         image: None,
         frame: 0,
         generation: 0,
+        hold: false,
     });
+    static FINISH: std::sync::OnceLock<fn(Image) -> Image> = std::sync::OnceLock::new();
+
+    /// What makes the image shown from the one drawn (a game's smoothing), done when the backend
+    /// first asks for it.
+    pub fn set_finish(f: fn(Image) -> Image) {
+        let _ = FINISH.set(f);
+    }
+
+    /// The pointer stays shown while the game draws none (it hides its own while the keyboard
+    /// walks the hero; the mouse is still there), until the keyboard was used last and the mouse
+    /// has lain still for five seconds: set per frame by the game.
+    pub fn set_hold(on: bool) {
+        SHOWN.lock().expect("cursor").hold = on;
+    }
+
+    /// The last use of the mouse (milliseconds, `now_ms`), and whether a key was used after it.
+    static MOUSE_AT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    static KEY_LAST: AtomicBool = AtomicBool::new(false);
+
+    /// How long the mouse lies still after a key was used before the held pointer goes.
+    const IDLE_MS: u64 = 5000;
+
+    /// The mouse was used (moved, a button, the wheel).
+    pub fn mouse_used() {
+        MOUSE_AT.store(crate::now_ms(), Ordering::Relaxed);
+        KEY_LAST.store(false, Ordering::Relaxed);
+    }
+
+    /// A key was used.
+    pub fn key_used() {
+        KEY_LAST.store(true, Ordering::Relaxed);
+    }
+
+    /// Whether the keyboard plays: a key used after the mouse, which has lain still a while.
+    fn mouse_idle() -> bool {
+        KEY_LAST.load(Ordering::Relaxed)
+            && crate::now_ms().saturating_sub(MOUSE_AT.load(Ordering::Relaxed)) >= IDLE_MS
+    }
+
+    /// The pointer drawn in this frame is the one before (the game drew it alike).
+    pub fn still() {
+        SHOWN.lock().expect("cursor").frame = crate::frame_number();
+    }
     static ENABLED: AtomicBool = AtomicBool::new(false);
 
     /// Frames a pointer stays shown without being drawn again (the game draws it every frame).
@@ -301,8 +588,9 @@ pub mod cursor {
         let frame = crate::frame_number();
         let mut s = SHOWN.lock().expect("cursor");
         s.frame = frame;
-        if s.image.as_deref() != Some(&image) {
-            s.image = Some(Arc::new(image));
+        if s.raw.as_deref() != Some(&image) {
+            s.raw = Some(Arc::new(image));
+            s.image = None;
             s.generation += 1;
         }
     }
@@ -314,11 +602,34 @@ pub mod cursor {
 
     /// [`current`] at frame `frame` (for a present hook, which runs while the frame is locked).
     pub fn current_at(frame: u64) -> (u64, Option<Arc<Image>>) {
-        let s = SHOWN.lock().expect("cursor");
-        if frame > s.frame + KEEP {
+        let mut s = SHOWN.lock().expect("cursor");
+        if frame > s.frame + KEEP && !(s.hold && !mouse_idle()) {
             return (s.generation, None);
         }
+        if s.image.is_none() {
+            let raw = s.raw.clone();
+            s.image = raw.map(|r| match FINISH.get() {
+                Some(f) => Arc::new(f((*r).clone())),
+                None => r,
+            });
+        }
         (s.generation, s.image.clone())
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn held_pointer_goes_after_the_keyboard() {
+            mouse_used();
+            key_used();
+            assert!(!mouse_idle(), "the mouse just moved");
+            MOUSE_AT.store(crate::now_ms() - IDLE_MS, Ordering::Relaxed);
+            assert!(mouse_idle(), "keys, the mouse still for five seconds");
+            mouse_used();
+            assert!(!mouse_idle(), "the mouse used again");
+        }
     }
 }
 
@@ -328,15 +639,20 @@ pub mod cursor {
 pub mod render {
     use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 
-    static NATIVE: AtomicBool = AtomicBool::new(false);
+    static RESOLUTION: AtomicU32 = AtomicU32::new(0);
     static OUTPUT: AtomicU64 = AtomicU64::new(0);
 
-    pub fn set_native(on: bool) {
-        NATIVE.store(on, Ordering::Relaxed);
+    /// The resolutions to render at (`size_for`): the game's (original), 1.5, 2, 2.5 and 3 times
+    /// it, and native (as large as the output shows).
+    pub const RESOLUTIONS: u8 = 6;
+    const NATIVE: u8 = 5;
+
+    pub fn set_resolution(level: u8) {
+        RESOLUTION.store(u32::from(level.min(RESOLUTIONS - 1)), Ordering::Relaxed);
     }
 
-    pub fn native() -> bool {
-        NATIVE.load(Ordering::Relaxed)
+    pub fn resolution() -> u8 {
+        RESOLUTION.load(Ordering::Relaxed) as u8
     }
 
     static TOGGLE_FULLSCREEN: AtomicBool = AtomicBool::new(false);
@@ -364,11 +680,14 @@ pub mod render {
         WIDESCREEN.load(Ordering::Relaxed)
     }
 
-    /// The margin on each side of a `width` × `height` screen with widescreen on (0 off, or
-    /// without an output): even, so the picture stays on whole pixels when it is halved.
+    /// The margin on each side of a `width` × `height` screen with widescreen on, or while the
+    /// touch screen is used (its buttons go into the margins beside the 4:3 picture, which the
+    /// game then leaves black); 0 otherwise or without an output: even, so the picture stays on
+    /// whole pixels when it is halved.
     pub fn margin_for(width: u32, height: u32) -> u32 {
         let (ow, oh) = output();
-        if !widescreen() || width == 0 || height == 0 || ow == 0 || oh == 0 {
+        let wanted = widescreen() || crate::touch::in_use();
+        if !wanted || width == 0 || height == 0 || ow == 0 || oh == 0 {
             return 0;
         }
         let wide = (u64::from(height) * u64::from(ow) / u64::from(oh))
@@ -491,18 +810,25 @@ pub mod render {
         MAX_TEXTURE.load(Ordering::Relaxed)
     }
 
-    /// The size to render a `width` × `height` screen at: itself, or with native resolution the
-    /// largest multiple of it that fits the output (and the GPU's textures), proportions kept.
+    /// The size to render a `width` × `height` screen at (`resolution`): itself, 1.5 to 3 times
+    /// it, or natively the largest multiple of it that fits the output; within the GPU's
+    /// textures, proportions kept.
     pub fn size_for(width: u32, height: u32) -> (u32, u32) {
-        let (ow, oh) = output();
-        if !native() || width == 0 || height == 0 || ow == 0 || oh == 0 {
+        let level = resolution();
+        if level == 0 || width == 0 || height == 0 {
             return (width, height);
         }
+        let s = if level == NATIVE {
+            let (ow, oh) = output();
+            if ow == 0 || oh == 0 {
+                return (width, height);
+            }
+            (ow as f32 / width as f32).min(oh as f32 / height as f32)
+        } else {
+            1.0 + 0.5 * f32::from(level)
+        };
         let max = max_texture() as f32;
-        let s = (ow as f32 / width as f32)
-            .min(oh as f32 / height as f32)
-            .min(max / width as f32)
-            .min(max / height as f32);
+        let s = s.min(max / width as f32).min(max / height as f32);
         if s <= 1.0 {
             return (width, height);
         }
@@ -580,7 +906,7 @@ pub mod fps {
         }
     }
 
-    /// The text into the top right corner of a `width` × `height` RGBA8 picture: white on a
+    /// The text into the top left corner of a `width` × `height` RGBA8 picture: white on a
     /// dark box, a glyph pixel as large as the picture is tall in multiples of 240.
     pub fn draw_text(rgba: &mut [u8], width: u32, height: u32, text: &str) {
         draw_lines(
@@ -592,7 +918,12 @@ pub mod fps {
         );
     }
 
-    /// Lines into the top right corner, one under another, glyph pixels `px` large.
+    /// Lines into the top left corner (the right one has the touch screen's buttons), one under
+    /// another, glyph pixels `px` large.
+    /// The frame rate's distance from the top left corner (in its font's pixels): clear of a
+    /// phone screen's rounded corner.
+    const INSET: usize = 5;
+
     fn draw_lines(rgba: &mut [u8], width: u32, height: u32, lines: &[String], px: usize) {
         let (w, h) = (width as usize, height as usize);
         if rgba.len() < 4 * w * h || lines.is_empty() {
@@ -601,7 +932,7 @@ pub mod fps {
         let n = lines.iter().map(String::len).max().unwrap_or(0);
         let box_w = (4 * n + 1) * px;
         let box_h = (6 * lines.len() + 1) * px;
-        let (x0, y0) = (w.saturating_sub(box_w + 2 * px), 2 * px);
+        let (x0, y0) = (INSET * px, INSET * px);
         let mut put = |x: usize, y: usize, c: [u8; 3], keep: u32| {
             if x < w && y < h {
                 let i = 4 * (y * w + x);
@@ -617,8 +948,8 @@ pub mod fps {
             }
         }
         for (l, text) in lines.iter().enumerate() {
-            // Right-aligned, as the frame rate alone always was.
-            let pad = n - text.len();
+            // Left-aligned, at the left edge.
+            let pad = 0;
             for (k, ch) in text.bytes().enumerate() {
                 let g = glyph(ch);
                 for (row, bits) in g.iter().enumerate() {
@@ -653,15 +984,15 @@ pub mod fps {
     }
 
     /// The frame rate as a picture over a `width` × `height` frame (the GPU's), if shown.
-    pub fn overlay_image(width: u32, height: u32) -> Option<crate::overlay::OverlayImage> {
+    pub fn overlay_image(_width: u32, height: u32) -> Option<crate::overlay::OverlayImage> {
         if crate::render::show_fps() == 0 {
             return None;
         }
         let lines = lines();
         let px = (height / 240).max(1) as usize;
         let n = lines.iter().map(String::len).max().unwrap_or(0);
-        let (bw, bh) = ((4 * n + 3) * px, (6 * lines.len() + 3) * px);
-        let x = width as i32 - bw as i32;
+        let (bw, bh) = ((4 * n + 1 + INSET) * px, (6 * lines.len() + 1 + INSET) * px);
+        let x = 0;
         let key = {
             use std::hash::{Hash, Hasher};
             let mut h = std::collections::hash_map::DefaultHasher::new();

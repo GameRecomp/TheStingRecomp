@@ -237,9 +237,9 @@ fn compare_fn(f: u32) -> wgpu::CompareFunction {
 /// A texture bind group's textures (none: white) and their samplers (bilinear, clamp u, v).
 type BindKey = [(Option<(u32, u32, u32)>, (bool, bool, bool)); 2];
 
-/// Blend factors, depth test and write, the target's samples per pixel, and whether it draws
-/// rims (see [`rims`]: depth pushed back).
-type PipelineKey = (Option<(u32, u32)>, Option<(u32, bool)>, u32, bool);
+/// Blend factors, depth test and write, the target's samples per pixel, whether it draws rims
+/// (see [`rims`]: depth pushed back), and whether it writes alpha (`Draw::target_alpha`).
+type PipelineKey = (Option<(u32, u32)>, Option<(u32, bool)>, u32, bool, bool);
 
 /// Samples per pixel with antialiasing on (`render::antialias`).
 const MSAA: u32 = 4;
@@ -531,7 +531,11 @@ impl Renderer {
                     targets: &[Some(wgpu::ColorTargetState {
                         format: wgpu::TextureFormat::Rgba8Unorm,
                         blend,
-                        write_mask: wgpu::ColorWrites::ALL,
+                        write_mask: if key.4 {
+                            wgpu::ColorWrites::ALL
+                        } else {
+                            wgpu::ColorWrites::COLOR
+                        },
                     })],
                 }),
                 multiview_mask: None,
@@ -959,9 +963,9 @@ impl Renderer {
         // Per draw: its pipeline and texture bind group (made before the pass borrows them).
         let mut per_draw = Vec::new();
         for d in &draws {
-            let key: PipelineKey = (d.blend, d.depth, samples, false);
+            let key: PipelineKey = (d.blend, d.depth, samples, false, d.target_alpha);
             self.pipeline(key);
-            self.pipeline((d.blend, d.depth, samples, true));
+            self.pipeline((d.blend, d.depth, samples, true, d.target_alpha));
             let bkey: BindKey = [0, 1].map(|i| match &d.textures[i] {
                 Some(t) => (Some(t.key), (t.bilinear, t.clamp.0, t.clamp.1)),
                 None => (None, (false, false, false)),
@@ -1113,7 +1117,7 @@ impl Renderer {
                         pass.draw(own.clone(), 0..1);
                     }
                     if !rim.is_empty() {
-                        pass.set_pipeline(&self.pipelines[&(key.0, key.1, key.2, true)]);
+                        pass.set_pipeline(&self.pipelines[&(key.0, key.1, key.2, true, key.4)]);
                         pass.draw(rim.clone(), 0..1);
                     }
                     k += 1;

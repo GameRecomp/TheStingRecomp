@@ -310,6 +310,12 @@ unsafe extern "C" {
     fn AKeyEvent_getAction(event: *const c_void) -> i32;
     fn AKeyEvent_getKeyCode(event: *const c_void) -> i32;
     fn AMotionEvent_getAxisValue(event: *const c_void, axis: i32, pointer: usize) -> f32;
+    fn AMotionEvent_getAction(event: *const c_void) -> i32;
+    fn AMotionEvent_getButtonState(event: *const c_void) -> i32;
+    fn AMotionEvent_getPointerCount(event: *const c_void) -> usize;
+    fn AMotionEvent_getToolType(event: *const c_void, pointer: usize) -> i32;
+    fn AMotionEvent_getX(event: *const c_void, pointer: usize) -> f32;
+    fn AMotionEvent_getY(event: *const c_void, pointer: usize) -> f32;
     fn AInputQueue_finishEvent(queue: *mut c_void, event: *mut c_void, handled: i32);
 }
 
@@ -433,6 +439,10 @@ fn send(p: &Pads) {
 /// `event` is an input event the queue gave out and not yet finished.
 unsafe fn take(event: *mut c_void) -> bool {
     // SAFETY: the caller's event.
+    if unsafe { take_mouse_event(event) } {
+        return true;
+    }
+    // SAFETY: the caller's event.
     let source = unsafe { AInputEvent_getSource(event) };
     if source & (SOURCE_GAMEPAD | SOURCE_JOYSTICK) == 0 {
         return false;
@@ -506,6 +516,156 @@ pub unsafe extern "C" fn AInputQueue_getEvent(queue: *mut c_void, out: *mut *mut
         // SAFETY: the queue's own event, finished once.
         unsafe { AInputQueue_finishEvent(queue, event, 1) };
     }
+}
+
+// --- The mouse ---------------------------------------------------------------------------------
+//
+// winit makes every pointer on Android a finger and drops a mouse's moves without a button (its
+// hover), so a mouse (USB or Bluetooth) worked as a finger on the touch screen. As SDL does in its
+// Java activity, a mouse's events are told apart by their source and tool and taken here: its
+// position, its buttons' state and its wheel, to Bevy's mouse system (`take_mouse`). Once a mouse
+// is used the window asks for pointer capture (Android 8): Android's own arrow goes (the game draws
+// its pointer), the mouse comes as relative motion and stays in the game until it loses the
+// focus (asked again when it has it back, `refocused`).
+
+/// A mouse's event: where it is (window pixels), how far it moved (captured), its buttons
+/// (`BUTTON_PRIMARY` 1, `SECONDARY` 2, `TERTIARY` 4) or its wheel (notches, up positive).
+#[derive(Clone, Copy, Debug)]
+pub enum MouseEvent {
+    At(f32, f32),
+    By(f32, f32),
+    Buttons(u32),
+    Wheel(f32),
+}
+
+static MOUSE: Mutex<Vec<MouseEvent>> = Mutex::new(Vec::new());
+/// Whether a mouse was used, and whether pointer capture was asked since the focus came.
+static MOUSE_SEEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static CAPTURE_ASKED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The mouse's events since the last call.
+pub fn take_mouse() -> Vec<MouseEvent> {
+    std::mem::take(&mut *MOUSE.lock().expect("mouse"))
+}
+
+/// `AINPUT_SOURCE_MOUSE` and `AINPUT_SOURCE_MOUSE_RELATIVE` (captured), with their class bits.
+const SOURCE_MOUSE: i32 = 0x0000_2002;
+const SOURCE_MOUSE_RELATIVE: i32 = 0x0002_0004;
+const TOOL_TYPE_MOUSE: i32 = 3;
+const AKEYCODE_BACK: i32 = 4;
+
+/// Take a mouse's event into [`MOUSE`]; whether it was one.
+///
+/// # Safety
+///
+/// `event` is an input event the queue gave out and not yet finished.
+unsafe fn take_mouse_event(event: *mut c_void) -> bool {
+    use std::sync::atomic::Ordering;
+    // SAFETY: the caller's event.
+    let (source, kind) = unsafe { (AInputEvent_getSource(event), AInputEvent_getType(event)) };
+    let from_mouse = source & SOURCE_MOUSE == SOURCE_MOUSE;
+    let relative = source & SOURCE_MOUSE_RELATIVE == SOURCE_MOUSE_RELATIVE;
+    if kind == AINPUT_EVENT_TYPE_KEY {
+        // The Back key Android makes of a right click nobody took: the button is ours.
+        // SAFETY: a key event.
+        return from_mouse && unsafe { AKeyEvent_getKeyCode(event) } == AKEYCODE_BACK;
+    }
+    if kind != AINPUT_EVENT_TYPE_MOTION || !(from_mouse || relative) {
+        return false;
+    }
+    // SAFETY: a motion event; its pointer 0 is there when it has pointers.
+    let tool = unsafe {
+        (AMotionEvent_getPointerCount(event) > 0).then(|| AMotionEvent_getToolType(event, 0))
+    };
+    if !relative && tool != Some(TOOL_TYPE_MOUSE) {
+        return false;
+    }
+    // AMOTION_EVENT_ACTION_DOWN, _UP, _SCROLL; AMOTION_EVENT_AXIS_VSCROLL.
+    const DOWN: i32 = 0;
+    const SCROLL: i32 = 8;
+    const AXIS_VSCROLL: i32 = 9;
+    // SAFETY: a motion event with a pointer.
+    let (action, mut buttons, x, y) = unsafe {
+        (
+            AMotionEvent_getAction(event) & 0xff,
+            AMotionEvent_getButtonState(event) as u32,
+            AMotionEvent_getX(event, 0),
+            AMotionEvent_getY(event, 0),
+        )
+    };
+    // A press without a button's state (some mice, touchpads): the primary one.
+    if action == DOWN && buttons == 0 {
+        buttons = 1;
+    }
+    {
+        let mut q = MOUSE.lock().expect("mouse");
+        q.push(if relative {
+            MouseEvent::By(x, y)
+        } else {
+            MouseEvent::At(x, y)
+        });
+        if action == SCROLL {
+            // SAFETY: a motion event with a pointer.
+            q.push(MouseEvent::Wheel(unsafe {
+                AMotionEvent_getAxisValue(event, AXIS_VSCROLL, 0)
+            }));
+        } else {
+            q.push(MouseEvent::Buttons(buttons));
+        }
+    }
+    MOUSE_SEEN.store(true, Ordering::Relaxed);
+    if !relative && !CAPTURE_ASKED.swap(true, Ordering::Relaxed) {
+        capture();
+    }
+    true
+}
+
+/// The window has the focus again: pointer capture is asked anew (Android ends it with the
+/// focus) if a mouse was used.
+pub fn mouse_refocused() {
+    use std::sync::atomic::Ordering;
+    CAPTURE_ASKED.store(false, Ordering::Relaxed);
+    if MOUSE_SEEN.load(Ordering::Relaxed) {
+        CAPTURE_ASKED.store(true, Ordering::Relaxed);
+        capture();
+    }
+}
+
+/// Ask for pointer capture (`View.requestPointerCapture`, Android 8), on Java's main thread.
+fn capture() {
+    let Some(app) = app() else {
+        return;
+    };
+    let handle = app.clone();
+    app.run_on_java_main_thread(Box::new(move || {
+        if let Err(e) = try_capture(&handle) {
+            eprintln!("android: no pointer capture: {e}");
+        }
+    }));
+}
+
+fn try_capture(app: &AndroidApp) -> jni::errors::Result<()> {
+    use jni::objects::JObject;
+    // SAFETY: the activity's Java VM, which lives as long as the process.
+    let vm = unsafe { jni::JavaVM::from_raw(app.vm_as_ptr().cast())? };
+    let mut env = vm.attach_current_thread_permanently()?;
+    let r = env.with_local_frame(8, |env| -> jni::errors::Result<()> {
+        // SAFETY: the activity's global reference, valid while the app runs.
+        let activity = unsafe { JObject::from_raw(app.activity_as_ptr().cast()) };
+        let window = env
+            .call_method(&activity, "getWindow", "()Landroid/view/Window;", &[])?
+            .l()?;
+        let view = env
+            .call_method(&window, "getDecorView", "()Landroid/view/View;", &[])?
+            .l()?;
+        env.call_method(&view, "requestPointerCapture", "()V", &[])?;
+        Ok(())
+    });
+    // Before Android 8 there is no such method: the mouse stays absolute (Android's arrow shows).
+    if env.exception_check().unwrap_or(false) {
+        let _ = env.exception_clear();
+    }
+    r
 }
 
 /// An input device's USB vendor id (`InputDevice.getVendorId()`, through JNI), kept per device.

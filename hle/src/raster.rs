@@ -653,6 +653,30 @@ fn texel_box(uv: [[f32; 2]; 3]) -> [f32; 4] {
 /// The texel rectangles that 2D quads among `tris` show of a `width × height` texture, one texel
 /// to one pixel (as `mark_texel_for_pixel` finds them), for `glyphs`.
 #[cfg(feature = "gpu")]
+/// `a` and `b` at once where there are threads (rayon's pool), one after the other otherwise.
+pub fn join<A: FnOnce() -> RA + Send, B: FnOnce() -> RB + Send, RA: Send, RB: Send>(
+    a: A,
+    b: B,
+) -> (RA, RB) {
+    rayon::join(a, b)
+}
+
+/// A hash of the texels of `rect` (x, y, width, height) of a decoded texture.
+#[cfg(feature = "gpu")]
+fn texel_hash(d: &Decoded, [x, y, w, h]: [u16; 4]) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    for row in u32::from(y)..(u32::from(y) + u32::from(h)).min(d.h) {
+        let at = (row * d.w) as usize;
+        let from = (at + usize::from(x)).min(d.texels.len());
+        let to = (at + usize::from(x) + usize::from(w))
+            .min(at + d.w as usize)
+            .min(d.texels.len());
+        d.texels[from..to].hash(&mut hasher);
+    }
+    hasher.finish()
+}
+
 fn exact_rects(tris: &[rc_platform::gpu::Vertex], width: f32, height: f32) -> Vec<[u16; 4]> {
     let mut out = Vec::new();
     for t in tris.as_chunks::<3>().0 {
@@ -1328,8 +1352,9 @@ pub fn gpu_draw(
                     && rs(st, RS_SRCBLEND, 2) == 2
                     && rs(st, RS_DESTBLEND, 1) == 2;
                 if fonts && s == 0 && !adds {
+                    let plain = decoded(m, obj, version, &info, key);
                     for r in exact_rects(&out, info.width as f32, info.height as f32) {
-                        crate::glyphs::note(tex, r);
+                        crate::glyphs::note(tex, r, texel_hash(&plain, r));
                     }
                 }
                 // The page with the glyphs redrawn only for what does not add light: a font's
@@ -1392,6 +1417,7 @@ pub fn gpu_draw(
     Some(gpu::Draw {
         pixel_exact,
         enlarged,
+        target_alpha: ddraw::info(m, st.target).is_some_and(|i| i.masks[3] != 0),
         vertices: out,
         textures,
         stages,

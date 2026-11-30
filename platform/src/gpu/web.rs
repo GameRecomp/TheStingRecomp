@@ -16,7 +16,7 @@
 //! | 4 | texture 0 id (0: none), its flags (1 bilinear, 2 clamp u, 4 clamp v), texture 1 the same |
 //! | 1 + 7 s | stage count `s`; each: colour op, arg 1, arg 2, alpha op, arg 1, arg 2, coordinate set |
 //! | 4 | texture factor (f32) |
-//! | 1 | flags: 1 specular added, 2 colour-keyed, 4 pixel-exact; above bit 8 how much larger texture 0 is (`Draw::enlarged`) when the draw is pixel-exact, else 0 |
+//! | 1 | flags: 1 specular added, 2 colour-keyed, 4 pixel-exact, 8 a target without alpha (colour written only); above bit 8 how much larger texture 0 is (`Draw::enlarged`) when the draw is pixel-exact, else 0 |
 //! | 2 | alpha test function (0: off), reference (f32) |
 //! | 2 | blend source and destination factors (0: off) |
 //! | 2 | depth function (0: no test), write |
@@ -181,6 +181,7 @@ impl Renderer {
             u32::from(d.specular_add)
                 | (u32::from(d.keyed) << 1)
                 | (u32::from(d.pixel_exact) << 2)
+                | (u32::from(!d.target_alpha) << 3)
                 | enlarged << 8,
         );
         let (af, ar) = d.alpha_test.unwrap_or((0, 0.0));

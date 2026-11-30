@@ -470,7 +470,9 @@ fn smp_Update(c: &mut Cpu) {
         })
         .flatten();
         match wait {
-            Some(w) if w > 0.0 => host::sleep_ms(((w * 1000.0).ceil() as u32).min(20)),
+            Some(w) if w > 0.0 => {
+                rc_runtime::threads::sleep_ms(((w * 1000.0).ceil() as u32).min(20))
+            }
             _ => break,
         }
     }
