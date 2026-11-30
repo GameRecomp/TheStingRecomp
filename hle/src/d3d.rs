@@ -110,6 +110,10 @@ struct Device {
     snapshot: Option<Arc<State>>,
     /// While a state block is recorded: the state before it began.
     recording: Option<State>,
+    /// The lights that are on, for the draws' snapshots (`None`: to be found again after a
+    /// light changed). A game may set lights at ever new indices (The Sting: thousands), all
+    /// kept for `GetLight`; a draw needs the few that are on.
+    lit: Option<BTreeMap<u32, ([u8; 104], bool)>>,
 }
 
 /// A state block: the parts of the state it holds, with their values.
@@ -335,6 +339,7 @@ fn dev_EndStateBlock(c: &mut Cpu) {
         let before = d.recording.take()?;
         let b = StateBlock::diff(&before, &d.state);
         d.state = before;
+        d.lit = None;
         Some(b)
     })
     .flatten()
@@ -347,7 +352,10 @@ fn dev_ApplyStateBlock(c: &mut Cpu) {
     let h = c.arg(1);
     let b = BLOCKS.lock().expect("state blocks").1.get(&h).cloned();
     if let Some(b) = b {
-        with_dev(c, |d| b.apply(&mut d.state));
+        with_dev(c, |d| {
+            b.apply(&mut d.state);
+            d.lit = None;
+        });
     }
     ret_stdcall(c, S_OK, 2);
 }
@@ -1226,6 +1234,7 @@ fn d3d_CreateDevice(c: &mut Cpu) {
         Device {
             state,
             snapshot: None,
+            lit: None,
             recording: None,
         },
     );
@@ -1290,7 +1299,27 @@ fn snapshot(d: &mut Device) -> Arc<State> {
     if let Some(s) = &d.snapshot {
         return s.clone();
     }
-    let s = Arc::new(d.state.clone());
+    let st = &d.state;
+    let lit = d.lit.get_or_insert_with(|| {
+        st.lights
+            .iter()
+            .filter(|(_, (_, on))| *on)
+            .map(|(k, v)| (*k, *v))
+            .collect()
+    });
+    // Everything but the lights that are off (copied for each change of state, so cheap).
+    let s = Arc::new(State {
+        render: st.render.clone(),
+        stages: st.stages.clone(),
+        textures: st.textures,
+        world: st.world,
+        view: st.view,
+        projection: st.projection,
+        viewport: st.viewport,
+        material: st.material,
+        lights: lit.clone(),
+        target: st.target,
+    });
     d.snapshot = Some(s.clone());
     s
 }
@@ -1658,6 +1687,7 @@ fn dev_SetLight(c: &mut Cpu) {
     with_dev(c, |d| {
         let on = d.state.lights.get(&i).is_some_and(|x| x.1);
         d.state.lights.insert(i, (l, on));
+        d.lit = None;
     });
     ret_stdcall(c, S_OK, 3);
 }
@@ -1679,6 +1709,7 @@ fn dev_LightEnable(c: &mut Cpu) {
     let (i, on) = (c.arg(1), c.arg(2) != 0);
     with_dev(c, |d| {
         d.state.lights.entry(i).or_insert(([0; 104], false)).1 = on;
+        d.lit = None;
     });
     ret_stdcall(c, S_OK, 3);
 }
