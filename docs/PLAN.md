@@ -298,6 +298,19 @@ Binary treatment (German; the others in TARGETS):
 - [ ] Android and iOS: touch as the mouse, the data unpacked on the first start
 - [ ] Each platform started and the city reached (by hand where CI cannot)
 
+- [ ] **Upstream sync** with TechnoMageRecomp (imported at `48d90c3`; upstream at `1d61f23`, its 1.0.0, 28 commits
+      later): the shared parts, about 850 lines in `hle/`, `platform/`, `web/` and the release workflow, apply
+      almost cleanly (`hle/src/lib.rs` by hand). What they bring:
+  - input: the window's keys let go when it loses the focus, held keys let go by the page, DirectInput's buffer
+    without key repeats, the pointer hidden while the keyboard plays (after five seconds), Android: a mouse as a
+    mouse with pointer capture
+  - touch: the on-screen pad and OK in menus, buttons beside the 4:3 picture (The Sting needs a pointer more than a
+    pad: the layout ours, M10)
+  - scripted runs: `RC_WINDOW_SIZE`, the keys c, v and F1 to F4
+  - pictures: render targets without alpha stay opaque, the resolution in levels, smooth fonts' pages only where
+    glyphs are, the frame rate's overlay off the corner
+  - the release workflow's token may write releases (needed for M9)
+
 ### M9 – Release v0.1
 
 - [ ] Played through on Linux, Windows and in the browser, German and English
