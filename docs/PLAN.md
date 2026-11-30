@@ -319,6 +319,9 @@ Binary treatment (German; the others in TARGETS):
 
 ### M10 – Improvements (after v0.1)
 
+- [x] The video page's switches: the game's three (shadow maps, mipmaps, high-resolution textures) always on
+      (their registry values fixed), its page shows one of ours instead, "Widescreen" in the release's language
+      (`widescreen=` in `TheStingRecomp.cfg`), for the widescreen mode below
 - [ ] Widescreen without stretching (the community's FOV fix shows the 3D view stretches today), native
       resolution, antialiasing, a frame rate limit, the information page: as switches on an options page of ours
 - [ ] Gamepad and touch: the game is mouse-driven (point and click), so a pointer on the stick and buttons for the
@@ -422,3 +425,4 @@ Tracked with answers in [RESEARCH.md](RESEARCH.md):
 | 2026-11-29 | **Jumps between lifted functions are WebAssembly tail calls** (`return_call`, WebAssembly 3.0: Chrome 112, Firefox 121, Safari 18.2, Node 20): a loop whose blocks are separate functions (the game's decompressor) overflowed the browser's stack as ordinary calls. |
 | 2026-11-29 | **A medium inside an archive we do not read (RAR) is pinned as archive.org serves it on its own**: the item's member download (`…/file.rar/member`) gives the Russian CD's image as a plain file, pinned by its own hash; no RAR reader is written. |
 | 2026-11-30 | **Windows: a window program, with an icon and file information, on Vulkan** (from TechnoMageRecomp's local commits dcadf3d and 5ed4cf9). The shell is built for the `windows` subsystem (no console window from Explorer); started from a command prompt it attaches to that console (`rc_platform::windows::attach_console`). Its icon (drawn from `tools/icons/thesting.svg`, 16 to 256 pixels) and version information are resources the build script writes as a COFF object in Rust (`games/thesting/build_res.rs`, no resource compiler; `resvg` draws the icon). The window's backend on Windows: Vulkan, Direct3D 12 only with DXC, else OpenGL (RESEARCH.md, "Platforms"). |
+| 2026-11-30 | **The game's three video switches are always on; their place on the video page is our widescreen switch.** Shadow maps, mipmaps and high-resolution textures cost nothing on today's machines and our renderer draws them; their registry values are fixed (`rc_hle::advapi32::set_fixed`: reads get 1, writes are dropped). The page's first switch becomes ours (its text from a point where the page is built, its box set and read by points where the menu loads and applies the page), the other two and their note are hidden after each frame of the menu (a hook). Each build has its own addresses, told apart by the executable's link time. |

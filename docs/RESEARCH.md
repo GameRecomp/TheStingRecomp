@@ -115,6 +115,14 @@ German `Clou2.exe` V1.0d (the plain 2.x builds alike):
 - **Music**: the CD's audio tracks through MCI `cdaudio` (device type 516 opened on `D:\`) and the mixer's CD line.
 - **Settings**: the registry key above (`\Settings` beneath it); the readme mentions video settings (mipmapping,
   high-resolution textures) in the in-game menu (F1 to F12), effective at the next start.
+- **The options menu** (F1) is one object whose elements (lines, switches, sliders, buttons) are in an array at
+  `+0x48`; the object keeps each element's index in a dword of its own (the video page's three switches: a line
+  and a box each, and a note under them). An element is drawn and answers the mouse while its byte `+0x10` is
+  set (virtual `+0x1c` sets it); a page shows and hides the elements whose mask (`+0x0c`) has its bit; a switch's
+  state is the dword `+0x28`. The menu's frame (a virtual function) sets the video switches from three bytes of
+  the game's settings when the page opens and writes them back when it is applied; the bytes come from and go to
+  the registry values `Shadowmaps`, `MipMap` and `HighResTextures` (MFC's profile functions) at start and exit.
+  The addresses of each build are in `games/thesting/src/patches.rs`.
 - **Saves**: `%s\data\~TempGame.tmp` suggests a `data` folder in the install **(open)**.
 - A screenshot key writes `c:\snapshot%05d.bmp` (to map into the user directory).
 

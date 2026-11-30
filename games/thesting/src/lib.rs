@@ -221,7 +221,7 @@ fn run(a: &Args) -> Result<ExitCode, String> {
     rc_runtime::vfs::init(dir, user_dir());
     rc_runtime::vfs::set_exe_name(exe_name);
     rc_hle::register_all();
-    patches::register();
+    patches::register(&exe);
     if std::env::var("RC_TRACE").is_ok_and(|v| v.contains("imports")) {
         rc_runtime::imports::set_trace(true);
     }

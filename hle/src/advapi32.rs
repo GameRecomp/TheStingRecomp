@@ -41,6 +41,22 @@ struct Registry {
 
 static REG: Mutex<Option<Registry>> = Mutex::new(None);
 
+/// A game project's fixed values: by key (upper case, `HKCU\SOFTWARE\...`) and value name
+/// (upper case), the type and bytes a read gets whatever is stored. Writing one stores nothing.
+pub type Fixed = fn(key: &str, name: &str) -> Option<(u32, Vec<u8>)>;
+
+static FIXED: Mutex<Option<Fixed>> = Mutex::new(None);
+
+/// Sets the game project's fixed values (settings it keeps as it wants them).
+pub fn set_fixed(f: Fixed) {
+    *FIXED.lock().expect("fixed values") = Some(f);
+}
+
+fn fixed(key: &str, name: &str) -> Option<(u32, Vec<u8>)> {
+    let f = *FIXED.lock().expect("fixed values");
+    f.and_then(|f| f(key, &name.to_ascii_uppercase()))
+}
+
 const USER_FILE: &str = "registry.txt";
 const INSTALL_FILE: &str = "registry-install.txt";
 
@@ -237,7 +253,12 @@ fn RegQueryValueExA(c: &mut Cpu) {
     let v = {
         let g = reg();
         let r = g.as_ref().expect("loaded");
-        full_key(r, h, "").and_then(|k| r.keys.get(&k)?.get(&name.to_ascii_uppercase()).cloned())
+        full_key(r, h, "").and_then(|k| {
+            if let Some((kind, bytes)) = fixed(&k, &name) {
+                return Some((name.clone(), kind, bytes));
+            }
+            r.keys.get(&k)?.get(&name.to_ascii_uppercase()).cloned()
+        })
     };
     let e = match v {
         None => ERROR_FILE_NOT_FOUND,
@@ -293,6 +314,9 @@ fn set_value(m: Mem, h: u32, sub: &str, name: &str, kind: u32, data: u32, n: u32
     let Some(key) = full_key(r, h, sub) else {
         return 6;
     };
+    if fixed(&key, name).is_some() {
+        return ERROR_SUCCESS;
+    }
     r.keys
         .entry(key)
         .or_default()

@@ -166,7 +166,7 @@ mod web {
         rc_runtime::clock::init_from_env();
         rc_runtime::vfs::init(dir, Some("/user".into()));
         rc_hle::register_all();
-        crate::patches::register();
+        crate::patches::register(&exe);
         rc_platform::set_present_hook(present);
         if host::env("RC_TRACE").is_some_and(|v| v.contains("imports")) {
             rc_runtime::imports::set_trace(true);

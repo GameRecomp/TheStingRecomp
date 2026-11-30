@@ -255,6 +255,11 @@ sha256 = "da36f32f2eb0a1e7d1a61c615f65fd733d1e6276d6a1475694c9d159d8ee9f51"
 variants = ["cd-de"]
 notes = "V1.0d, linked 2001-03-18. MSVC 6 with MFC 4.2 and MSVCRT as DLLs, base 0x400000, no relocations, not packed, no copy protection. 7.2 MiB of resources (textures, the user interface)."
 
+# The video options: one switch of ours (games/thesting/src/patches.rs).
+[binary.patch]
+hooks = [0x44e440]  # the options menu's frame: the game's other switches hidden
+points = [0x44cae8, 0x44e77b, 0x44ecb2]  # the first switch's text; its box loaded; the page applied
+
 [[binary]]
 name = "MFC42.DLL"
 role = "library"
@@ -305,6 +310,11 @@ sha256 = "f5402a55911ec001e416bdc1993a30d2c2bf0b5f0fd516122e06567fd42fc713"
 variants = ["cd-en", "cd-fr", "cd-es"]
 notes = "The French CD's V2.0j, linked 2001-08-24, plain: the French variant's executable and the English variant's (a supplement). MSVC 6, MFC 4.2, base 0x400000, no relocations."
 
+# The video options: one switch of ours (games/thesting/src/patches.rs).
+[binary.patch]
+hooks = [0x44f820]  # the options menu's frame: the game's other switches hidden
+points = [0x44ded1, 0x44fba8, 0x4500d0]  # the first switch's text; its box loaded; the page applied
+
 [[binary]]
 name = "Sting.exe.res"
 role = "alternate"
@@ -341,6 +351,11 @@ sha256 = "df701e3da07b497c90288f014941f2023545c3a71a80a1ddf5da4352290e234b"
 variants = ["cd-hu"]
 notes = "The Hungarian CD's V2.0h, linked 2001-09-11, plain. MSVC 6, MFC 4.2, base 0x400000, no relocations; its registry key is Software\\neoSoftware\\ANagyBalhe!."
 
+# The video options: one switch of ours (games/thesting/src/patches.rs).
+[binary.patch]
+hooks = [0x44f7f0]  # the options menu's frame: the game's other switches hidden
+points = [0x44dea1, 0x44fb78, 0x4500a0]  # the first switch's text; its box loaded; the page applied
+
 [[binary]]
 name = "ANagyBalhe!.exe"
 role = "tool"
@@ -376,6 +391,11 @@ size = 10219520
 sha256 = "866867868588748383fbd2eae76b7b2d023f2fba284bba5763ccebc373cc14d0"
 variants = ["cd-pl"]
 notes = "The Polish CD's V2.0f, linked 2001-07-23, plain; copied from the CD's Setup folder by the installer's script. MSVC 6, MFC 4.2, base 0x400000, no relocations."
+
+# The video options: one switch of ours (games/thesting/src/patches.rs).
+[binary.patch]
+hooks = [0x44f8a0]  # the options menu's frame: the game's other switches hidden
+points = [0x44df51, 0x44fc28, 0x450150]  # the first switch's text; its box loaded; the page applied
 
 [[binary]]
 name = "MFC42.DLL"
@@ -424,6 +444,11 @@ size = 11251712
 sha256 = "2b068f30745e19a9a53085a3eed22c6b2c6aa2ed4d61f8cf682054cb96b09197"
 variants = ["cd-ru"]
 notes = "The Russian CD's V2.0k, linked 2001-08-06, plain. MSVC 6, MFC 4.2, base 0x400000, no relocations; its registry key is Software\\neoSoftware\\DerClou!2."
+
+# The video options: one switch of ours (games/thesting/src/patches.rs).
+[binary.patch]
+hooks = [0x44f8a0]  # the options menu's frame: the game's other switches hidden
+points = [0x44df51, 0x44fc28, 0x450150]  # the first switch's text; its box loaded; the page applied
 
 [binary.discover]
 # A window procedure stored into an object (`mov [edi+0x1d8], 0x5352b0`), which discovery's
