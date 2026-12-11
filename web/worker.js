@@ -176,7 +176,7 @@ async function convertForBrowser(file, read, extra, progress, game) {
 
 self.onmessage = async (event) => {
   const { file, extras, template, mode, game } = event.data;
-  if (GAMES[game]) NO_ROOM = `the browser has no room left for the game (${GAMES[game].size} is needed)`;
+  if (GAMES[game]) NO_ROOM = `the browser has no room left for the game (about ${GAMES[game].size} is needed)`;
   try {
     await init();
     const reader = new FileReaderSync();
