@@ -135,7 +135,11 @@ jobs:
           name: template-ios
           path: build/templates
   site:
+    # Published even when some templates failed (a macOS or iOS runner, say): the page offers
+    # those systems as off (tools/build-web). Re-running the failed jobs re-runs this job and the
+    # deployment after them, with the templates made then.
     needs: [shell, android, ios]
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -159,6 +163,7 @@ jobs:
           path: out/web
   deploy:
     needs: site
+    if: ${{ !cancelled() && needs.site.result == 'success' }}
     runs-on: ubuntu-latest
     environment:
       name: github-pages

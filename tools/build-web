@@ -5,8 +5,9 @@
 #
 #   tools/build-web SITE_DIR [TEMPLATE_DIR [WEB_SHELL_DIR]]
 #
-# TEMPLATE_DIR holds TheSting-<system>.zip for windows, linux, macos, android
-# and ios (made by `recomp template`); those present are copied. The browser player's
+# TEMPLATE_DIR holds TheSting-<system>.zip for windows, windows-arm64, linux, linux-arm64,
+# macos, android and ios (made by `recomp template`); those present are copied, those missing
+# (a job that failed) are off in the site's platforms.json. The browser player's
 # runtime (thesting-web) is built for wasm32 and goes to
 # player/thesting.wasm; WEB_SHELL_DIR, if given, is copied over player/ too.
 # Systems that platforms.json has off get neither; the file goes to the site
@@ -37,11 +38,26 @@ perl -pi -e "s{(from\s+'\./[\w.-]+\.js)'}{\$1?v=$v'}g; s{(new URL\('\./[\w.-]+\.
 cp platforms.json "$site/platforms.json"
 on() { python3 -c 'import json, sys; sys.exit(0 if json.load(open("platforms.json")).get(sys.argv[1], True) else 1)' "$1"; }
 if [ -n "$templates" ]; then
+    missing=()
     for s in windows windows-arm64 linux linux-arm64 macos android ios; do
         if on "$s" && [ -f "$templates/TheSting-$s.zip" ]; then
             cp "$templates/TheSting-$s.zip" "$site/templates/"
+        elif on "$s"; then
+            missing+=("$s")
         fi
     done
+    # A system whose template is missing (its job failed in CI) is off on this site: the page
+    # offers it as off, the others are published all the same.
+    if [ ${#missing[@]} -gt 0 ]; then
+        echo "build-web: no template for ${missing[*]}: off on this site" >&2
+        python3 - "$site/platforms.json" "${missing[@]}" <<'PY'
+import json, sys
+path, off = sys.argv[1], sys.argv[2:]
+on = json.load(open(path))
+on.update({s: False for s in off})
+json.dump(on, open(path, "w"), indent=2)
+PY
+    fi
 fi
 if on web; then
     mkdir -p "$site/player"
