@@ -259,7 +259,7 @@ async function download(item, shown, signal) {
 
 /* Download the release of `lang` and what it needs beside it, check them, and convert. */
 async function fetchRelease(lang) {
-  if (running || downloading) return;
+  if (running || downloading || !riskAccepted()) return;
   const note = $('download-note');
   $('error').hidden = true;
   $('result').hidden = true;
@@ -293,8 +293,22 @@ async function fetchRelease(lang) {
       + `${current.url.replace('/cors/', '/download/')} and choose it below.`);
   } finally {
     downloading = null;
-    for (const b of document.querySelectorAll('#languages button')) b.disabled = running;
+    languageButtons(running);
   }
+}
+
+/* Downloading from archive.org is the user's own risk: the language buttons and the files'
+ * addresses only once the banner above them is accepted, on every visit (nothing is kept).
+ * Copies of one's own can be chosen without it. */
+let accepted = false;
+
+function riskAccepted() {
+  return accepted;
+}
+
+/* The language buttons enabled unless a download or conversion runs, or the note is not accepted. */
+function languageButtons(busy) {
+  for (const b of document.querySelectorAll('#languages button')) b.disabled = busy || !riskAccepted();
 }
 
 /* The game's languages as flags. */
@@ -317,6 +331,7 @@ function showLanguages() {
     b.addEventListener('click', () => fetchRelease(lang));
     box.append(b);
   }
+  languageButtons(running || !!downloading);
   showNeeds();
   // The footer names the releases from the same list.
   const titles = game.languages.map((l) => `${l.label} (${l.title})`);
@@ -329,10 +344,13 @@ function showLanguages() {
  * address, not the /cors/ one the page fetches through). */
 function showNeeds() {
   const link = (item) => {
-    const a = document.createElement('a');
-    a.href = item.url.replace('/cors/', '/download/');
+    // The address only once the note on archive.org is accepted; the name and size always.
+    const a = document.createElement(riskAccepted() ? 'a' : 'span');
+    if (riskAccepted()) {
+      a.href = item.url.replace('/cors/', '/download/');
+      a.rel = 'noopener';
+    }
     a.textContent = item.file;
-    a.rel = 'noopener';
     const code = document.createElement('code');
     code.append(a);
     const size = document.createElement('small');
@@ -663,6 +681,12 @@ guessArch().then((arch) => {
   }
 });
 $('remove').addEventListener('click', removeStored);
+$('accept-risk').addEventListener('click', () => {
+  accepted = true;
+  $('risk').hidden = true;
+  languageButtons(running || !!downloading);
+  showNeeds();
+});
 $('reconvert').addEventListener('click', () => { reconvert = true; updateView(); });
 if (!browserCanPlay()) {
   offAlways.set('web', 'needs a browser with WebAssembly stack switching (JSPI), such as a current Chrome, Edge or Firefox');
