@@ -188,8 +188,8 @@ function joined(first, parts) {
 
 /* The files chosen or dropped: the medium, its parts and its supplements, told apart by their
  * sizes (a .cue only lists a CD image's tracks and is skipped). When languages share a file (the
- * English, French, Italian and Spanish releases need the German CD), the medium is the one whose
- * other files are there too. */
+ * English and Spanish releases need the French CD), the medium is the one whose other files are
+ * there too. */
 function setFiles(list) {
   const all = [...(list || [])].filter((f) => !/\.cue$/i.test(f.name));
   const media = all.filter((f) => languageOf(f));
