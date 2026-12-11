@@ -141,6 +141,8 @@ jobs:
     needs: [shell, android, ios]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
+    outputs:
+      artifact: ${{ steps.artifact.outputs.name }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -158,8 +160,13 @@ jobs:
           merge-multiple: true
           path: build/templates
       - run: tools/build-web out/web build/templates
+      # A name of its own for every attempt: a re-run keeps the site of the attempt before, and
+      # deploy-pages refuses two artifacts of one name.
+      - id: artifact
+        run: echo "name=github-pages-${{ github.run_attempt }}" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-pages-artifact@v3
         with:
+          name: ${{ steps.artifact.outputs.name }}
           path: out/web
   deploy:
     needs: site
@@ -171,3 +178,6 @@ jobs:
     steps:
       - id: deployment
         uses: actions/deploy-pages@v4
+        with:
+          # From the site job, not this attempt's number: the deployment may be re-run alone.
+          artifact_name: ${{ needs.site.outputs.artifact }}
