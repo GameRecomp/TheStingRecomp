@@ -9,6 +9,10 @@
 #   cmake --build --preset release --target run                         play
 #   ctest --preset release                                              the checks
 #
+# RC_CODE says how the game's code gets into the program: "rust" compiles the lifted Rust in (the
+# release presets, dev-rust), "native" has the recompiler make machine code of it (Cranelift, as in
+# the converter's packages), which the program loads: seconds instead of many minutes (dev).
+#
 # Targets: thesting (default; lifted again first when the executables, game.toml or the
 # recompiler changed), lift, recomp (the recompiler), inputs (download and extract the media),
 # run, web, and the checks audit, fmt, clippy, cargo-test (also as CTest tests). The game and the
@@ -34,6 +38,11 @@ else()
 endif()
 set(RC_GAME_DIR "${CMAKE_SOURCE_DIR}/orig/thesting/${_variant}" CACHE PATH
     "The installed game: what 'lift' lifts and 'run' plays")
+set(RC_CODE rust CACHE STRING "The game's code: lifted Rust compiled in (rust), or Cranelift's (native)")
+set_property(CACHE RC_CODE PROPERTY STRINGS rust native)
+if(NOT RC_CODE MATCHES "^(rust|native)$")
+  message(FATAL_ERROR "RC_CODE is \"${RC_CODE}\": rust or native")
+endif()
 option(RC_NO_GENERATED "Build the shell without lifted code (the converter's template)" OFF)
 set(RC_CARGO_ARGS "" CACHE STRING "Extra arguments for cargo build (a ;-list, e.g. --features;x)")
 # The template has its own, or each build would undo the other's (RC_NO_GENERATED changes the shell).
@@ -62,6 +71,15 @@ else()
   list(APPEND _env --unset=RC_NO_GENERATED)
 endif()
 
+# Without the shell's `lifted` feature no shard crate is built at all. Both kinds of build keep
+# their own objects in one target directory, so changing between them compiles nothing again.
+set(_lift_args "")
+set(_features "")
+if(RC_CODE STREQUAL "native")
+  set(_lift_args --native host)
+  set(_features --no-default-features --features window,gpu)
+endif()
+
 # Put a cargo output into <build dir>/bin/: a link where links are cheap, a copy on Windows
 # (whose executables find their .pdb by absolute path, so the copy debugs the same).
 function(rc_publish target file)
@@ -88,11 +106,11 @@ add_custom_target(recomp
 rc_publish(recomp "${_recomp}")
 
 # The lifter writes only the files that changed, so lifting again rebuilds only what changed.
-set(_lift_cmd "${_recomp}" lift "${RC_GAME_DIR}")
+set(_lift_cmd "${_recomp}" lift ${_lift_args} "${RC_GAME_DIR}")
 add_custom_target(lift
   COMMAND ${_lift_cmd}
   WORKING_DIRECTORY "${_src}"
-  COMMENT "recomp lift ${RC_GAME_DIR}"
+  COMMENT "recomp lift ${RC_GAME_DIR} (${RC_CODE})"
   USES_TERMINAL VERBATIM)
 add_dependencies(lift recomp)
 
@@ -110,6 +128,7 @@ endif()
 add_custom_target(lifted
   COMMAND "${CMAKE_COMMAND}" "-DRECOMP=${_recomp}" "-DGAME_DIR=${RC_GAME_DIR}"
           "-DMANIFEST=${_src}/games/thesting/game.toml" "-DSTAMP=${CMAKE_BINARY_DIR}/lift.stamp"
+          "-DCODE=${RC_CODE}"
           -P "${_src}/tools/lift-if-stale.cmake"
   WORKING_DIRECTORY "${_src}"
   COMMENT "recomp lift ${RC_GAME_DIR}, if its inputs changed"
@@ -133,10 +152,10 @@ add_dependencies(inputs recomp)
 # --- The game --------------------------------------------------------------------------------
 
 add_custom_target(thesting ALL
-  COMMAND ${_env} "${CARGO}" build --profile ${RC_CARGO_PROFILE} -p thesting ${RC_CARGO_ARGS}
+  COMMAND ${_env} "${CARGO}" build --profile ${RC_CARGO_PROFILE} -p thesting ${_features} ${RC_CARGO_ARGS}
   WORKING_DIRECTORY "${_src}"
   BYPRODUCTS "${_game}"
-  COMMENT "cargo build --profile ${RC_CARGO_PROFILE} -p thesting"
+  COMMENT "cargo build --profile ${RC_CARGO_PROFILE} -p thesting (code: ${RC_CODE})"
   USES_TERMINAL VERBATIM)
 if(NOT RC_NO_GENERATED)
   add_dependencies(thesting lifted)
@@ -176,4 +195,4 @@ rc_check(fmt "${CARGO}" fmt --all --check)
 rc_check(clippy "${CARGO}" clippy --all-targets -- -D warnings)
 rc_check(cargo-test "${CARGO}" test)
 
-message(STATUS "TheStingRecomp ${RC_VERSION}: cargo profile ${RC_CARGO_PROFILE}, game ${RC_GAME_DIR}")
+message(STATUS "TheStingRecomp ${RC_VERSION}: cargo profile ${RC_CARGO_PROFILE}, code ${RC_CODE}, game ${RC_GAME_DIR}")

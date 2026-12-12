@@ -14,70 +14,73 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 // The shards hold the lifted functions; naming them links them in.
-use thesting_shard_00 as _;
-use thesting_shard_01 as _;
-use thesting_shard_02 as _;
-use thesting_shard_03 as _;
-use thesting_shard_04 as _;
-use thesting_shard_05 as _;
-use thesting_shard_06 as _;
-use thesting_shard_07 as _;
-use thesting_shard_08 as _;
-use thesting_shard_09 as _;
-use thesting_shard_10 as _;
-use thesting_shard_11 as _;
-use thesting_shard_12 as _;
-use thesting_shard_13 as _;
-use thesting_shard_14 as _;
-use thesting_shard_15 as _;
-use thesting_shard_16 as _;
-use thesting_shard_17 as _;
-use thesting_shard_18 as _;
-use thesting_shard_19 as _;
-use thesting_shard_20 as _;
-use thesting_shard_21 as _;
-use thesting_shard_22 as _;
-use thesting_shard_23 as _;
-use thesting_shard_24 as _;
-use thesting_shard_25 as _;
-use thesting_shard_26 as _;
-use thesting_shard_27 as _;
-use thesting_shard_28 as _;
-use thesting_shard_29 as _;
-use thesting_shard_30 as _;
-use thesting_shard_31 as _;
-use thesting_shard_32 as _;
-use thesting_shard_33 as _;
-use thesting_shard_34 as _;
-use thesting_shard_35 as _;
-use thesting_shard_36 as _;
-use thesting_shard_37 as _;
-use thesting_shard_38 as _;
-use thesting_shard_39 as _;
-use thesting_shard_40 as _;
-use thesting_shard_41 as _;
-use thesting_shard_42 as _;
-use thesting_shard_43 as _;
-use thesting_shard_44 as _;
-use thesting_shard_45 as _;
-use thesting_shard_46 as _;
-use thesting_shard_47 as _;
-use thesting_shard_48 as _;
-use thesting_shard_49 as _;
-use thesting_shard_50 as _;
-use thesting_shard_51 as _;
-use thesting_shard_52 as _;
-use thesting_shard_53 as _;
-use thesting_shard_54 as _;
-use thesting_shard_55 as _;
-use thesting_shard_56 as _;
-use thesting_shard_57 as _;
-use thesting_shard_58 as _;
-use thesting_shard_59 as _;
-use thesting_shard_60 as _;
-use thesting_shard_61 as _;
-use thesting_shard_62 as _;
-use thesting_shard_63 as _;
+#[cfg(feature = "lifted")]
+mod shards {
+    use thesting_shard_00 as _;
+    use thesting_shard_01 as _;
+    use thesting_shard_02 as _;
+    use thesting_shard_03 as _;
+    use thesting_shard_04 as _;
+    use thesting_shard_05 as _;
+    use thesting_shard_06 as _;
+    use thesting_shard_07 as _;
+    use thesting_shard_08 as _;
+    use thesting_shard_09 as _;
+    use thesting_shard_10 as _;
+    use thesting_shard_11 as _;
+    use thesting_shard_12 as _;
+    use thesting_shard_13 as _;
+    use thesting_shard_14 as _;
+    use thesting_shard_15 as _;
+    use thesting_shard_16 as _;
+    use thesting_shard_17 as _;
+    use thesting_shard_18 as _;
+    use thesting_shard_19 as _;
+    use thesting_shard_20 as _;
+    use thesting_shard_21 as _;
+    use thesting_shard_22 as _;
+    use thesting_shard_23 as _;
+    use thesting_shard_24 as _;
+    use thesting_shard_25 as _;
+    use thesting_shard_26 as _;
+    use thesting_shard_27 as _;
+    use thesting_shard_28 as _;
+    use thesting_shard_29 as _;
+    use thesting_shard_30 as _;
+    use thesting_shard_31 as _;
+    use thesting_shard_32 as _;
+    use thesting_shard_33 as _;
+    use thesting_shard_34 as _;
+    use thesting_shard_35 as _;
+    use thesting_shard_36 as _;
+    use thesting_shard_37 as _;
+    use thesting_shard_38 as _;
+    use thesting_shard_39 as _;
+    use thesting_shard_40 as _;
+    use thesting_shard_41 as _;
+    use thesting_shard_42 as _;
+    use thesting_shard_43 as _;
+    use thesting_shard_44 as _;
+    use thesting_shard_45 as _;
+    use thesting_shard_46 as _;
+    use thesting_shard_47 as _;
+    use thesting_shard_48 as _;
+    use thesting_shard_49 as _;
+    use thesting_shard_50 as _;
+    use thesting_shard_51 as _;
+    use thesting_shard_52 as _;
+    use thesting_shard_53 as _;
+    use thesting_shard_54 as _;
+    use thesting_shard_55 as _;
+    use thesting_shard_56 as _;
+    use thesting_shard_57 as _;
+    use thesting_shard_58 as _;
+    use thesting_shard_59 as _;
+    use thesting_shard_60 as _;
+    use thesting_shard_61 as _;
+    use thesting_shard_62 as _;
+    use thesting_shard_63 as _;
+}
 
 #[allow(clippy::all)]
 mod generated {
@@ -193,7 +196,28 @@ fn code_in_program(exe: &str) -> Option<&'static [u8]> {
     }
 }
 
-/// Where the lifted code comes from: compiled in (Rust) or a converter package's native blob.
+/// The native code `recomp lift --native host` left in the source tree for the executable with
+/// this hash (`generated/thesting/native/<binary>/`): only in a build without the lifted Rust,
+/// which runs where it was built.
+#[cfg(not(feature = "lifted"))]
+fn developed_code(target: &str, sha: &str) -> Option<PathBuf> {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../generated/thesting/native");
+    std::fs::read_dir(root)
+        .ok()?
+        .filter_map(Result::ok)
+        .map(|e| e.path())
+        .find(|d| std::fs::read_to_string(d.join("program.sha256")).is_ok_and(|s| s.trim() == sha))
+        .map(|d| d.join(format!("code-{target}.bin")))
+        .filter(|p| p.is_file())
+}
+
+#[cfg(feature = "lifted")]
+fn developed_code(_target: &str, _sha: &str) -> Option<PathBuf> {
+    None
+}
+
+/// Where the lifted code comes from: compiled in (Rust) or a native blob (a converter package's,
+/// or the one compiled for development).
 enum Code {
     Rust(&'static rc_runtime::lifted::GeneratedBinary),
     Native,
@@ -231,23 +255,31 @@ fn run(a: &Args) -> Result<ExitCode, String> {
             Code::Native
         }
         None => {
-            // A package: data/code-<target>-<exe>.bin beside the program.
+            // A package: data/code-<target>-<exe>.bin beside the program. A build without the
+            // lifted Rust: what `recomp lift --native host` compiled.
             let target =
                 rc_runtime::native::target_name().ok_or("no native code for this machine")?;
-            let blob_path = data_dir()
+            let packaged = data_dir()
                 .map(|d| d.join(format!("code-{target}-{exe_lower}.bin")))
-                .filter(|p| p.is_file())
+                .filter(|p| p.is_file());
+            let load = if packaged.is_some() {
+                rc_runtime::native::load
+            } else {
+                rc_runtime::native::load_described
+            };
+            let blob_path = packaged
+                .or_else(|| developed_code(target, &sha))
                 .ok_or_else(|| {
                     format!(
-                        "{}: no lifted code for this build ({}): run `recomp lift`, or use a converter package",
+                        "{}: no lifted code for this build ({}): run `recomp lift{}`, or use a converter package",
                         exe_path.display(),
-                        &sha[..16]
+                        &sha[..16],
+                        if cfg!(feature = "lifted") { "" } else { " --native host" }
                     )
                 })?;
             let blob =
                 std::fs::read(&blob_path).map_err(|e| format!("{}: {e}", blob_path.display()))?;
-            let l = rc_runtime::native::load(&blob)
-                .map_err(|e| format!("{}: {e}", blob_path.display()))?;
+            let l = load(&blob).map_err(|e| format!("{}: {e}", blob_path.display()))?;
             eprintln!(
                 "thesting: native code, {} functions (modules {})",
                 l.functions,

@@ -55,6 +55,13 @@ USAGE:
                                             --set FILE also writes a set of just these
                                             binaries (one build target's); --comments puts
                                             each instruction above its C
+    recomp lift --native TARGETS [--games DIR] [--out DIR] FILE_OR_FOLDER...
+                                            the same to machine code (Cranelift), in seconds
+                                            and without a compiler: one file per executable
+                                            with its DLLs, generated/<game>/native/. TARGETS:
+                                            host, x86_64-sysv, ..., wasm (a list with commas).
+                                            The shell built without its `lifted` feature runs
+                                            host's
     recomp convert [--games DIR] [--preset NAME] [--force] MEDIA_OR_FOLDER
                                             in one step: unpack (if needed), lift every binary
                                             the manifest lifts, build the game (cargo profile,

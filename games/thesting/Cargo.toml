@@ -9,7 +9,75 @@ rust-version.workspace = true
 publish.workspace = true
 
 [features]
-default = ["window", "gpu"]
+default = ["window", "gpu", "lifted"]
+# The lifted code as Rust, compiled in (the shard crates). Without it the program loads the code
+# `recomp lift --native host` compiled with Cranelift: quick builds for debugging.
+lifted = [
+  "dep:thesting-shard-00",
+  "dep:thesting-shard-01",
+  "dep:thesting-shard-02",
+  "dep:thesting-shard-03",
+  "dep:thesting-shard-04",
+  "dep:thesting-shard-05",
+  "dep:thesting-shard-06",
+  "dep:thesting-shard-07",
+  "dep:thesting-shard-08",
+  "dep:thesting-shard-09",
+  "dep:thesting-shard-10",
+  "dep:thesting-shard-11",
+  "dep:thesting-shard-12",
+  "dep:thesting-shard-13",
+  "dep:thesting-shard-14",
+  "dep:thesting-shard-15",
+  "dep:thesting-shard-16",
+  "dep:thesting-shard-17",
+  "dep:thesting-shard-18",
+  "dep:thesting-shard-19",
+  "dep:thesting-shard-20",
+  "dep:thesting-shard-21",
+  "dep:thesting-shard-22",
+  "dep:thesting-shard-23",
+  "dep:thesting-shard-24",
+  "dep:thesting-shard-25",
+  "dep:thesting-shard-26",
+  "dep:thesting-shard-27",
+  "dep:thesting-shard-28",
+  "dep:thesting-shard-29",
+  "dep:thesting-shard-30",
+  "dep:thesting-shard-31",
+  "dep:thesting-shard-32",
+  "dep:thesting-shard-33",
+  "dep:thesting-shard-34",
+  "dep:thesting-shard-35",
+  "dep:thesting-shard-36",
+  "dep:thesting-shard-37",
+  "dep:thesting-shard-38",
+  "dep:thesting-shard-39",
+  "dep:thesting-shard-40",
+  "dep:thesting-shard-41",
+  "dep:thesting-shard-42",
+  "dep:thesting-shard-43",
+  "dep:thesting-shard-44",
+  "dep:thesting-shard-45",
+  "dep:thesting-shard-46",
+  "dep:thesting-shard-47",
+  "dep:thesting-shard-48",
+  "dep:thesting-shard-49",
+  "dep:thesting-shard-50",
+  "dep:thesting-shard-51",
+  "dep:thesting-shard-52",
+  "dep:thesting-shard-53",
+  "dep:thesting-shard-54",
+  "dep:thesting-shard-55",
+  "dep:thesting-shard-56",
+  "dep:thesting-shard-57",
+  "dep:thesting-shard-58",
+  "dep:thesting-shard-59",
+  "dep:thesting-shard-60",
+  "dep:thesting-shard-61",
+  "dep:thesting-shard-62",
+  "dep:thesting-shard-63",
+]
 # Direct3D on the GPU (wgpu); without it the software rasterizer draws.
 gpu = ["rc-hle/gpu"]
 # The Bevy window (without it the program runs headless, as with --headless).
@@ -30,70 +98,70 @@ rc-abi.workspace = true
 rc-hle.workspace = true
 rc-platform.workspace = true
 sha2.workspace = true
-thesting-shard-00 = { path = "lifted/shard00" }
-thesting-shard-01 = { path = "lifted/shard01" }
-thesting-shard-02 = { path = "lifted/shard02" }
-thesting-shard-03 = { path = "lifted/shard03" }
-thesting-shard-04 = { path = "lifted/shard04" }
-thesting-shard-05 = { path = "lifted/shard05" }
-thesting-shard-06 = { path = "lifted/shard06" }
-thesting-shard-07 = { path = "lifted/shard07" }
-thesting-shard-08 = { path = "lifted/shard08" }
-thesting-shard-09 = { path = "lifted/shard09" }
-thesting-shard-10 = { path = "lifted/shard10" }
-thesting-shard-11 = { path = "lifted/shard11" }
-thesting-shard-12 = { path = "lifted/shard12" }
-thesting-shard-13 = { path = "lifted/shard13" }
-thesting-shard-14 = { path = "lifted/shard14" }
-thesting-shard-15 = { path = "lifted/shard15" }
-thesting-shard-16 = { path = "lifted/shard16" }
-thesting-shard-17 = { path = "lifted/shard17" }
-thesting-shard-18 = { path = "lifted/shard18" }
-thesting-shard-19 = { path = "lifted/shard19" }
-thesting-shard-20 = { path = "lifted/shard20" }
-thesting-shard-21 = { path = "lifted/shard21" }
-thesting-shard-22 = { path = "lifted/shard22" }
-thesting-shard-23 = { path = "lifted/shard23" }
-thesting-shard-24 = { path = "lifted/shard24" }
-thesting-shard-25 = { path = "lifted/shard25" }
-thesting-shard-26 = { path = "lifted/shard26" }
-thesting-shard-27 = { path = "lifted/shard27" }
-thesting-shard-28 = { path = "lifted/shard28" }
-thesting-shard-29 = { path = "lifted/shard29" }
-thesting-shard-30 = { path = "lifted/shard30" }
-thesting-shard-31 = { path = "lifted/shard31" }
-thesting-shard-32 = { path = "lifted/shard32" }
-thesting-shard-33 = { path = "lifted/shard33" }
-thesting-shard-34 = { path = "lifted/shard34" }
-thesting-shard-35 = { path = "lifted/shard35" }
-thesting-shard-36 = { path = "lifted/shard36" }
-thesting-shard-37 = { path = "lifted/shard37" }
-thesting-shard-38 = { path = "lifted/shard38" }
-thesting-shard-39 = { path = "lifted/shard39" }
-thesting-shard-40 = { path = "lifted/shard40" }
-thesting-shard-41 = { path = "lifted/shard41" }
-thesting-shard-42 = { path = "lifted/shard42" }
-thesting-shard-43 = { path = "lifted/shard43" }
-thesting-shard-44 = { path = "lifted/shard44" }
-thesting-shard-45 = { path = "lifted/shard45" }
-thesting-shard-46 = { path = "lifted/shard46" }
-thesting-shard-47 = { path = "lifted/shard47" }
-thesting-shard-48 = { path = "lifted/shard48" }
-thesting-shard-49 = { path = "lifted/shard49" }
-thesting-shard-50 = { path = "lifted/shard50" }
-thesting-shard-51 = { path = "lifted/shard51" }
-thesting-shard-52 = { path = "lifted/shard52" }
-thesting-shard-53 = { path = "lifted/shard53" }
-thesting-shard-54 = { path = "lifted/shard54" }
-thesting-shard-55 = { path = "lifted/shard55" }
-thesting-shard-56 = { path = "lifted/shard56" }
-thesting-shard-57 = { path = "lifted/shard57" }
-thesting-shard-58 = { path = "lifted/shard58" }
-thesting-shard-59 = { path = "lifted/shard59" }
-thesting-shard-60 = { path = "lifted/shard60" }
-thesting-shard-61 = { path = "lifted/shard61" }
-thesting-shard-62 = { path = "lifted/shard62" }
-thesting-shard-63 = { path = "lifted/shard63" }
+thesting-shard-00 = { path = "lifted/shard00", optional = true }
+thesting-shard-01 = { path = "lifted/shard01", optional = true }
+thesting-shard-02 = { path = "lifted/shard02", optional = true }
+thesting-shard-03 = { path = "lifted/shard03", optional = true }
+thesting-shard-04 = { path = "lifted/shard04", optional = true }
+thesting-shard-05 = { path = "lifted/shard05", optional = true }
+thesting-shard-06 = { path = "lifted/shard06", optional = true }
+thesting-shard-07 = { path = "lifted/shard07", optional = true }
+thesting-shard-08 = { path = "lifted/shard08", optional = true }
+thesting-shard-09 = { path = "lifted/shard09", optional = true }
+thesting-shard-10 = { path = "lifted/shard10", optional = true }
+thesting-shard-11 = { path = "lifted/shard11", optional = true }
+thesting-shard-12 = { path = "lifted/shard12", optional = true }
+thesting-shard-13 = { path = "lifted/shard13", optional = true }
+thesting-shard-14 = { path = "lifted/shard14", optional = true }
+thesting-shard-15 = { path = "lifted/shard15", optional = true }
+thesting-shard-16 = { path = "lifted/shard16", optional = true }
+thesting-shard-17 = { path = "lifted/shard17", optional = true }
+thesting-shard-18 = { path = "lifted/shard18", optional = true }
+thesting-shard-19 = { path = "lifted/shard19", optional = true }
+thesting-shard-20 = { path = "lifted/shard20", optional = true }
+thesting-shard-21 = { path = "lifted/shard21", optional = true }
+thesting-shard-22 = { path = "lifted/shard22", optional = true }
+thesting-shard-23 = { path = "lifted/shard23", optional = true }
+thesting-shard-24 = { path = "lifted/shard24", optional = true }
+thesting-shard-25 = { path = "lifted/shard25", optional = true }
+thesting-shard-26 = { path = "lifted/shard26", optional = true }
+thesting-shard-27 = { path = "lifted/shard27", optional = true }
+thesting-shard-28 = { path = "lifted/shard28", optional = true }
+thesting-shard-29 = { path = "lifted/shard29", optional = true }
+thesting-shard-30 = { path = "lifted/shard30", optional = true }
+thesting-shard-31 = { path = "lifted/shard31", optional = true }
+thesting-shard-32 = { path = "lifted/shard32", optional = true }
+thesting-shard-33 = { path = "lifted/shard33", optional = true }
+thesting-shard-34 = { path = "lifted/shard34", optional = true }
+thesting-shard-35 = { path = "lifted/shard35", optional = true }
+thesting-shard-36 = { path = "lifted/shard36", optional = true }
+thesting-shard-37 = { path = "lifted/shard37", optional = true }
+thesting-shard-38 = { path = "lifted/shard38", optional = true }
+thesting-shard-39 = { path = "lifted/shard39", optional = true }
+thesting-shard-40 = { path = "lifted/shard40", optional = true }
+thesting-shard-41 = { path = "lifted/shard41", optional = true }
+thesting-shard-42 = { path = "lifted/shard42", optional = true }
+thesting-shard-43 = { path = "lifted/shard43", optional = true }
+thesting-shard-44 = { path = "lifted/shard44", optional = true }
+thesting-shard-45 = { path = "lifted/shard45", optional = true }
+thesting-shard-46 = { path = "lifted/shard46", optional = true }
+thesting-shard-47 = { path = "lifted/shard47", optional = true }
+thesting-shard-48 = { path = "lifted/shard48", optional = true }
+thesting-shard-49 = { path = "lifted/shard49", optional = true }
+thesting-shard-50 = { path = "lifted/shard50", optional = true }
+thesting-shard-51 = { path = "lifted/shard51", optional = true }
+thesting-shard-52 = { path = "lifted/shard52", optional = true }
+thesting-shard-53 = { path = "lifted/shard53", optional = true }
+thesting-shard-54 = { path = "lifted/shard54", optional = true }
+thesting-shard-55 = { path = "lifted/shard55", optional = true }
+thesting-shard-56 = { path = "lifted/shard56", optional = true }
+thesting-shard-57 = { path = "lifted/shard57", optional = true }
+thesting-shard-58 = { path = "lifted/shard58", optional = true }
+thesting-shard-59 = { path = "lifted/shard59", optional = true }
+thesting-shard-60 = { path = "lifted/shard60", optional = true }
+thesting-shard-61 = { path = "lifted/shard61", optional = true }
+thesting-shard-62 = { path = "lifted/shard62", optional = true }
+thesting-shard-63 = { path = "lifted/shard63", optional = true }
 
 [build-dependencies]
 rc-manifest.workspace = true

@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: MIT
 //! `recomp lift --native TARGETS`: an install's lifted binaries compiled to native code (Cranelift,
-//! rc-emit-native) instead of C, as one blob per executable that the runtime loads (rc/native.h).
-//! No C compiler is needed to run it: the converter's packages are built from these.
+//! rc-emit-native) instead of Rust, as one blob per executable that the runtime loads
+//! (`rc_runtime::native`). It takes seconds where compiling the lifted Rust takes many minutes: the
+//! shell built without the `lifted` feature runs it, found by the executable's hash
+//! (`rc_manifest::NATIVE_PROGRAM`). The converter's packages hold the same code.
 
 use std::collections::BTreeSet;
 use std::fs;
@@ -143,6 +145,9 @@ pub fn lift_native(
             }
         };
         fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        // Which executable the code is of, for the shell.
+        let of = dir.join(rc_manifest::NATIVE_PROGRAM);
+        fs::write(&of, format!("{}\n", l.sha256)).map_err(|e| format!("{}: {e}", of.display()))?;
         if wasm {
             let module = compile_wasm(&p)?;
             let path = dir.join("code-wasm.wasm");

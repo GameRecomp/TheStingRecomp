@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: MIT
 // Debugging with the C/C++ extension (gdb on Linux, the Visual Studio debugger on Windows).
 // Each configuration builds the active CMake preset first and starts <build dir>/bin/, which
-// is that preset's cargo build. "dev" has full debug information; "release" has line tables.
+// is that preset's cargo build. "dev" has full debug information and
+// the game's code from Cranelift (quick to build: functions by guest address, `f_0053fe41`);
+// "dev-rust" has the lifted Rust instead; "release" has line tables.
 {
   "version": "0.2.0",
   "configurations": [

@@ -191,7 +191,8 @@ Binary treatment (German; the others in TARGETS):
       shards depend only on `rc-abi`)
 - [x] `thesting --check`: the three binaries mapped and bound (546 imports not implemented at first)
 - [ ] Missing instruction forms in `rc-x86` (difftests with the Rust reference side)
-- [ ] `recomp convert --system linux` (Cranelift) for quick turns
+- [x] Cranelift for quick turns: `recomp lift --native host` and the shell without its `lifted` feature
+      (`RC_CODE=native`, the `dev` preset), its functions named in gdb
 
 ### M3c – C++ runtime
 
@@ -435,3 +436,4 @@ Tracked with answers in [RESEARCH.md](RESEARCH.md):
 | 2026-12-11 | **Downloading from archive.org accepted first** (from TechnoMageRecomp's 08569b6): a small red banner above the converter page's flags says that the game is abandonware but still under copyright, that its copies on archive.org were put there by others and that downloading them is at one's own risk; the flags and the files' addresses come only once it is accepted, on every visit (nothing is kept). One's own copies can be chosen without it. |
 | 2026-12-11 | **The converter page and the player in the languages of the game's seven releases** (from TechnoMageRecomp's 442a7bd): German, English, French, Spanish, Polish, Russian and Hungarian in `web/i18n.js`, the browser's language, English where it is none of them (`?lang=` chooses one). The converter's summary is given in it around its numbers; the converter's and the downloads' error messages stay in English. |
 | 2026-12-12 | **Downloads on the command line accepted first too** (as in TechnoMageRecomp): before the first download of a run `recomp` (`download`, `--download`) shows the converter page's notice (a test keeps the two texts the same) and goes on only when "yes" is typed. No input, as in a script without one, is a refusal, and no option skips it; media already there are not asked about. |
+| 2026-12-12 | **Debug builds run Cranelift's code, not the lifted Rust** (`RC_CODE=native`, the `dev` preset): compiling the shards took far too long for a change in the runtime or the HLE. The shell's `lifted` feature (on by default) links the shards; without it the program loads what `recomp lift --native host` made, the converter's code, and describes it to gdb through its JIT interface (names by guest address, call stacks). The lifted Rust stays the way for `release` and, to step through it, `dev-rust`. |

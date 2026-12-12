@@ -39,7 +39,9 @@ fn main() {
     // A converter shell template (RC_NO_GENERATED): no lifted code, the packaged native code
     // instead.
     println!("cargo:rerun-if-env-changed=RC_NO_GENERATED");
-    let skip = std::env::var_os("RC_NO_GENERATED").is_some();
+    // Without the `lifted` feature the shards are not linked: native code from `recomp lift --native`.
+    let skip = std::env::var_os("RC_NO_GENERATED").is_some()
+        || std::env::var_os("CARGO_FEATURE_LIFTED").is_none();
     println!("cargo:rustc-check-cfg=cfg(rc_have_generated)");
     let out = PathBuf::from(std::env::var("OUT_DIR").expect("OUT_DIR")).join("generated.rs");
     let text = if set.is_file() && !skip {

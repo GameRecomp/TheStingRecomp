@@ -32,6 +32,23 @@ target/release/thesting --game-dir orig/thesting/cd-de
 Which executable the English variant runs is open (docs/RESEARCH.md, "Versions"). A build without lifted code (`RC_NO_GENERATED=1`) is
 the template the converter puts its Cranelift code beside; it runs a package's `data/code-<target>-….bin`.
 
+### Quick builds: machine code instead of Rust
+
+```sh
+cargo run -p rc-cli --release -- lift --native host orig/thesting/cd-de   # → generated/thesting/native/, 7 s
+cargo build -p thesting --no-default-features --features window,gpu        # no shard crates
+target/debug/thesting --game-dir orig/thesting/cd-de
+```
+
+Compiling the lifted Rust is what takes long. Without the shell's `lifted` feature it is left out, and the program
+loads the code that Cranelift made (`rc-emit-native`, as in the converter's packages), found by the executable's hash.
+A clean `dev` build takes two and a half minutes instead, one after a change in the runtime 16 seconds. In CMake this
+is `RC_CODE=native`, the `dev` preset. Both kinds keep their objects side by side in `target/`.
+
+gdb knows the functions by their guest addresses (`rc_runtime::gdb`, x86-64 Linux): `break f_0053fe41`, and the call
+stack goes through them. There are no lines or variables of lifted code; the registers are in the HLE functions'
+`c` (`p/x c.r`). To step through lifted code use the `dev-rust` preset.
+
 ### Options of the program (environment)
 
 | Variable | Effect |
@@ -47,7 +64,7 @@ the template the converter puts its Cranelift code beside; it runs a package's `
 | `RC_PAD_STYLE=playstation\|xbox\|nintendo`, `RC_TOUCH=1` | scripted runs: the gamepad's buttons as that maker's; touch as the input in use (the on-screen buttons shown) |
 | `RC_RENDER_OUTPUT=WxH` | without a window: the window size native resolution and widescreen follow (scripted runs) |
 | `RC_AUDIO=alsa` | Linux: the sound through Bevy's audio (ALSA) rather than straight to PulseAudio or PipeWire's server for its clients (`libpulse-simple`, loaded at run time; ALSA when it is missing) |
-| `RC_CLOCK=virtual` | the guest's clock advances by frames (reproducible runs; smooth textures and fonts are enlarged at once, not in the background) |
+| `RC_CLOCK=virtual` | the guest's clock advances by frames (reproducible runs; smooth textures and fonts are enlarged at once, not in the background); it stands still between frames, so the game waits for ever where it polls `QueryPerformanceCounter` without drawing (after loading, frame 1600 or so of a scripted run): the real clock for anything longer |
 | `RC_TRACE=imports,files,fps,debug,rumble` | trace import calls, file opens, frame rate and where its time goes, `OutputDebugString`, the force feedback's strength |
 | `RC_TRACE=windows` | `ShowWindow` and window positions (and the WebBrowser's rectangles) |
 | `RC_TRACE=eh,res,gdi` | exceptions as they are dispatched, caught and unwound (which frame takes the continuation); `FindResourceA`; GDI text and blits |
@@ -201,7 +218,8 @@ VS Code picks a preset from `CMakePresets.json`, and `.vscode/` has the tasks an
 | Preset | Cargo profile | For |
 |---|---|---|
 | `release` | `release` (optimised, line tables) | playing, profiling, stepping by line |
-| `dev` | `dev` (full debug information; the lifted shards at opt-level 1, see `Cargo.toml`) | debugging the runtime and HLE |
+| `dev` | `dev` (full debug information), `RC_CODE=native`: the game's code by Cranelift | debugging the runtime and HLE, quick to build |
+| `dev-rust` | `dev`, the lifted Rust compiled in (the shards at opt-level 1, see `Cargo.toml`) | stepping through lifted code; slow to build |
 | `release-en` | `release` | the English game (`orig/thesting/cd-en`) |
 | `template` | `release`, `RC_NO_GENERATED=1`, `target/template/` | the converter's shell template |
 

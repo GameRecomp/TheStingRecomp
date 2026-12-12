@@ -260,6 +260,10 @@ impl Binary {
 /// The file in a lifted binary's directory that holds its [`Binary::lift_record`].
 pub const LIFT_RECORD: &str = "lift-inputs.txt";
 
+/// The file beside native code (`recomp lift --native`, `generated/<game>/native/<binary>/`) that
+/// names the executable it was compiled from, by its SHA-256.
+pub const NATIVE_PROGRAM: &str = "program.sha256";
+
 /// The lifted binaries in `generated` (`generated/<game>/`, a directory per binary) lifted
 /// with other discovery hints or patches than `m` now has: their directory names. A directory
 /// without a record (lifted before records were written) is stale unless the manifest gives
