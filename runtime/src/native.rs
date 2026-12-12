@@ -306,6 +306,29 @@ pub struct Loaded {
 /// Load a blob of native code: map it executable and add its functions to the dispatcher.
 #[cfg(not(target_family = "wasm"))]
 pub fn load(b: &[u8]) -> Result<Loaded, String> {
+    map(b).map(|(loaded, _)| loaded)
+}
+
+/// [`load`] for development: the functions are also described to the debugger, where there is
+/// support for it (`gdb`), so that it names them and follows the call stack through them.
+#[cfg(not(target_family = "wasm"))]
+pub fn load_described(b: &[u8]) -> Result<Loaded, String> {
+    let (loaded, code) = map(b)?;
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    {
+        // The function table, which `map` checked: by address, the code in the same order.
+        let table: Vec<(u32, usize)> = (0..loaded.functions)
+            .map(|i| (rd32(b, 48 + 8 * i), rd32(b, 52 + 8 * i) as usize))
+            .collect();
+        crate::gdb::describe(code, &table);
+    }
+    let _ = code;
+    Ok(loaded)
+}
+
+/// The blob's code in executable memory, for good, and its functions in the dispatcher.
+#[cfg(not(target_family = "wasm"))]
+fn map(b: &[u8]) -> Result<(Loaded, &'static [u8]), String> {
     if b.len() < 48 {
         return Err("not native code from recomp".into());
     }
@@ -324,8 +347,8 @@ pub fn load(b: &[u8]) -> Result<Loaded, String> {
         unsafe { std::mem::transmute::<*const u8, NativeFn>(base.add(off)) }
     })?;
     // The mapping stays for the rest of the process.
-    Box::leak(Box::new(exec));
-    Ok(loaded)
+    let exec: &'static memmap2::Mmap = Box::leak(Box::new(exec));
+    Ok((loaded, &exec[..csize]))
 }
 
 /// The blob of program `exe` (its lower-case file name) in a section of the program that the

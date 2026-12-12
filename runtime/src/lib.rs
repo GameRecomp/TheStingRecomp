@@ -24,6 +24,7 @@
 
 pub mod clock;
 pub mod dispatch;
+pub mod gdb;
 pub mod handles;
 pub mod host;
 pub mod imports;
