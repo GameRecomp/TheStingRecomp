@@ -42,6 +42,7 @@ The simplest way is the [converter page](https://gamerecomp.github.io/TheStingRe
 
 1. Download the converter for your system from the releases.
 2. Run `recomp download --dest media thesting de`: it fetches the release from archive.org and checks it.
+   Before it downloads it shows the notice on the game's copyright, to accept with `yes`.
 3. Run `recomp convert media/2003-07.BIN --system linux` (or `windows`, `macos`, `android`, ...): it writes the
    game ready to run.
 

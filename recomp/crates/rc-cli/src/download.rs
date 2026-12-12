@@ -1,12 +1,41 @@
 // SPDX-License-Identifier: MIT
 //! `recomp download GAME LANGUAGE`: the game's medium for that language from where the manifest
 //! says it is archived (archive.org: the games are abandonware), checked by size and SHA-256.
+//! Nothing is downloaded before the user has read the converter page's notice and accepted it.
 //! The transfer is curl's, which Linux, macOS and Windows 10 and later have.
 
 use rc_convert::rc_manifest::{self, Manifest};
 use std::fs;
+use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+/// What the user accepts before a download: the converter page's notice (`risk` in web/i18n.js).
+const RISK: &str =
+    "The game is abandonware: no longer sold, but still under copyright. Its copies on \
+    archive.org were put there by others, and whether you may download and use them depends \
+    on the law where you live. Downloading them is at your own risk.";
+
+/// Show the notice and have the user accept it by typing "yes", once in a run. Anything else, or
+/// no input at all (a script without one), is a refusal.
+fn accept_risk(accepted: &AtomicBool, input: &mut impl BufRead) -> Result<(), String> {
+    if accepted.load(Ordering::Relaxed) {
+        return Ok(());
+    }
+    print!("\n{RISK}\n\nType \"yes\" to accept this and download: ");
+    let _ = std::io::stdout().flush();
+    let mut line = String::new();
+    input
+        .read_line(&mut line)
+        .map_err(|e| format!("reading the answer: {e}"))?;
+    if !line.trim().eq_ignore_ascii_case("yes") {
+        println!();
+        return Err("not accepted, nothing downloaded".into());
+    }
+    accepted.store(true, Ordering::Relaxed);
+    Ok(())
+}
 
 /// The manifests: from the games folder when there is one (a checkout), else the converter's own.
 fn manifests(games: &Path) -> Result<Vec<Manifest>, String> {
@@ -75,6 +104,8 @@ fn fetch(what: &str, media: &rc_manifest::Media, dest: &Path) -> Result<PathBuf,
         println!("{}: already there", path.display());
         return Ok(path);
     }
+    static ACCEPTED: AtomicBool = AtomicBool::new(false);
+    accept_risk(&ACCEPTED, &mut std::io::stdin().lock())?;
     let part = dest.join(format!("{}.part", media.file));
     println!(
         "download    {what}: {} ({} MiB) from {url}",
@@ -111,4 +142,33 @@ fn fetch(what: &str, media: &rc_manifest::Media, dest: &Path) -> Result<PathBuf,
     fs::rename(&part, &path).map_err(|e| format!("{}: {e}", path.display()))?;
     println!("verified    {}", path.display());
     Ok(path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_yes_accepts_the_risk() {
+        for (answer, ok) in [
+            ("yes\n", true),
+            (" YES \r\n", true),
+            ("y\n", false),
+            ("no\n", false),
+            ("\n", false),
+            ("", false),
+        ] {
+            let accepted = AtomicBool::new(false);
+            let r = accept_risk(&accepted, &mut answer.as_bytes());
+            assert_eq!(r.is_ok(), ok, "{answer:?}");
+            // Accepted once, it is not asked again; refused, it is.
+            assert_eq!(accept_risk(&accepted, &mut "".as_bytes()).is_ok(), ok);
+        }
+    }
+
+    /// The command line shows the same notice as the converter page.
+    #[test]
+    fn the_notice_is_the_pages() {
+        assert!(include_str!("../../../../web/i18n.js").contains(&format!("risk: '{RISK}'")));
+    }
 }

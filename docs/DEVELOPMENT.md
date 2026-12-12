@@ -210,7 +210,7 @@ VS Code picks a preset from `CMakePresets.json`, and `.vscode/` has the tasks an
 | `thesting` (default) | `cargo build -p thesting`; lifts first when the executables, `game.toml` or the recompiler changed (only the changed files are written, so only those shards are compiled again) |
 | `lift` | `recomp lift RC_GAME_DIR` again (writes only the files that changed) |
 | `recomp` | the recompiler, always `--release` |
-| `inputs` | `recomp download` and `recomp extract` for `RC_LANGUAGE` into `orig/` |
+| `inputs` | `recomp download` (asks in the terminal to accept its notice) and `recomp extract` for `RC_LANGUAGE` into `orig/` |
 | `run`, `web` | play `RC_GAME_DIR`; `tools/build-web out/site` |
 | `audit`, `fmt`, `clippy`, `cargo-test` | the checks, also CTest tests (`ctest --preset release`) |
 
