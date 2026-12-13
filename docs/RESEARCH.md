@@ -129,6 +129,10 @@ German `Clou2.exe` V1.0d (the plain 2.x builds alike):
   3 game) and the masks (main 0x01, video 0x02, sound 0x04, game 0x40) are the same in all builds. Where the frame has
   found out what was clicked is 0x9c past its start: our information page is the game page with other elements.
   The addresses of each build are in `games/thesting/src/patches.rs`.
+- **The action menu** (German: `0x482db0`): 122 × 60 pixels in every resolution, at the object, at least 60 and 30 pixels
+  from the screen's edges. Eleven pictures while it opens, 50 ms each, then three pieces of one of twenty side by side (45,
+  32 and 45 columns), the one chosen moving. An action is chosen while the mouse is within 20 pixels of its middle: 22,30
+  talk, 61,20 use, 99,30 look. The same in all five builds.
 - **Saves**: `Savegame\gameNNN.gam` with a folder `gameNNN_plans\`, and `data\~TempGame.tmp`, in the install's
   folder; the runtime puts them into the user directory, the first as JSON ("Saved games" below).
 - A screenshot key writes `c:\snapshot%05d.bmp` (to map into the user directory).

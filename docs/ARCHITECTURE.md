@@ -125,6 +125,7 @@ runs. Nothing above it names Bevy or wgpu types.
 | `game.toml` | Manifest: variants and media (URL, size, SHA-256), binaries with role, treatment and hashes; per binary `[binary.discover]` seeds and hints; patches. |
 | `Cargo.toml`, `src/main.rs`, `src/lib.rs` | The shell: arguments, locating the install (by the executable of any release), the hash check, mapping the lifted DLLs and the executable, boot; Android's entry. |
 | `src/patches.rs` | Hooks and points at guest addresses (per build, listed in `game.toml`): our switches on the video page, the resolutions, the pointer as a hardware cursor; the defaults of the game's settings. |
+| `src/action_menu.rs` | The action menu, larger: the mouse as the game's small one has to see it, its pictures as one over the frame. |
 | `src/saves.rs` | The saved games and plans as JSON: `vfs::Keeper` for `Savegame\game*.gam` and the `plan*.pln`, so the game reads, lists and writes its own form. |
 | `lifted/` | The 64 shard crates the lifted Rust is built in. |
 | `../thesting-web/` | The player's runtime module for the browser. |

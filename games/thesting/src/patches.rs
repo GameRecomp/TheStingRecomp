@@ -30,6 +30,8 @@ use rc_runtime::Cpu;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 
+#[path = "action_menu.rs"]
+mod action_menu;
 #[path = "information.rs"]
 mod information;
 #[path = "language_slider.rs"]
@@ -201,6 +203,10 @@ struct Build {
     /// The game's sprite blit onto the screen, cut to the screen (its pointer, the bar's
     /// pictures): cdecl `(surface, x, y, source x, source y, width, height)`.
     sprite: u32,
+    /// Draws the action menu while the mouse button is held on something, and tells which action
+    /// the mouse is at; the globals with the mouse's place (x, then y).
+    action_menu: u32,
+    action_mouse: u32,
     /// The global with the surface it draws onto (the screen's back buffer).
     screen: u32,
     /// The global with the table of the world's objects, by their numbers; how many there are
@@ -234,6 +240,8 @@ const BUILDS: [Build; 5] = [
         make_slider: 0x430260,
         move_slider: 0x4469a0,
         sprite: 0x49f010,
+        action_menu: 0x482db0,
+        action_mouse: 0x578bb8,
         loading: 0x48d920,
         loading_start: 0x579418,
         loading_drawn: 0x579a64,
@@ -255,6 +263,8 @@ const BUILDS: [Build; 5] = [
         make_slider: 0x430b80,
         move_slider: 0x447ce0,
         sprite: 0x4a2f20,
+        action_menu: 0x4863f0,
+        action_mouse: 0x57e370,
         loading: 0x491480,
         loading_start: 0x57ebe8,
         loading_drawn: 0x57f260,
@@ -276,6 +286,8 @@ const BUILDS: [Build; 5] = [
         make_slider: 0x430b50,
         move_slider: 0x447cb0,
         sprite: 0x4a2e80,
+        action_menu: 0x486390,
+        action_mouse: 0x57e370,
         loading: 0x491420,
         loading_start: 0x57ebe8,
         loading_drawn: 0x57f260,
@@ -297,6 +309,8 @@ const BUILDS: [Build; 5] = [
         make_slider: 0x430c00,
         move_slider: 0x447ce0,
         sprite: 0x4a2f60,
+        action_menu: 0x486480,
+        action_mouse: 0x57e220,
         loading: 0x491510,
         loading_start: 0x57ea98,
         loading_drawn: 0x57f110,
@@ -318,6 +332,8 @@ const BUILDS: [Build; 5] = [
         make_slider: 0x430c00,
         move_slider: 0x447ce0,
         sprite: 0x4a2fb0,
+        action_menu: 0x486480,
+        action_mouse: 0x57e380,
         loading: 0x491510,
         loading_start: 0x57ebf8,
         loading_drawn: 0x57f270,
@@ -1167,9 +1183,10 @@ fn sprite(c: &mut Cpu) {
     let (m, b) = (c.mem(), build());
     let dst = m.ld32(b.screen);
     let a: [i32; 7] = std::array::from_fn(|i| c.arg(i as u32) as i32);
-    if pointer(m, &a) {
+    if action_menu::piece(&a) || pointer(m, &a) {
         return ret_cdecl(c, 0);
     }
+    action_menu::under_pointer(&a, rc_hle::user32::cursor());
     let src = a[0] as u32;
     let ox = rc_hle::ddraw::margin_of(m, dst) as i32;
     let sizes = rc_hle::ddraw::surface_of(m, src).zip(rc_hle::ddraw::surface_of(m, dst));
@@ -1285,6 +1302,8 @@ pub fn register(exe: &[u8]) {
     hook(w.make_box, make_box);
     hook(w.make_slider, make_slider);
     hook(w.sprite, sprite);
+    hook(w.action_menu, action_menu::draw);
+    rc_hle::ddraw::set_overlay_fn(action_menu::over);
     hook(w.loading, loading);
 }
 

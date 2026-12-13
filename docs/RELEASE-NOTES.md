@@ -41,6 +41,9 @@ On the game's own options pages, in its seven languages:
 readable names, the picture as a PNG in base64; in a plan who does what when, with which tool. Files of the original
 (`.gam`, `.pln`) are read as before; saved again, the JSON takes their place.
 
+**The action menu** (talk, use, look, while the mouse button is held on something) is at least twice as large, and grows
+with the screen; the original's is 122 pixels wide in every resolution.
+
 Also: a hardware cursor, smoothed and as large as it should be, the window kept as it was left (size, maximized, full
 screen), a click ends a video, and figures have their shadows at their feet, not all over the street.
 
