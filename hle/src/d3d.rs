@@ -116,8 +116,8 @@ struct Device {
     state: State,
     /// The state the last draw saw, shared by the draws until it changes.
     snapshot: Option<Arc<State>>,
-    /// While a state block is recorded: the state before it began.
-    recording: Option<State>,
+    /// While a state block is recorded: the state before it began, and the lights that were on.
+    recording: Option<(State, Option<Lights>)>,
     /// The lights that are on, for the draws' snapshots (`None`: to be found again after a
     /// light changed). A game may set lights at ever new indices (The Sting: thousands), all
     /// kept for `GetLight`; a draw needs the few that are on.
@@ -162,7 +162,9 @@ impl StateBlock {
         b.projection = (before.projection != after.projection).then_some(after.projection);
         b.viewport = (before.viewport != after.viewport).then_some(after.viewport);
         b.material = (before.material != after.material).then_some(after.material);
-        for (k, v) in after.lights.iter() {
+        // The same map while none was set: there may be thousands.
+        let lights = (!Arc::ptr_eq(&before.lights, &after.lights)).then_some(&after.lights);
+        for (k, v) in lights.into_iter().flat_map(|l| l.iter()) {
             if before.lights.get(k) != Some(v) {
                 b.lights.insert(*k, *v);
             }
@@ -345,7 +347,7 @@ fn dev_ComputeSphereVisibility(c: &mut Cpu) {
 }
 
 fn dev_BeginStateBlock(c: &mut Cpu) {
-    with_dev(c, |d| d.recording = Some(d.state.clone()));
+    with_dev(c, |d| d.recording = Some((d.state.clone(), d.lit.clone())));
     ret_stdcall(c, S_OK, 1);
 }
 
@@ -354,10 +356,10 @@ fn dev_BeginStateBlock(c: &mut Cpu) {
 fn dev_EndStateBlock(c: &mut Cpu) {
     let out = c.arg(1);
     let b = with_dev(c, |d| {
-        let before = d.recording.take()?;
+        let (before, lit) = d.recording.take()?;
         let b = StateBlock::diff(&before, &d.state);
         d.state = before;
-        d.lit = None;
+        d.lit = lit;
         Some(b)
     })
     .flatten()
@@ -372,7 +374,9 @@ fn dev_ApplyStateBlock(c: &mut Cpu) {
     if let Some(b) = b {
         with_dev(c, |d| {
             b.apply(&mut d.state);
-            d.lit = None;
+            for i in b.lights.keys() {
+                light_changed(d, *i);
+            }
         });
     }
     ret_stdcall(c, S_OK, 2);
@@ -460,6 +464,17 @@ mod batch {
     use std::sync::Mutex;
 
     static BATCH: Mutex<(u32, Vec<Command>)> = Mutex::new((0, Vec::new()));
+    /// The last batch's memory for the next (a thousand draws and more).
+    static SPARE: Mutex<Vec<Command>> = Mutex::new(Vec::new());
+
+    /// A batch drawn: its memory kept, the larger one of two.
+    fn spare(mut commands: Vec<Command>) {
+        commands.clear();
+        let mut s = SPARE.lock().expect("spare");
+        if commands.capacity() > s.capacity() {
+            *s = commands;
+        }
+    }
     static RENDERER: Mutex<Option<Option<Renderer>>> = Mutex::new(None);
 
     /// Whether a GPU renders (created on first use).
@@ -498,8 +513,7 @@ mod batch {
                 // Only depth clears: they wait for the next draw.
                 return;
             }
-            // The next batch is about as long.
-            let next = Vec::with_capacity(b.1.len());
+            let next = std::mem::take(&mut *SPARE.lock().expect("spare"));
             (b.0, std::mem::replace(&mut b.1, next))
         };
         let Some(info) = crate::ddraw::info(m, target) else {
@@ -509,6 +523,7 @@ mod batch {
         let (w, h) = super::shadow::render_size(&info);
         if resident_on() {
             draw_resident(m, target, &info, (w, h), &commands);
+            spare(commands);
             return;
         }
         let mut r = RENDERER.lock().expect("renderer");
