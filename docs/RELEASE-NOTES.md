@@ -45,7 +45,8 @@ readable names, the picture as a PNG in base64; in a plan who does what when, wi
 with the screen; the original's is 122 pixels wide in every resolution.
 
 Also: a hardware cursor, smoothed and as large as it should be, the window kept as it was left (size, maximized, full
-screen), a click ends a video, and figures have their shadows at their feet, not all over the street.
+screen), a click ends a video, and figures have their shadows at their feet, not all over the street,
+and the ground no longer disappears at some camera angles.
 
 ### Known issues
 

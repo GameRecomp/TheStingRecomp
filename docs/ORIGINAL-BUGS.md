@@ -26,6 +26,7 @@ were found.
 | 12 | Start program | Twice its size with Windows' large fonts | **Yes**, the readme says so | the start program is not used |
 | [13](#13-loading-that-never-ends) | Loading | Found here: never ends where drawing a picture takes over a tenth of a second | **Yes**, reproduced (a desktop slowed down) | **fixed** |
 | [14](#14-shadows-all-over-the-street) | City | Found here: the street gets darker and lighter while one stands still, figures have no shadow at their feet | **Yes**, on graphics cards with hardware transform and lighting only; from the code, and seen | **fixed** |
+| [15](#15-the-ground-disappears) | City, burglaries | Reported here: a large surface of one colour at some camera angles | **Yes**, reproduced, from the code | **fixed** |
 
 ## Bugs
 
@@ -84,13 +85,36 @@ card, so if they have the bug, it is gone there too. In the code (V1.0d): a figu
 the vertex buffers `0x490cc0` and `0x4c2cb0`; the fix is `d3d::set_transform_light`, called in
 `games/thesting/src/patches.rs`.
 
+### 15. The ground disappears
+
+*Reported here: when planning the first burglary, without moving, turning the camera shows a huge surface of one colour
+without a texture.* It is no surface: the ground is missing, and what shows is the colour behind it, blue while planning.
+
+**A bug, reproduced** at the start of the filling station's burglary, the camera turned and looking down steeply. The
+game asks Direct3D which parts of the world are in sight, and tells it a sphere around each part and each group of
+parts. For every part it works out two radii when the world is loaded: half the diagonal of its box, which is right, and
+half its longest side, which is too small by up to the root of three. It asks with the second. A flat square of
+ground 2 by 2 large gets a radius of 1.0 where its corners are 1.41 away. The groups' are as small: the one of that place
+has 4.1, and its parts reach 5.6. So when a group's sphere has just left the picture, all in it is left out,
+though some of it is still in plain sight. Mostly that is a corner at the edge; looking down it is the ground one stands on.
+
+| One turn of the camera, looking down | Original | Here |
+| --- | --- | --- |
+| Pictures without the ground (two tilts) | 2 of 51, 2 of 26 | none |
+| The blue surface in them | 42 to 47 % of the picture | - |
+
+**Fixed here**: each sphere is taken larger by the root of three, which is enough for a box of any shape. The frame rate is
+the same. Looked at in the German release only; the others get the same. In the code (V1.0d): the two radii at
+`0x4c3142` (the diagonal) and `0x4c32b2` (the longest side), the question at `0x4b9dad`; the fix is
+`d3d::set_sphere_scale`, called in `games/thesting/src/patches.rs`.
+
 ## Sources
 
 - The readme files on the CDs (4, 11, 12).
 - Players' comments at [My Abandonware](https://www.myabandonware.com/game/the-sting-bam) (2, 7, 8, 9, 10), 2019 to 2026.
 - [PCGamingWiki](https://www.pcgamingwiki.com/wiki/The_Sting!) (1).
 - A player's wish at [GOG](https://www.gog.com/dreamlist/game/the-sting) speaks of "MANY bugs" without naming one.
-- This project's runs and the code (1, 3, 5, 6, 13, 14; [RESEARCH.md](RESEARCH.md)).
+- This project's runs and the code (1, 3, 5, 6, 13, 14, 15; [RESEARCH.md](RESEARCH.md)).
 
 ## To look at when playing through
 

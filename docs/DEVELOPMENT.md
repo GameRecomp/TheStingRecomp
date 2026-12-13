@@ -117,6 +117,10 @@ RC_HEADLESS=1 RC_USER_DIR=target/try RC_RENDER_OUTPUT=1280x720 RC_FRAMES=2000 RC
   openbox and events through XTest. Without a window manager full screen gets the wrong size.
 - After a run look for `panicked` in its output: the exit code can be 0 all the same.
 
+To the first burglary (German, a saved game in the hotel room, 960x720): the desk with the green screen is used by
+holding the left button on it until three signs appear and letting go on the hand; its menu plans and starts. A saved
+game's `burglaries_done` emptied with `stsave` makes a burglary possible again.
+
 ### Measuring
 
 Add `RC_TRACE=fps,profile RC_PROFILE=target/p.csv` to the run above and average the columns over the frames in the

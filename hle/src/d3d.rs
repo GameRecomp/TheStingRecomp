@@ -18,7 +18,7 @@ use rc_runtime::imports::ret_stdcall;
 use rc_runtime::mem::Mem;
 use rc_runtime::vm;
 use std::collections::BTreeMap;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 
 const D3DERR_INVALIDCALL: u32 = 0x8876_086c;
@@ -350,9 +350,20 @@ pub(crate) fn sphere_visibility(m: &Matrix, (x, y, z): (f32, f32, f32), r: f32) 
     flags
 }
 
+/// How much larger than told the spheres asked about are taken (`set_sphere_scale`), as an `f32`'s
+/// bits.
+static SPHERE_SCALE: AtomicU32 = AtomicU32::new(1f32.to_bits());
+
+/// For a game whose spheres are too small for what they hold, so that things go missing at the
+/// picture's edge: each is taken `scale` times as large. Called before the game runs.
+pub fn set_sphere_scale(scale: f32) {
+    SPHERE_SCALE.store(scale.to_bits(), Ordering::Relaxed);
+}
+
 /// `ComputeSphereVisibility(this, centres, radii, n, flags, results)`.
 fn dev_ComputeSphereVisibility(c: &mut Cpu) {
     let m = c.mem();
+    let scale = f32::from_bits(SPHERE_SCALE.load(Ordering::Relaxed));
     let (centres, radii, n, out) = (c.arg(1), c.arg(2), c.arg(3), c.arg(5));
     let wvp = with_dev(c, |d| {
         let mut wvp = multiply(
@@ -374,7 +385,7 @@ fn dev_ComputeSphereVisibility(c: &mut Cpu) {
     for i in 0..n {
         let p = centres + 12 * i;
         let centre = (read_f32(m, p), read_f32(m, p + 4), read_f32(m, p + 8));
-        let r = read_f32(m, radii + 4 * i);
+        let r = read_f32(m, radii + 4 * i) * scale;
         let v = sphere_visibility(&wvp, centre, r);
         if rc_runtime::host::env("RC_TRACE").is_some_and(|t| t.contains("d3d")) {
             rc_runtime::log!("[d3d] sphere {centre:?} r {r} = {v:#x}, wvp {wvp:?}");

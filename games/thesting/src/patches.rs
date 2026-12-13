@@ -1287,6 +1287,9 @@ pub fn register(exe: &[u8]) {
     // With such a card the original draws the figures' shadows all over the street
     // (docs/ORIGINAL-BUGS.md, 14).
     rc_hle::d3d::set_transform_light(false);
+    // Half a box's longest side is what the original takes for its sphere's radius; half its
+    // diagonal is at most the root of three times that (15).
+    rc_hle::d3d::set_sphere_scale(3f32.sqrt());
     rc_platform::cursor::made_for(480);
     rc_platform::cursor::set_finish(smooth_pointer);
     rc_hle::set_pad_keys(&PAD_KEYS);
