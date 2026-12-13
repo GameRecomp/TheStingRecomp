@@ -64,15 +64,6 @@ fn read_json(p: &Path) -> Result<File, String> {
     Ok(file)
 }
 
-/// The code page of the release's texts.
-fn code_page() -> u16 {
-    match crate::patches::this_language() {
-        "pl" | "hu" => 1250,
-        "ru" => 1251,
-        _ => 1252,
-    }
-}
-
 impl vfs::Keeper for Saves {
     fn keeps(&self, path: &str) -> bool {
         let Some((folder, name)) = path.rsplit_once('\\') else {
@@ -167,7 +158,7 @@ fn write(path: &str, data: &[u8]) -> Result<(), String> {
             return Err(format!("{why}; kept in the original's form"));
         }
     };
-    let page = code_page();
+    let page = crate::patches::code_page(crate::patches::this_language());
     let name = |n: u32| Some(charset::decode(&crate::patches::object_name(n)?, page));
     let text = file.export(page, &name);
     put(&target, text.as_bytes())?;

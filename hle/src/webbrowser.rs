@@ -1219,7 +1219,7 @@ const BASE_PX: f32 = 13.0;
 const FACE: &[u8] = include_bytes!("../../assets/fonts/DejaVuSans.ttf");
 const FACE_BOLD: &[u8] = include_bytes!("../../assets/fonts/DejaVuSans-Bold.ttf");
 
-fn font(bold: bool) -> ab_glyph::FontRef<'static> {
+pub(crate) fn font(bold: bool) -> ab_glyph::FontRef<'static> {
     ab_glyph::FontRef::try_from_slice(if bold { FACE_BOLD } else { FACE }).expect("font")
 }
 

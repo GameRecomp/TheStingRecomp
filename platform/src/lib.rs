@@ -223,6 +223,16 @@ pub mod touch {
         (sector.rem_euclid(8) + 1) as u8
     }
 
+    /// Whether something drawn over the game takes a finger (which, its phase, where).
+    pub type Catch = fn(u64, Phase, f32, f32) -> bool;
+
+    static CATCH: std::sync::OnceLock<Catch> = std::sync::OnceLock::new();
+
+    /// What is asked first about each finger (a keyboard on the screen).
+    pub fn set_catch(f: Catch) {
+        let _ = CATCH.set(f);
+    }
+
     /// A finger on the touch screen, at `(x, y)` of the game's screen (`width` wide, margins
     /// included). While the buttons are shown (the game is played): a finger put down on a
     /// button holds it, on the left half the directional pad (it appears where the finger is put
@@ -231,6 +241,9 @@ pub mod touch {
     /// the finger; the others are the mouse's (the menus). A game that has the fingers make
     /// gestures (`gestures::set`) has them all there.
     pub fn finger(id: u64, phase: Phase, x: f32, y: f32, width: f32) -> bool {
+        if CATCH.get().is_some_and(|f| f(id, phase, x, y)) {
+            return true;
+        }
         if crate::gestures::on() {
             crate::gestures::finger(id, phase, x, y);
             return true;

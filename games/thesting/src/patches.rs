@@ -38,6 +38,8 @@ mod fingers;
 mod information;
 #[path = "language_slider.rs"]
 mod language_slider;
+#[path = "typing.rs"]
+mod typing;
 
 /// Our section of the settings (`config.json` in the user directory, `rc_hle::config`; the game's
 /// own settings are its section `registry`): `renderer` ("auto" or "opengl", the window's
@@ -214,6 +216,8 @@ struct Build {
     /// open.
     interface: u32,
     windows: [u32; 2],
+    /// The byte that is not 0 while the game asks for a text (a saved game's, a plan's name).
+    typing: u32,
     /// The global with the surface it draws onto (the screen's back buffer).
     screen: u32,
     /// The global with the table of the world's objects, by their numbers; how many there are
@@ -251,6 +255,7 @@ const BUILDS: [Build; 5] = [
         action_mouse: 0x578bb8,
         interface: 0x5793b0,
         windows: [0x579a40, 0x576ec8],
+        typing: 0x576ece,
         loading: 0x48d920,
         loading_start: 0x579418,
         loading_drawn: 0x579a64,
@@ -276,6 +281,7 @@ const BUILDS: [Build; 5] = [
         action_mouse: 0x57e370,
         interface: 0x57eb80,
         windows: [0x57f234, 0x57c664],
+        typing: 0x57c66b,
         loading: 0x491480,
         loading_start: 0x57ebe8,
         loading_drawn: 0x57f260,
@@ -301,6 +307,7 @@ const BUILDS: [Build; 5] = [
         action_mouse: 0x57e370,
         interface: 0x57eb80,
         windows: [0x57f234, 0x57c664],
+        typing: 0x57c66b,
         loading: 0x491420,
         loading_start: 0x57ebe8,
         loading_drawn: 0x57f260,
@@ -326,6 +333,7 @@ const BUILDS: [Build; 5] = [
         action_mouse: 0x57e220,
         interface: 0x57ea30,
         windows: [0x57f0e4, 0x57c514],
+        typing: 0x57c51b,
         loading: 0x491510,
         loading_start: 0x57ea98,
         loading_drawn: 0x57f110,
@@ -351,6 +359,7 @@ const BUILDS: [Build; 5] = [
         action_mouse: 0x57e380,
         interface: 0x57eb90,
         windows: [0x57f244, 0x57c674],
+        typing: 0x57c67b,
         loading: 0x491510,
         loading_start: 0x57ebf8,
         loading_drawn: 0x57f270,
@@ -556,6 +565,15 @@ fn language() -> String {
     let dir = rc_runtime::vfs::get().game_dir;
     let v = rc_runtime::host::read_to_string(&dir.join("recomp-variant.txt")).unwrap_or_default();
     v.trim().rsplit('-').next().unwrap_or("en").to_string()
+}
+
+/// The code page of a release's texts.
+pub fn code_page(language: &str) -> u16 {
+    match language {
+        "pl" | "hu" => 1250,
+        "ru" => 1251,
+        _ => 1252,
+    }
 }
 
 pub fn this_language() -> &'static str {
@@ -1300,6 +1318,8 @@ fn over_frame(
 ) {
     fingers::scene(m);
     action_menu::over(m, list, w, h, scale);
+    typing::update(m);
+    rc_hle::screen_keyboard::over(list, scale);
 }
 
 /// Installs the hooks for the executable `exe`. Called once before the game's entry point runs.

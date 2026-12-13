@@ -134,6 +134,8 @@ German `Clou2.exe` V1.0d (the plain 2.x builds alike):
   is found either while `0x579a40` or `0x576ec8` is not 0 (a window). The options menu's first page is the only one
   Escape does not leave. The mouse's button held drags things in the planning menu, the wheel takes steps of any size
   (120 make the world 8 % larger).
+- **Texts are asked for** in one window only (opened by `0x46fa60`, the byte `0x576ece` while it is there), for two
+  things: the name of a saved game and of a plan. It takes letters as WM_CHAR, in the release's code page.
 - **The action menu** (German: `0x482db0`): 122 × 60 pixels in every resolution, at the object, at least 60 and 30 pixels
   from the screen's edges. Eleven pictures while it opens, 50 ms each, then three pieces of one of twenty side by side (45,
   32 and 45 columns), the one chosen moving. An action is chosen while the mouse is within 20 pixels of its middle: 22,30

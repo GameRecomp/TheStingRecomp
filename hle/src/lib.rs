@@ -50,6 +50,7 @@ pub mod msvcrt_io;
 pub mod ole;
 pub mod profile;
 pub mod raster;
+pub mod screen_keyboard;
 pub mod shell;
 pub mod small;
 mod table;
@@ -227,6 +228,7 @@ fn on_input(i: rc_platform::Input) {
 /// Register every HLE module with the runtime's import table.
 pub fn register_all() {
     rc_platform::set_input_sink(on_input);
+    rc_platform::touch::set_catch(screen_keyboard::finger);
     rc_platform::audio::set_mixer(mixer::mix);
     kernel32::register();
     kernel32_mfc::register();

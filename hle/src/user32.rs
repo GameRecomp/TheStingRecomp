@@ -230,6 +230,11 @@ pub fn post_input(m: Msg) {
                 .find(|&h| h != 0)
                 .unwrap_or(0);
         }
+        // A letter from a keyboard on the screen goes where the keys go.
+        WM_CHAR => {
+            let to = [s.focus, s.active, main];
+            m.hwnd = to.into_iter().find(|&h| h != 0).unwrap_or(0);
+        }
         _ => {
             if m.msg == WM_MOUSEMOVE {
                 s.cursor = (

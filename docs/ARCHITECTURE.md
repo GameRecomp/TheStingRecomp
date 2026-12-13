@@ -87,6 +87,7 @@ implementation: one, `d3dxof!DirectXFileCreate` (no run has reached it).
 | `dinput` | DirectInput keyboard and mouse |
 | `dsound`, `mixer`, `winmm`, `mci` | sound buffers; the mixer behind all sound; timers, mmio, the mixer API; the CD's audio tracks |
 | `amstream` | DirectShow's multimedia streams: the videos, decoded by `rc-mpeg` |
+| `screen_keyboard` | A keyboard on the screen for fingers, drawn over the frame; its letters are the window's messages |
 | `ole`, `webbrowser`, `com` | COM; the WebBrowser control of the 2.x tutorial; COM objects in guest memory |
 | `mfcdelay`, `shell`, `small`, `dmusic`, `codepage` | MFC's late-loaded functions; shell32 and shlwapi; small modules (the gamma ramp, ole32); the DirectX version check's DirectMusic; Windows-1252 |
 | `profile` | the frame profiler (`RC_TRACE=profile`) |
@@ -128,6 +129,7 @@ Nothing above it names Bevy or wgpu types.
 | `src/patches.rs` | Hooks and points at guest addresses (per build, listed in `game.toml`): our switches on the video page, the resolutions, the pointer as a hardware cursor; the defaults of the game's settings. |
 | `src/action_menu.rs` | The action menu, larger: the mouse as the game's small one has to see it, its pictures as one over the frame. |
 | `src/fingers.rs` | What fingers find on the screen, for `rc_platform::gestures`: the interface's rectangles (the game's own list), whether a menu is open, CASH as the menu's button. |
+| `src/typing.rs` | The keyboard on the screen while the game asks for a name and fingers are used: each release's letters. |
 | `src/saves.rs` | The saved games and plans as JSON: `vfs::Keeper` for `Savegame\game*.gam` and the `plan*.pln`, so the game reads, lists and writes its own form. |
 | `lifted/` | The 64 shard crates the lifted Rust is built in. |
 | `../thesting-web/` | The player's runtime module for the browser. |
