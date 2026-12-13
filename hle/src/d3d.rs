@@ -116,12 +116,49 @@ struct Device {
     state: State,
     /// The state the last draw saw, shared by the draws until it changes.
     snapshot: Option<Arc<State>>,
-    /// While a state block is recorded: the state before it began, and the lights that were on.
-    recording: Option<(State, Option<Lights>)>,
+    /// While a state block is recorded.
+    recording: Option<Recording>,
     /// The lights that are on, for the draws' snapshots (`None`: to be found again after a
     /// light changed). A game may set lights at ever new indices (The Sting: thousands), all
     /// kept for `GetLight`; a draw needs the few that are on.
     lit: Option<Lights>,
+}
+
+/// A state block being recorded: the state before it began and the lights that were on, and the
+/// render and stage states, textures and material set since, those too that were so before: applied later,
+/// when something else holds, the block sets them.
+struct Recording {
+    before: State,
+    lit: Option<Lights>,
+    set: StateBlock,
+}
+
+impl Recording {
+    /// The block, `after` the state at its end.
+    fn end(&mut self, after: &State) -> StateBlock {
+        let mut b = StateBlock::diff(&self.before, after);
+        b.render.append(&mut self.set.render);
+        for (all, set) in b.stages.iter_mut().zip(&mut self.set.stages) {
+            all.append(set);
+        }
+        b.textures.append(&mut self.set.textures);
+        b.material = self.set.material.or(b.material);
+        b
+    }
+}
+
+/// `D3DTSS_ADDRESS`, and the two states it stands for: `ADDRESSU` and `ADDRESSV`.
+const TSS_ADDRESS: [u32; 3] = [12, 13, 14];
+
+/// The stage states that setting `k` sets: itself, and with `D3DTSS_ADDRESS` both directions'.
+/// (The Sting has the figures' shadows clamped by it: wrapped, each lay all over the street.)
+fn stage_states(k: u32) -> impl Iterator<Item = u32> {
+    let both = if k == TSS_ADDRESS[0] {
+        &TSS_ADDRESS[1..]
+    } else {
+        &[]
+    };
+    std::iter::once(k).chain(both.iter().copied())
 }
 
 /// A state block: the parts of the state it holds, with their values.
@@ -347,7 +384,13 @@ fn dev_ComputeSphereVisibility(c: &mut Cpu) {
 }
 
 fn dev_BeginStateBlock(c: &mut Cpu) {
-    with_dev(c, |d| d.recording = Some((d.state.clone(), d.lit.clone())));
+    with_dev(c, |d| {
+        d.recording = Some(Recording {
+            before: d.state.clone(),
+            lit: d.lit.clone(),
+            set: StateBlock::default(),
+        });
+    });
     ret_stdcall(c, S_OK, 1);
 }
 
@@ -356,10 +399,10 @@ fn dev_BeginStateBlock(c: &mut Cpu) {
 fn dev_EndStateBlock(c: &mut Cpu) {
     let out = c.arg(1);
     let b = with_dev(c, |d| {
-        let (before, lit) = d.recording.take()?;
-        let b = StateBlock::diff(&before, &d.state);
-        d.state = before;
-        d.lit = lit;
+        let mut r = d.recording.take()?;
+        let b = r.end(&d.state);
+        d.state = r.before;
+        d.lit = r.lit;
         Some(b)
     })
     .flatten()
@@ -1455,11 +1498,14 @@ fn with_dev<R>(c: &Cpu, f: impl FnOnce(&mut Device) -> R) -> Option<R> {
 }
 
 /// Set one of the states a game sets over and over: the snapshot stays when `f` says that
-/// nothing changed.
-fn set_state(c: &Cpu, f: impl FnOnce(&mut State) -> bool) {
+/// nothing changed. `note` has it in the state block being recorded.
+fn set_state(c: &Cpu, note: impl FnOnce(&mut StateBlock), f: impl FnOnce(&mut State) -> bool) {
     let id = com::id_of(c.mem(), c.arg(0));
     let mut s = g();
     if let Some(d) = s.devices.get_mut(&id) {
+        if let Some(r) = &mut d.recording {
+            note(&mut r.set);
+        }
         if f(&mut d.state) {
             d.snapshot = None;
         }
@@ -2059,7 +2105,11 @@ fn dev_SetMaterial(c: &mut Cpu) {
     for (i, v) in x.iter_mut().enumerate() {
         *v = read_f32(m, p + 4 * i as u32);
     }
-    set_state(c, |s| std::mem::replace(&mut s.material, x) != x);
+    set_state(
+        c,
+        |b| b.material = Some(x),
+        |s| std::mem::replace(&mut s.material, x) != x,
+    );
     ret_stdcall(c, S_OK, 2);
 }
 
@@ -2135,7 +2185,13 @@ fn dev_GetLightEnable(c: &mut Cpu) {
 
 fn dev_SetRenderState(c: &mut Cpu) {
     let (k, v) = (c.arg(1), c.arg(2));
-    set_state(c, |s| s.render.insert(k, v));
+    set_state(
+        c,
+        |b| {
+            b.render.insert(k, v);
+        },
+        |s| s.render.insert(k, v),
+    );
     ret_stdcall(c, S_OK, 3);
 }
 
@@ -2151,9 +2207,24 @@ fn dev_GetRenderState(c: &mut Cpu) {
 
 fn dev_SetTextureStageState(c: &mut Cpu) {
     let (stage, k, v) = (c.arg(1) as usize, c.arg(2), c.arg(3));
-    set_state(c, |s| {
-        s.stages.get_mut(stage).is_some_and(|s| s.insert(k, v))
-    });
+    set_state(
+        c,
+        |b| {
+            if let Some(s) = b.stages.get_mut(stage) {
+                s.extend(stage_states(k).map(|k| (k, v)));
+            }
+        },
+        |s| {
+            let set = |s: &mut StageStates| {
+                let mut changed = false;
+                for k in stage_states(k) {
+                    changed |= s.insert(k, v);
+                }
+                changed
+            };
+            s.stages.get_mut(stage).is_some_and(set)
+        },
+    );
     ret_stdcall(c, S_OK, 4);
 }
 
@@ -2176,7 +2247,12 @@ fn dev_SetTexture(c: &mut Cpu) {
         0
     };
     let new = (tex != 0).then_some((tex, version));
-    set_state(c, |s| {
+    let note = |b: &mut StateBlock| {
+        if stage < b.stages.len() {
+            b.textures.insert(stage, new);
+        }
+    };
+    set_state(c, note, |s| {
         let old = s.textures.get_mut(stage).map(|t| std::mem::replace(t, new));
         old.is_some_and(|old| old != new)
     });
@@ -2463,6 +2539,31 @@ mod tests {
             sphere_visibility(&proj, (200.0, 0.0, 50.0), 1.0) & 0x2002,
             0x2002
         );
+    }
+
+    #[test]
+    fn address_sets_both_directions() {
+        assert_eq!(stage_states(12).collect::<Vec<_>>(), [12, 13, 14]);
+        assert_eq!(stage_states(13).collect::<Vec<_>>(), [13]);
+    }
+
+    #[test]
+    fn a_recorded_block_sets_what_was_so_before_too() {
+        // Wrapped before, and the block says so once more; clamped when it is applied.
+        let mut before = State::default();
+        before.stages[0].insert(13, 1);
+        let after = before.clone();
+        let mut r = Recording {
+            before,
+            lit: None,
+            set: StateBlock::default(),
+        };
+        r.set.stages[0].insert(13, 1);
+        let b = r.end(&after);
+        let mut now = State::default();
+        now.stages[0].insert(13, 3);
+        b.apply(&mut now);
+        assert_eq!(now.stages[0].get(13), Some(1));
     }
 
     #[test]
