@@ -15,6 +15,8 @@
 //! into them, the interface and videos stay 4:3 (docs/PLAN.md, decision log). The game cuts its
 //! pointer to the 4:3 screen: on a margin it is drawn there by us.
 //!
+//! The menu's information page is in `information.rs`.
+//!
 //! With a window (or a page) the pointer is a hardware cursor instead (`pointer`): the game's
 //! picture of it becomes the system's mouse cursor, and the game's blit of it is left out.
 
@@ -26,6 +28,9 @@ use rc_runtime::mem::Mem;
 use rc_runtime::Cpu;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
+
+#[path = "information.rs"]
+mod information;
 
 /// Our section of the settings (`config.json` in the user directory, `rc_hle::config`; the game's
 /// own settings are its section `registry`): `renderer` ("auto" or "opengl", the window's
@@ -161,6 +166,7 @@ pub fn open_settings(dir: &std::path::Path) {
 struct Build {
     /// The executable's link time (its PE header's), which tells the builds apart.
     stamp: u32,
+    version: &'static str,
     /// The menu's frame (a virtual function, `this` in ecx): loads and applies the pages.
     frame: u32,
     /// Where the page's builder has the first switch's text (eax) and makes its line.
@@ -187,11 +193,15 @@ struct Build {
     screen: u32,
 }
 
+/// How far into the frame the menu has found out what was clicked (the same in every build).
+const CLICK_AT: u32 = 0x9c;
+
 /// The builds (docs/TARGETS.md): German V1.0d, French V2.0j (also English and Spanish),
 /// Hungarian V2.0h, Polish V2.0f, Russian.
 const BUILDS: [Build; 5] = [
     Build {
         stamp: 0x3ab4_afc2,
+        version: "V1.0d",
         frame: 0x44e440,
         label: 0x44cae8,
         load_done: 0x44e77b,
@@ -208,6 +218,7 @@ const BUILDS: [Build; 5] = [
     },
     Build {
         stamp: 0x3b86_76b4,
+        version: "V2.0j",
         frame: 0x44f820,
         label: 0x44ded1,
         load_done: 0x44fba8,
@@ -224,6 +235,7 @@ const BUILDS: [Build; 5] = [
     },
     Build {
         stamp: 0x3b9e_23e8,
+        version: "V2.0h",
         frame: 0x44f7f0,
         label: 0x44dea1,
         load_done: 0x44fb78,
@@ -240,6 +252,7 @@ const BUILDS: [Build; 5] = [
     },
     Build {
         stamp: 0x3b5c_4e60,
+        version: "V2.0f",
         frame: 0x44f8a0,
         label: 0x44df51,
         load_done: 0x44fc28,
@@ -256,6 +269,7 @@ const BUILDS: [Build; 5] = [
     },
     Build {
         stamp: 0x3b6e_87b3,
+        version: "V2.0k",
         frame: 0x44f8a0,
         label: 0x44df51,
         load_done: 0x44fc28,
@@ -678,6 +692,11 @@ const SLIDER_LINES: [(u32, &[u32]); 3] = [(0x28, &[0x24]), (0x1c, &[0x18, 0x14])
 /// text (more than these: another page's).
 static MADE: AtomicU32 = AtomicU32::new(u32::MAX);
 
+/// A box's upper and lower edge in the line at `y`, as the game has them.
+fn box_y(y: f32) -> [f32; 2] {
+    [y + 0.005, y + 0.08]
+}
+
 /// Gives the element a menu function makes next the edges `top` and `bottom` (its first two
 /// arguments are its corners).
 fn set_edges(c: &Cpu, top: f32, bottom: f32) {
@@ -725,13 +744,23 @@ fn make_box(c: &mut Cpu) {
     if switch < b.lines.len() {
         MADE.store(n as u32 + 1, Ordering::Relaxed);
         let y = row_y(SWITCH_ROWS + switch);
-        set_edges(c, y + 0.005, y + 0.08);
+        let [top, bottom] = box_y(y);
+        set_edges(c, top, bottom);
         if let Some(e) = element(m, this, b.lines[switch]) {
             m.st32(e + 0x5c, y.to_bits());
         }
     }
     call_original(c, b.make_box);
 }
+
+/// Where a menu's element makes its text stand at its place.
+const LEFT: u32 = 0;
+const RIGHT: u32 = 1;
+const CENTRED: u32 = 2;
+
+/// Has the menu being built make a line: its text (copied), its place, how it stands there, its
+/// letters' size (1: as the menu's own). Its index.
+type Line<'a> = dyn Fn(&mut Cpu, &[u8], f32, f32, u32, f32) -> u32 + 'a;
 
 /// Calls a member function of the game for the object `this`, all registers as before after it.
 fn call_member(c: &mut Cpu, f: u32, this: u32, args: &[u32]) -> u32 {
@@ -754,12 +783,11 @@ fn add_rows(c: &mut Cpu) {
             m.st32(at + 4 * i as u32, v.to_bits());
         }
     };
-    // Its text (copied), its place, right-aligned (1) or not (0), its letters' sizes.
-    let line = |c: &mut Cpu, text: &[u8], x: f32, y: f32, right: u32| {
+    let line = |c: &mut Cpu, text: &[u8], x: f32, y: f32, stands: u32, size: f32| {
         points([x, y, 0.0, 0.0]);
         let guest = guest_text(m, text);
-        let [big, small, wide] = [0.07f32, 0.05, 0.09].map(f32::to_bits);
-        let args = [guest, at, right, big, wide, small, big];
+        let [big, small, wide] = [0.07f32, 0.05, 0.09].map(|s| (s * size).to_bits());
+        let args = [guest, at, stands, big, wide, small, big];
         let id = call_member(c, b.make_line, this, &args);
         rc_runtime::vm::heap_free(guest);
         id
@@ -767,8 +795,8 @@ fn add_rows(c: &mut Cpu) {
     let rows = std::array::from_fn(|i| {
         let s = &STEPPED[i];
         let (y, level) = (row_y(OUR_ROWS + i), (s.get)());
-        let text = line(c, in_language(s.labels), -0.08, y, 1);
-        let value = line(c, level_name(s, level), 0.38, y, 0);
+        let text = line(c, in_language(s.labels), -0.08, y, RIGHT, 1.0);
+        let value = line(c, level_name(s, level), 0.38, y, LEFT, 1.0);
         points([-0.05, y, 0.35, y + 0.08]);
         // Its corners, the least and the greatest value, how many there are, level (not upright).
         let n = s.values.len() as u32;
@@ -786,6 +814,7 @@ fn add_rows(c: &mut Cpu) {
             level,
         }
     });
+    information::add(c, this, &line);
     rc_runtime::vm::heap_free(at);
     MADE.store(0, Ordering::Relaxed);
     *ROWS.lock().expect("rows") = Some(Rows { menu: this, rows });
@@ -886,6 +915,11 @@ fn name_in_dictionary(m: Mem) -> bool {
         }
     }
     nodes.is_some()
+}
+
+/// The menu found out what was clicked in this frame (`this` in esi).
+fn clicked(c: &mut Cpu) {
+    information::clicked(c.mem(), c.r[ESI]);
 }
 
 /// The page opened: its boxes show our switches, not the game's, and our sliders their settings.
@@ -1067,6 +1101,7 @@ pub fn register(exe: &[u8]) {
     BUILD.get_or_init(|| w);
     hook(w.frame, frame);
     on_point(w.label, label);
+    on_point(w.frame + CLICK_AT, clicked);
     on_point(w.load_done, load_done);
     on_point(w.apply, apply);
     hook(w.make_box, make_box);

@@ -326,7 +326,8 @@ Binary treatment (German; the others in TARGETS):
       (off, on, with where a frame's time goes): two sliders we add to the video page, whose lines
       are all equally far apart now (`frame_limit`, `show_fps`; the page
       seen in all seven releases, the limit and the display tried in German; the limit does nothing in the browser, which paces its frames itself)
-- [ ] The information page: on an options page of ours
+- [x] The information page (the program's version, build and commit, the system, the game's version, the picture's
+      size): an entry of ours on the options menu's main page (`information.rs`; all seven releases)
 - [ ] Gamepad and touch: the game is mouse-driven (point and click), so a pointer on the stick and buttons for the
       accomplices (1–4)
 - [ ] Smooth fonts and textures if they help (the shared scalers)
