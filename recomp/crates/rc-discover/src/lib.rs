@@ -68,26 +68,32 @@ pub fn discover(img: &Image, opts: &Options, name: &str, sha256: &str) -> CodeMa
         }
         deny.extend(suspects);
         let (next, more) = discover_with(img, opts, name, sha256, &deny);
-        if unsettled(&next) < unsettled(&best) {
-            best = next;
+        // A pointer can also be blamed by mistake, when false pointers into the middle of its own
+        // code failed against it (Heroes IV: CRT initialisers). Denied pointers whose targets
+        // ended up as data_ref bytes are allowed again, until none is left: one may hide the next.
+        // In every pass, as beside such a one the pointers denied rightly do not show (The Sting's
+        // German build: two real functions stayed blocked).
+        let mut allowed = deny.clone();
+        let mut map = next;
+        loop {
+            let rescue: Vec<u32> = map
+                .data
+                .iter()
+                .filter(|d| d.kind == "data_ref" && allowed.contains(&d.start.0))
+                .map(|d| d.start.0)
+                .collect();
+            if unsettled(&map) < unsettled(&best) {
+                best = map;
+            }
+            if rescue.is_empty() {
+                break;
+            }
+            for va in &rescue {
+                allowed.remove(va);
+            }
+            map = discover_with(img, opts, name, sha256, &allowed).0;
         }
         suspects = more;
-    }
-    // A pointer can also be blamed by mistake, when false pointers into the middle of its own
-    // code failed against it (Heroes IV: CRT initialisers). Denied pointers whose targets ended
-    // up as data_ref bytes get one more pass with them allowed.
-    let rescue: HashSet<u32> = best
-        .data
-        .iter()
-        .filter(|d| d.kind == "data_ref" && deny.contains(&d.start.0))
-        .map(|d| d.start.0)
-        .collect();
-    if !rescue.is_empty() {
-        let allowed: HashSet<u32> = deny.difference(&rescue).copied().collect();
-        let (next, _) = discover_with(img, opts, name, sha256, &allowed);
-        if unsettled(&next) < unsettled(&best) {
-            best = next;
-        }
     }
     best
 }
