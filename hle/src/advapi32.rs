@@ -77,6 +77,13 @@ fn default(key: &str, name: &str) -> Option<(u32, Vec<u8>)> {
     f.and_then(|f| f(key, &name.to_ascii_uppercase()))
 }
 
+static INSTALL: Mutex<&[(&str, &str, &str)]> = Mutex::new(&[]);
+
+/// Sets what stands in for the installer's entries when the install has none: keys, names and texts.
+pub fn set_install(entries: &'static [(&'static str, &'static str, &'static str)]) {
+    *INSTALL.lock().expect("install") = entries;
+}
+
 /// The user's values before `config.json`: read once, into it.
 const OLD_USER_FILE: &str = "registry.txt";
 const SECTION: &str = "registry";
@@ -133,8 +140,14 @@ fn reg() -> MutexGuard<'static, Option<Registry>> {
         let v = vfs::get();
         if let Some(t) = host::read_to_string(&v.game_dir.join(INSTALL_FILE)) {
             parse_into(&mut r.install, &t, true);
-            r.keys = r.install.clone();
+        } else {
+            for (key, name, text) in *INSTALL.lock().expect("install") {
+                let k = r.install.entry(key.to_ascii_uppercase()).or_default();
+                let data = [text.as_bytes(), b"\0"].concat();
+                k.insert(name.to_ascii_uppercase(), (name.to_string(), 1, data));
+            }
         }
+        r.keys = r.install.clone();
         // The keys every Windows has: MFC opens HKCU's Software before its own below, and
         // without it keeps no setting at all.
         for root in ["HKCU", "HKLM"] {

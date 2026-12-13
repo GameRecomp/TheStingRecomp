@@ -524,6 +524,21 @@ fn default(key: &str, name: &str) -> Option<(u32, Vec<u8>)> {
     Some((1, [text.as_bytes(), b"\0"].concat()))
 }
 
+/// What an installer writes into the registry, for an install without it (the Polish and the Russian
+/// release's are no Wise installers): where the CD is. Without it the game asks for the CD and ends.
+const INSTALL: [(&str, &str, &str); 2] = [
+    (
+        "HKLM\\SOFTWARE\\neoSoftware\\TheSting!",
+        "CdPath",
+        "D:\\Game",
+    ),
+    (
+        "HKLM\\SOFTWARE\\neoSoftware\\DerClou!2",
+        "CdPath",
+        "D:\\Game",
+    ),
+];
+
 // --- The resolution -------------------------------------------------------------------------------
 
 /// What the native resolution is in this run (the game asks for the modes once, at its start),
@@ -1136,6 +1151,7 @@ pub fn register(exe: &[u8]) {
     rc_hle::ddraw::set_wide_copies(true);
     rc_hle::advapi32::set_fixed(fixed);
     rc_hle::advapi32::set_defaults(default);
+    rc_hle::advapi32::set_install(&INSTALL);
     rc_hle::ddraw::set_modes(rc_hle::ddraw::Modes {
         offered: modes,
         set: mode_set,
