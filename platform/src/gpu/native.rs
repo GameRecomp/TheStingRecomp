@@ -1619,8 +1619,10 @@ fn has_mips(d: &Draw) -> bool {
 }
 
 /// The smaller pictures of a texture, each half as large as the one before, down to a texel. Its
-/// transparent texels have no colour of their own: they add none, and of a colour-keyed one
-/// (`keyed`: a texel is there or all zero) a texel is there if half of it is.
+/// transparent texels add none of their colour to ones that are not, and of a colour-keyed one
+/// (`keyed`: a texel is there or all zero) a texel is there if half of it is. Where all are
+/// transparent their colour stays, as not every draw asks for alpha (The Sting adds its letters to
+/// the picture, some of them transparent all over).
 fn mipmaps(rgba: &[[u8; 4]], size: (u32, u32), keyed: bool) -> Vec<Vec<[u8; 4]>> {
     let (mut w, mut h) = (size.0.max(1) as usize, size.1.max(1) as usize);
     let mut out: Vec<Vec<[u8; 4]>> = Vec::new();
@@ -1638,8 +1640,10 @@ fn mipmaps(rgba: &[[u8; 4]], size: (u32, u32), keyed: bool) -> Vec<Vec<[u8; 4]>>
                     let sum: u32 = four.iter().map(|p| u32::from(p[k]) * u32::from(p[3])).sum();
                     (sum + alpha / 2).checked_div(alpha).unwrap_or(0) as u8
                 };
+                let plain =
+                    |k: usize| ((four.iter().map(|p| u32::from(p[k])).sum::<u32>() + 2) / 4) as u8;
                 next.push(match alpha {
-                    0 => [0; 4],
+                    0 => [plain(0), plain(1), plain(2), 0],
                     a if keyed && a < 2 * 255 => [0; 4],
                     _ if keyed => [colour(0), colour(1), colour(2), 255],
                     a => [colour(0), colour(1), colour(2), ((a + 2) / 4) as u8],
@@ -1711,6 +1715,10 @@ mod tests {
         let half = [red, clear, red, clear];
         assert_eq!(mipmaps(&half, (2, 2), false), [[[200, 0, 0, 128]]]);
         assert_eq!(mipmaps(&half, (2, 2), true), [[red]]);
+        // Transparent all over: the colour is still there for a draw that does not ask for alpha.
+        let letter = [[200, 100, 0, 0]; 4];
+        assert_eq!(mipmaps(&letter, (2, 2), false), [[[200, 100, 0, 0]]]);
+        assert_eq!(mipmaps(&[clear; 4], (2, 2), true), [[clear]]);
         assert_eq!(
             mipmaps(&[red, clear, clear, clear], (2, 2), true),
             [[clear]]
