@@ -145,6 +145,9 @@ pub fn run(title: &str, guest: impl FnOnce() + Send + 'static) -> ! {
                 },
                 ..default()
             }),
+            // Only hidden (`close`): the game ends the process once it has saved, and systems
+            // that still use the window until then must find it.
+            close_when_requested: false,
             ..default()
         })
         .set(ImagePlugin::default_nearest())
