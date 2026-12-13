@@ -170,6 +170,23 @@ pub(crate) fn device_of_frames() -> Option<&'static (wgpu::Device, wgpu::Queue)>
     FRAMES_DEVICE.get()
 }
 
+/// The window's picture, for the renderer to draw the frames shown straight into (they went
+/// through a texture of its own, copied into the window's). The window's and the renderer's work
+/// go through one queue, so the window never shows a frame half drawn.
+#[cfg(not(target_family = "wasm"))]
+static WINDOW_PICTURE: std::sync::Mutex<Option<wgpu::Texture>> = std::sync::Mutex::new(None);
+
+/// Hand the window's picture over (RGBA8 in sRGB; a texture that can be drawn into).
+#[cfg(not(target_family = "wasm"))]
+pub fn set_window_picture(t: wgpu::Texture) {
+    *WINDOW_PICTURE.lock().expect("window picture") = Some(t);
+}
+
+#[cfg(not(target_family = "wasm"))]
+pub(crate) fn window_picture() -> Option<wgpu::Texture> {
+    WINDOW_PICTURE.lock().expect("window picture").clone()
+}
+
 /// A frame on the GPU: the texture the window shows (RGBA8; copied into an sRGB one) and the
 /// device that drew it, to read it back when asked (screenshots).
 #[cfg(not(target_family = "wasm"))]

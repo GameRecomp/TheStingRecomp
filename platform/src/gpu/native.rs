@@ -1005,6 +1005,8 @@ impl Renderer {
         read: bool,
     ) -> Option<Vec<u8>> {
         let started = std::time::Instant::now();
+        // Drawn over whole first (`covers`), or uploaded: what the target holds is not needed.
+        self.settle(background.is_none() && !super::covers(commands, view));
         // What is recorded before goes first: the queue's writes below (the kept uniform and
         // vertex buffers, textures) come before everything in the submit they go with.
         self.submit();

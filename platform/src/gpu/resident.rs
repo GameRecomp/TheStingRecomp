@@ -126,9 +126,18 @@ fn shown(x: u32, y: u32) -> vec4<u32> {
     return gamma(v);
 }
 
+// `v` as a fragment of an sRGB texture: what the GPU encodes to the very same bytes (the
+// window's picture is one; rounded to bytes first, as a texture without sRGB would round it).
+fn encoded(v: vec4<f32>) -> vec4<f32> {
+    let c = out(px(v));
+    let low = c.rgb / 12.92;
+    let high = pow((c.rgb + 0.055) / 1.055, vec3<f32>(2.4));
+    return vec4<f32>(select(high, low, c.rgb <= vec3<f32>(0.04045)), c.a);
+}
+
 @fragment
 fn present(@builtin(position) f: vec4<f32>) -> @location(0) vec4<f32> {
-    return out(shown(u32(f.x), u32(f.y)));
+    return encoded(out(shown(u32(f.x), u32(f.y))));
 }
 
 // An overlay picture (premultiplied, its alpha the coverage) over the frame.
@@ -158,7 +167,7 @@ fn overlay(@builtin(position) f: vec4<f32>) -> @location(0) vec4<f32> {
     let iy = i32(y) - bitcast<i32>(p.a.w);
     let c = textureLoad(img, vec2<i32>(ix, iy), 0);
     let o = base / 255.0 * (1.0 - c.a) + vec4<f32>(c.rgb, 0.0);
-    return vec4<f32>(o.rgb, 1.0);
+    return encoded(vec4<f32>(o.rgb, 1.0));
 }
 "#;
 
@@ -218,6 +227,13 @@ pub(crate) struct Resident {
     /// view made on demand).
     present: Option<wgpu::Texture>,
     front: Option<wgpu::Texture>,
+    /// The front's picture is the target itself, not drawn on since the flip (`settle`), and
+    /// the texture it had before, for the target to go on in.
+    front_is_target: bool,
+    free: Option<wgpu::Texture>,
+    /// The margins to be black in the target before anything is drawn or read there
+    /// (`clear_margins`).
+    margins_due: Option<Guest>,
     /// Overlay pictures by key, and the frame each was last used in.
     images: std::collections::HashMap<u64, (wgpu::Texture, u64)>,
     frame: u64,
@@ -234,8 +250,18 @@ pub(crate) struct Resident {
 fn texture(
     device: &wgpu::Device,
     label: &str,
+    size: (u32, u32),
+    usage: wgpu::TextureUsages,
+) -> wgpu::Texture {
+    texture_of(device, label, size, usage, wgpu::TextureFormat::Rgba8Unorm)
+}
+
+fn texture_of(
+    device: &wgpu::Device,
+    label: &str,
     (width, height): (u32, u32),
     usage: wgpu::TextureUsages,
+    format: wgpu::TextureFormat,
 ) -> wgpu::Texture {
     device.create_texture(&wgpu::TextureDescriptor {
         label: Some(label),
@@ -247,7 +273,7 @@ fn texture(
         mip_level_count: 1,
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
-        format: wgpu::TextureFormat::Rgba8Unorm,
+        format,
         usage,
         view_formats: &[],
     })
@@ -257,6 +283,9 @@ const ALL: wgpu::TextureUsages = wgpu::TextureUsages::RENDER_ATTACHMENT
     .union(wgpu::TextureUsages::TEXTURE_BINDING)
     .union(wgpu::TextureUsages::COPY_SRC)
     .union(wgpu::TextureUsages::COPY_DST);
+
+/// The format of the frames shown: the window's picture's, which they are drawn straight into.
+const SHOWN: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
 
 fn size_of(t: &wgpu::Texture) -> (u32, u32) {
     (t.width(), t.height())
@@ -313,6 +342,9 @@ impl Resident {
             lut_of: None,
             present: None,
             front: None,
+            front_is_target: false,
+            free: None,
+            margins_due: None,
             images: std::collections::HashMap::new(),
             frame: 0,
             last: None,
@@ -352,7 +384,10 @@ impl Resident {
                         entry_point: Some(pass.entry()),
                         compilation_options: Default::default(),
                         targets: &[Some(wgpu::ColorTargetState {
-                            format: wgpu::TextureFormat::Rgba8Unorm,
+                            format: match pass {
+                                Pass::Present | Pass::Overlay => SHOWN,
+                                _ => wgpu::TextureFormat::Rgba8Unorm,
+                            },
                             blend: None,
                             write_mask: wgpu::ColorWrites::ALL,
                         })],
@@ -593,9 +628,50 @@ impl Renderer {
         self.resident().scratch = Some(scratch);
     }
 
-    /// After a flip: the margins black, as the HLE clears them in guest memory. Copied into
-    /// the margins' columns alone from rows of their colour: a pass went over the whole target.
+    /// Before the target is drawn on or changed: the front's picture no longer the target's own
+    /// texture (the target goes on in another one), and the margins black if they are due.
+    /// What the target holds comes along if it is `kept`; a frame that draws over all of it
+    /// first (`covers`) needs neither.
+    pub(crate) fn settle(&mut self, kept: bool) {
+        let Some(color) = self.target.as_ref().map(|t| t.color.clone()) else {
+            return;
+        };
+        let r = self.resident();
+        let margins = r.margins_due.take();
+        if std::mem::take(&mut r.front_is_target) {
+            let size = size_of(&color);
+            let next = match r.free.take() {
+                Some(t) if size_of(&t) == size => t,
+                _ => texture(&self.device, "target", size, ALL),
+            };
+            if kept {
+                let mut enc = self
+                    .device
+                    .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+                copy(&mut enc, &color, &next, size);
+                self.defer(enc);
+            }
+            self.resident().front = Some(color);
+            if let Some(t) = self.target.as_mut() {
+                t.color = next;
+            }
+        }
+        if let Some(guest) = margins.filter(|_| kept) {
+            self.black_margins(&guest);
+        }
+    }
+
+    /// After a flip: the margins black, as the HLE clears them in guest memory; done before the
+    /// target is next used (`settle`).
     pub fn clear_margins(&mut self, guest: &Guest) {
+        if guest.margin > 0 {
+            self.resident().margins_due = Some(*guest);
+        }
+    }
+
+    /// The margins black. Copied into their columns alone from rows of their colour: a pass
+    /// went over the whole target.
+    fn black_margins(&mut self, guest: &Guest) {
         let Some(color) = self.target.as_ref().map(|t| t.color.clone()) else {
             return;
         };
@@ -670,6 +746,7 @@ impl Renderer {
         let Some(size) = self.target.as_ref().map(|t| (t.width, t.height)) else {
             return;
         };
+        self.settle(true);
         let mut enc = self
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
@@ -688,17 +765,27 @@ impl Renderer {
 
     /// The target read back whole (RGBA8 at its size).
     pub fn read_target(&mut self) -> Option<Vec<u8>> {
+        self.margins_done();
         let color = self.target.as_ref()?.color.clone();
         Some(self.read_texture(&color))
+    }
+
+    /// Before the target's pixels are read: its margins black if they are due.
+    fn margins_done(&mut self) {
+        if self.resident().margins_due.is_some() {
+            self.settle(true);
+        }
     }
 
     /// What guest memory holds of the target (or of the picture flipped to the front, `front`):
     /// RGBA8 at the guest's size, each pixel the target's at its centre.
     pub fn read_guest(&mut self, guest: &Guest, front: bool) -> Option<Vec<u8>> {
-        let src = if front {
-            self.resident.as_ref()?.front.clone()?
-        } else {
-            self.target.as_ref()?.color.clone()
+        if !front {
+            self.margins_done();
+        }
+        let src = match self.resident.as_ref()? {
+            r if front && !r.front_is_target => r.front.clone()?,
+            _ => self.target.as_ref()?.color.clone(),
         };
         let size = size_of(&src);
         if size == (guest.width, guest.height) {
@@ -722,22 +809,18 @@ impl Renderer {
         Some(self.read_texture(&low))
     }
 
-    /// At a flip: the target kept as the picture of the front surface (read on demand).
+    /// At a flip: the target kept as the picture of the front surface (read on demand). Not
+    /// copied: the next frame is drawn into another texture (`settle`).
     pub fn keep_front(&mut self) {
-        let Some(color) = self.target.as_ref().map(|t| t.color.clone()) else {
+        if self.target.is_none() {
             return;
-        };
-        let size = size_of(&color);
-        let front = match self.resident().front.take() {
-            Some(f) if size_of(&f) == size => f,
-            _ => texture(&self.device, "front", size, ALL),
-        };
-        let mut enc = self
-            .device
-            .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
-        copy(&mut enc, &color, &front, size);
-        self.defer(enc);
-        self.resident().front = Some(front);
+        }
+        self.margins_done();
+        let r = self.resident();
+        if let Some(t) = r.front.take() {
+            r.free = Some(t);
+        }
+        r.front_is_target = true;
     }
 
     /// The frame shown: the target as the window shows it (through `gamma`, a 16-bit surface
@@ -749,6 +832,7 @@ impl Renderer {
         overlays: &[OverlayImage],
         game: (u32, u32),
     ) -> Option<GpuPicture> {
+        self.margins_done();
         let color = self.target.as_ref()?.color.clone();
         let size = size_of(&color);
         let device = self.device.clone();
@@ -778,9 +862,12 @@ impl Renderer {
             }
             r.lut_of = gamma.map(<[u16]>::to_vec);
         }
-        let present = match r.present.take() {
+        // Into the window's own picture where it has one this large, else into one the window
+        // copies from.
+        let window = crate::gpu::window_picture().filter(|t| size_of(t) == size);
+        let present = match window.or_else(|| r.present.take()) {
             Some(p) if size_of(&p) == size => p,
-            _ => texture(&device, "present", size, ALL),
+            _ => texture_of(&device, "present", size, ALL, SHOWN),
         };
         // The overlay pictures, made once each.
         let frame = r.frame;

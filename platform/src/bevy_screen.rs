@@ -183,7 +183,8 @@ pub(crate) fn share_gpu(
 static GPU_FRAME: std::sync::Mutex<Option<(AssetId<Image>, crate::gpu::GpuPicture, u64)>> =
     std::sync::Mutex::new(None);
 
-/// The renderer's frame into the screen's image, on the GPU.
+/// The renderer's frame into the screen's image, on the GPU: the first one of a size copied,
+/// the next ones drawn there by the renderer itself.
 pub(crate) fn copy_gpu_frame(
     images: Res<bevy::render::render_asset::RenderAssets<bevy::render::texture::GpuImage>>,
     queue: Res<bevy::render::renderer::RenderQueue>,
@@ -204,6 +205,11 @@ pub(crate) fn copy_gpu_frame(
         return;
     }
     *copied = n;
+    let window: &wgpu::Texture = &img.texture;
+    if pic.texture == *window {
+        return;
+    }
+    crate::gpu::set_window_picture(window.clone());
     let mut enc = device
         .wgpu_device()
         .create_command_encoder(&wgpu::CommandEncoderDescriptor {
@@ -320,6 +326,10 @@ pub(crate) fn show_frame(
             let mut img = new_image(f.width, f.height);
             if on_gpu {
                 img.data = None;
+                // Drawn into by the renderer (`gpu::set_window_picture`), read for screenshots.
+                img.texture_descriptor.usage |=
+                    bevy::render::render_resource::TextureUsages::RENDER_ATTACHMENT
+                        | bevy::render::render_resource::TextureUsages::COPY_SRC;
             }
             screen.image = images.add(img);
             if let Ok(mut s) = sprites.get_mut(screen.sprite) {
