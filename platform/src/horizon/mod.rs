@@ -26,6 +26,32 @@ unsafe extern "C" {
     fn romfsMountSelf(name: *const c_char) -> u32;
     /// newlib.
     fn dup2(old: c_int, new: c_int) -> c_int;
+    /// libnx: the settings service (`set`), and the system's language from it as a language
+    /// code (a tag such as `en-US` in a u64's bytes, NUL-padded).
+    fn setInitialize() -> u32;
+    fn setExit();
+    fn setGetSystemLanguage(code: *mut u64) -> u32;
+}
+
+/// The console's system language as a tag (`de`, `en-US`, `nl`).
+pub fn system_language() -> Option<String> {
+    let mut code = 0u64;
+    // SAFETY: plain calls into libnx; the service is opened and closed again around the query.
+    let r = unsafe {
+        let r = setInitialize();
+        if r != 0 {
+            return None;
+        }
+        let r = setGetSystemLanguage(&mut code);
+        setExit();
+        r
+    };
+    if r != 0 {
+        return None;
+    }
+    let bytes = code.to_le_bytes();
+    let tag: Vec<u8> = bytes.iter().copied().take_while(|&b| b != 0).collect();
+    String::from_utf8(tag).ok().filter(|t| !t.is_empty())
 }
 
 /// std's random numbers (the keys of `HashMap`): the kernel's.

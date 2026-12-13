@@ -114,7 +114,10 @@ export async function run({ runtime, code, fs, present, presentCanvas, pointer, 
       wall_ms_js: () => Date.now(),
       sleep_js: waits((ms) => (ms > 0 ? new Promise((r) => setTimeout(r, ms)) : undefined)),
       env_get: (p, n, buf, cap) => {
-        const v = env[str(p, n)];
+        const name = str(p, n);
+        // The browser's language, the game's default (RC_SYSTEM_LANGUAGE set takes its place).
+        const v = name in env ? env[name]
+          : name === 'RC_SYSTEM_LANGUAGE' && typeof navigator !== 'undefined' ? navigator.language : undefined;
         if (v === undefined || v === null) return -1;
         const b = enc.encode(String(v));
         u8().set(b.subarray(0, cap), buf);

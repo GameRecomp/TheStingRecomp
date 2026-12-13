@@ -34,6 +34,20 @@ mod pulse;
 #[cfg(windows)]
 pub mod windows;
 
+/// The system's language for its user interface as a language tag (`de-DE`, `en`, `nl`): the
+/// desktop's or the phone's (sys-locale), the Switch's system language (libnx); none in a browser,
+/// whose `navigator.language` the player hands over as the setting `RC_SYSTEM_LANGUAGE`.
+pub fn system_language() -> Option<String> {
+    #[cfg(all(feature = "bevy", target_os = "horizon"))]
+    return horizon::system_language();
+    #[cfg(target_family = "wasm")]
+    return None;
+    #[cfg(not(any(target_os = "horizon", target_family = "wasm")))]
+    return sys_locale::get_locale();
+    #[allow(unreachable_code)]
+    None
+}
+
 /// Input from the host, in the terms the HLE layer needs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Input {

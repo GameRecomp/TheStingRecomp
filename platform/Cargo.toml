@@ -45,6 +45,11 @@ unsafe_op_in_unsafe_fn = "deny"
 [lints.clippy]
 undocumented_unsafe_blocks = "warn"
 
+# The system's language (`system_language`): the desktops' and the phones' (the Switch asks libnx,
+# a browser's comes from the player).
+[target.'cfg(not(any(target_os = "horizon", target_family = "wasm")))'.dependencies]
+sys-locale = "0.3"
+
 # The GPU renderer's wgpu backend (in a browser the player's WebGL2 renders instead).
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
 wgpu = { version = "30.0.2", optional = true }
