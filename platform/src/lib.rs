@@ -587,6 +587,22 @@ pub mod cursor {
         ENABLED.store(on, Ordering::Relaxed);
     }
 
+    static SCREEN: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+    /// The game's pictures of the pointer are made for a screen this many pixels high: on a
+    /// higher one they are shown larger, as big as there.
+    pub fn made_for(height: u32) {
+        SCREEN.store(height, Ordering::Relaxed);
+    }
+
+    /// How much larger the pointer is shown than its pixels on a game's screen `height` high.
+    pub fn enlarged(height: u32) -> f32 {
+        match SCREEN.load(Ordering::Relaxed) {
+            0 => 1.0,
+            made => height as f32 / made as f32,
+        }
+    }
+
     /// The pointer drawn in the frame being made.
     pub fn show(image: Image) {
         let frame = crate::frame_number();
@@ -686,6 +702,43 @@ pub mod window {
 
     pub fn start() -> State {
         *START.lock().expect("window")
+    }
+
+    static EXPECTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+    /// The program has a window (the backend says so before the game runs).
+    pub fn expect() {
+        EXPECTED.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// The size the picture is shown at, also before the window is open: the one it opens with,
+    /// or the screen's, which is known once the window has been full screen for a moment.
+    pub fn size() -> (u32, u32) {
+        let now = crate::render::output;
+        let s = start();
+        if !EXPECTED.load(std::sync::atomic::Ordering::Relaxed) {
+            return now();
+        }
+        if !s.fullscreen && now().0 == 0 {
+            return (s.width, s.height);
+        }
+        #[cfg(not(target_family = "wasm"))]
+        if s.fullscreen {
+            let (mut size, mut same) = (now(), 0);
+            for _ in 0..1000 {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+                same = if now() == size && size.0 != 0 {
+                    same + 1
+                } else {
+                    0
+                };
+                size = now();
+                if same >= 20 {
+                    break;
+                }
+            }
+        }
+        now()
     }
 
     /// Who hears of a change (a size the window was given, full screen or back), once it has

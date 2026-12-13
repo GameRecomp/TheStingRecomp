@@ -154,6 +154,8 @@ German `Clou2.exe` V1.0d (the plain 2.x builds alike):
   and written at a regular end only: the resolution `MainWnd-W`/`-H`, the view distance `FogStart`/`FogEnd` (text; the
   slider goes from 3.5 to 8.5, the begin half of it and 3 at most), `ToolTipDelay`, the volumes, `Shadowmaps` (the
   baked light: much of the room's darkness), `MipMap`, `HighResTextures`, `PlayIntro`.
+- **Resolutions**: the video page offers every 16-bit display mode DirectDraw enumerates, by its size, and the
+  interface grows with the mode (all of it but the pointer); the mode kept is set at the start.
 - **The camera**: the right button held turns it, the middle one held looks through the hero's eyes, the wheel moves it
   nearer and farther. The buttons and the wheel are window messages (`WM_MBUTTONDOWN`, `WM_MOUSEWHEEL`, ...), the
   turning DirectInput's movements.

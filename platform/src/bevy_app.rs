@@ -91,6 +91,25 @@ impl Decodable for GameAudio {
 pub fn run(title: &str, guest: impl FnOnce() + Send + 'static) -> ! {
     // The renderer draws on the window's GPU (handed over once Bevy has it).
     crate::gpu::expect_shared();
+    let start = crate::window::start();
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    let start = crate::window::State {
+        fullscreen: true,
+        ..start
+    };
+    // `RC_WINDOW_SIZE=WxH` (scripted runs: another window's proportions).
+    let asked = std::env::var("RC_WINDOW_SIZE").ok().and_then(|v| {
+        let (w, h) = v.split_once('x')?;
+        Some((w.parse().ok()?, h.parse().ok()?))
+    });
+    let (width, height) = asked.unwrap_or((start.width, start.height));
+    let start = crate::window::State {
+        width,
+        height,
+        ..start
+    };
+    crate::window::start_as(start);
+    crate::window::expect();
     std::thread::Builder::new()
         .name("guest-main".into())
         .stack_size(64 << 20)
@@ -113,22 +132,13 @@ pub fn run(title: &str, guest: impl FnOnce() + Send + 'static) -> ! {
         plugins = plugins.disable::<bevy::audio::AudioPlugin>();
     }
     let mut app = App::new();
-    let start = crate::window::start();
     let mut plugins = plugins
         .set(WindowPlugin {
             primary_window: Some(Window {
                 title: title.to_string(),
-                // `RC_WINDOW_SIZE=WxH` (scripted runs: another window's proportions).
-                resolution: std::env::var("RC_WINDOW_SIZE")
-                    .ok()
-                    .and_then(|v| {
-                        let (w, h) = v.split_once('x')?;
-                        Some((w.parse::<u32>().ok()?, h.parse::<u32>().ok()?))
-                    })
-                    .unwrap_or((start.width, start.height))
-                    .into(),
+                resolution: (start.width, start.height).into(),
                 // A phone's or tablet's screen is the window.
-                mode: if cfg!(any(target_os = "android", target_os = "ios")) || start.fullscreen {
+                mode: if start.fullscreen {
                     WindowMode::BorderlessFullscreen(MonitorSelection::Current)
                 } else {
                     WindowMode::Windowed
@@ -662,8 +672,9 @@ fn hardware_cursor(
     // As big as the game's pointer in the scaled frame (window pixels; an enlarged image's
     // pixels are a part of the game's).
     let (gw, gh) = (screen.game.0 as f32, screen.game.1 as f32);
-    let fit =
-        (win.width() / gw).min(win.height() / gh) * win.scale_factor() / p.scale.max(1) as f32;
+    let fit = (win.width() / gw).min(win.height() / gh) * win.scale_factor()
+        / p.scale.max(1) as f32
+        * crate::cursor::enlarged(screen.game.1);
     let largest = (CURSOR_MAX as f32 / p.width.max(p.height).max(1) as f32).max(1.0);
     let scale = fit.clamp(1.0 / p.scale.max(1) as f32, largest);
     let key = (generation, scale.to_bits());

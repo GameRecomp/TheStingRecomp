@@ -563,26 +563,50 @@ fn ok3(c: &mut Cpu) {
 /// IDirectDraw (version 1): width, height, depth; no refresh rate or flags.
 fn dd_SetDisplayMode1(c: &mut Cpu) {
     let (w, h, bpp) = (c.arg(1), c.arg(2), c.arg(3));
-    st().mode = (w, h, bpp);
-    rc_runtime::log!("[ddraw] display mode {w}x{h}x{bpp}");
+    mode_set(w, h, bpp);
     ret_stdcall(c, S_OK, 4);
 }
 
 fn dd_SetDisplayMode(c: &mut Cpu) {
     let (w, h, bpp) = (c.arg(1), c.arg(2), c.arg(3));
-    st().mode = (w, h, bpp);
-    rc_runtime::log!("[ddraw] display mode {w}x{h}x{bpp}");
+    mode_set(w, h, bpp);
     ret_stdcall(c, S_OK, 6);
 }
 
+/// The display modes the host offers (16 and 32 bits each), unless a game project says others.
 const MODES: &[(u32, u32)] = &[(640, 480), (800, 600), (1024, 768)];
+
+/// A game project's part in the display modes: those offered (asked for once the game looks for
+/// them), and who hears of the one the game sets.
+#[derive(Clone, Copy)]
+pub struct Modes {
+    pub offered: fn() -> Vec<(u32, u32)>,
+    pub set: fn(u32, u32),
+}
+
+static PROJECT_MODES: Mutex<Option<Modes>> = Mutex::new(None);
+
+pub fn set_modes(m: Modes) {
+    *PROJECT_MODES.lock().expect("modes") = Some(m);
+}
+
+fn mode_set(w: u32, h: u32, bpp: u32) {
+    st().mode = (w, h, bpp);
+    rc_runtime::log!("[ddraw] display mode {w}x{h}x{bpp}");
+    let m = *PROJECT_MODES.lock().expect("modes");
+    if let Some(m) = m {
+        (m.set)(w, h);
+    }
+}
 
 fn dd_EnumDisplayModes(c: &mut Cpu) {
     let m = c.mem();
     let (ctx, cb) = (c.arg(3), c.arg(4));
     let d = vm::heap_alloc(m, 124, true);
+    let project = *PROJECT_MODES.lock().expect("modes");
+    let modes = project.map_or_else(|| MODES.to_vec(), |p| (p.offered)());
     'modes: for &bpp in &[16u32, 32] {
-        for &(w, h) in MODES {
+        for &(w, h) in &modes {
             let s = Surface {
                 width: w,
                 height: h,

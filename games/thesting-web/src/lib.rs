@@ -95,8 +95,10 @@ mod web {
                         c.height,
                         c.hotspot.0,
                         c.hotspot.1,
-                        (u64::from(c.scale.max(1)) * 1000 * u64::from(f.game.0.max(1))
-                            / u64::from(f.width.max(1))) as u32,
+                        ((u64::from(c.scale.max(1)) * 1000 * u64::from(f.game.0.max(1))
+                            / u64::from(f.width.max(1))) as f32
+                            / rc_platform::cursor::enlarged(f.game.1))
+                            as u32,
                     )
                 }
             }

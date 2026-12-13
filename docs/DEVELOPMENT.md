@@ -104,7 +104,7 @@ RC_HEADLESS=1 RC_INPUT="20:esc 60:esc 100:enter" RC_FRAMES=600 RC_SCREENSHOT=men
 (`rc_manifest::stale_lifts`), and the CMake build lifts again by itself. `[binary.patch] points` run our code
 before an instruction, with the CPU's state. The first changes are the video options page's (one widescreen switch
 of ours). The program's own settings (`renderer`: "auto" or "opengl", `widescreen=0|1`) are in
-`config.json` in the user directory, section `graphics`; the game's own settings are its section `registry` (the values
+`config.json` in the user directory, section `graphics` (`"resolution"`: "native", the default, or "1280x960", ...); the game's own settings are its section `registry` (the values
 the game writes under its key; `rc_hle::config`, `rc_hle::advapi32`). `TheStingRecomp.cfg` and `registry.txt` of
 older versions are read once, when there is no `config.json` yet. Section `window`: its size and whether it is full
 screen, as it was left. The game writes its settings when its window is destroyed, so closing ours does that first.

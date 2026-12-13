@@ -22,7 +22,7 @@ use rc_runtime::dispatch::{call_guest, call_original, hook, on_point};
 use rc_runtime::imports::ret_cdecl;
 use rc_runtime::mem::Mem;
 use rc_runtime::Cpu;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 /// Our section of the settings (`config.json` in the user directory, `rc_hle::config`; the game's
@@ -31,6 +31,20 @@ use std::sync::{Mutex, OnceLock};
 pub const GRAPHICS: &str = "graphics";
 pub const RENDERER: &str = "renderer";
 const WIDESCREEN: &str = "widescreen";
+/// "native" (the window's size) or one of `RESOLUTIONS` ("1280x960").
+const RESOLUTION: &str = "resolution";
+const NATIVE: &str = "native";
+
+/// The resolutions the game's slider offers, before the native one. The game has its own
+/// interface grow with them.
+const RESOLUTIONS: [(u32, u32); 6] = [
+    (640, 480),
+    (800, 600),
+    (1024, 768),
+    (1280, 960),
+    (1440, 1080),
+    (1600, 1200),
+];
 
 /// Our settings before `config.json`, a line each (`widescreen=1`).
 const OLD_SETTINGS: &str = "TheStingRecomp.cfg";
@@ -157,6 +171,18 @@ const LABELS: [(&str, &[u8]); 7] = [
     ("ru", b"\xd8\xe8\xf0\xee\xea\xe8\xe9 \xfd\xea\xf0\xe0\xed"),
 ];
 
+/// The native resolution's name in the slider, in each release's language (at most as long as
+/// "640x480", whose place it takes).
+const NATIVE_LABELS: [(&str, &[u8]); 7] = [
+    ("de", b"Nativ"),
+    ("en", b"Native"),
+    ("fr", b"Native"),
+    ("es", b"Nativa"),
+    ("pl", b"Natywna"),
+    ("hu", b"Nat\xedv"),
+    ("ru", b"\xd0\xee\xe4\xed\xe0\xff"),
+];
+
 /// The game's switches that stay on: its registry values under `...\Settings`.
 const ALWAYS_ON: [&str; 3] = ["SHADOWMAPS", "MIPMAP", "HIGHRESTEXTURES"];
 
@@ -201,14 +227,29 @@ fn language() -> String {
     v.trim().rsplit('-').next().unwrap_or("en").to_string()
 }
 
+/// The text of `labels` in the release's language (English otherwise, the second).
+fn in_language(labels: &[(&str, &'static [u8]); 7]) -> &'static [u8] {
+    static LANGUAGE: OnceLock<String> = OnceLock::new();
+    let lang = LANGUAGE.get_or_init(language);
+    let found = labels.iter().find(|(l, _)| l == lang);
+    found.unwrap_or(&labels[1]).1
+}
+
 /// Whether a registry key is the game's settings (`...\DerClou!2\Settings`, another name in
 /// each release).
 fn is_settings(key: &str) -> bool {
     key.starts_with("HKCU\\SOFTWARE\\NEOSOFTWARE\\") && key.ends_with("\\SETTINGS")
 }
 
-/// The registry values the game may not change (rc_hle::advapi32::set_fixed).
+/// The registry values the game may not change (rc_hle::advapi32::set_fixed), and its
+/// resolution, which is ours.
 fn fixed(key: &str, name: &str) -> Option<(u32, Vec<u8>)> {
+    let number = |v: u32| Some((4, v.to_le_bytes().to_vec()));
+    match name {
+        "MAINWND-W" if is_settings(key) => return number(resolution().0),
+        "MAINWND-H" if is_settings(key) => return number(resolution().1),
+        _ => {}
+    }
     (is_settings(key) && ALWAYS_ON.contains(&name)).then(|| (4, 1u32.to_le_bytes().to_vec()))
 }
 
@@ -222,6 +263,103 @@ fn default(key: &str, name: &str) -> Option<(u32, Vec<u8>)> {
         _ => return None,
     };
     Some((1, [text.as_bytes(), b"\0"].concat()))
+}
+
+// --- The resolution -------------------------------------------------------------------------------
+
+/// What the native resolution is in this run (the game asks for the modes once, at its start),
+/// width << 32 | height.
+static NATIVE_MODE: AtomicU64 = AtomicU64::new(0);
+/// The menu's frame runs: a mode set now is the player's choice.
+static IN_MENU: AtomicBool = AtomicBool::new(false);
+
+/// The largest 4:3 screen in the window: the game's screen there, widescreen's margins beside
+/// it. No larger than the largest of the others: from there on the renderer alone draws finer
+/// (`render::set_resolution`), as it does when the window grows later.
+fn native_mode() -> (u32, u32) {
+    let v = NATIVE_MODE.load(Ordering::Relaxed);
+    if v != 0 {
+        return ((v >> 32) as u32, v as u32);
+    }
+    let (w, h) = rc_platform::window::size();
+    let third = (h / 3).min(w / 4).clamp(160, 400);
+    let (w, h) = (4 * third, 3 * third);
+    NATIVE_MODE.store(u64::from(w) << 32 | u64::from(h), Ordering::Relaxed);
+    (w, h)
+}
+
+/// The resolution chosen: `None` for the native one.
+fn chosen() -> Option<(u32, u32)> {
+    let v = config::get(GRAPHICS, RESOLUTION)?;
+    let (w, h) = v.as_str()?.split_once('x')?;
+    let mode = (w.parse().ok()?, h.parse().ok()?);
+    RESOLUTIONS.contains(&mode).then_some(mode)
+}
+
+fn resolution() -> (u32, u32) {
+    chosen().unwrap_or_else(native_mode)
+}
+
+/// The modes the game finds: ours, and the native one last (in place of one of the same size).
+fn modes() -> Vec<(u32, u32)> {
+    let native = native_mode();
+    let mut v = RESOLUTIONS.to_vec();
+    v.retain(|&m| m != native);
+    v.push(native);
+    v
+}
+
+/// The game set a mode: from its menu, the player's choice. The native one is drawn as large as
+/// the window is, whatever it becomes; the others as they are.
+fn mode_set(w: u32, h: u32) {
+    let native = (w, h) == native_mode();
+    if IN_MENU.load(Ordering::Relaxed) {
+        let name = if native {
+            NATIVE.to_string()
+        } else {
+            format!("{w}x{h}")
+        };
+        config::set(GRAPHICS, RESOLUTION, name);
+        config::save();
+    }
+    let level = if native {
+        rc_platform::render::RESOLUTIONS - 1
+    } else {
+        0
+    };
+    rc_platform::render::set_resolution(level);
+}
+
+/// The menu's list of the resolutions' names gets ours for the native one. It is an array of the
+/// game's strings (length, text), the count 16 bytes before it, somewhere in the menu object: the
+/// one that names the modes in their order.
+fn name_native(m: Mem, this: u32) {
+    let modes = modes();
+    let top = rc_runtime::mem::GUEST_TOP - 0x1000;
+    let readable = |a: u32| (0x1_0000..top).contains(&a);
+    for off in (0x100..0x180).step_by(4) {
+        let list = m.ld32(this + off);
+        if !readable(list) || m.ld32(list - 0x10) != modes.len() as u32 {
+            continue;
+        }
+        let is = |i: usize, name: &[u8]| {
+            let at = list + 8 * i as u32;
+            let (len, text) = (m.ld32(at), m.ld32(at + 4));
+            len == name.len() as u32 && readable(text) && m.cstr(text, 16) == name
+        };
+        let all = modes
+            .iter()
+            .enumerate()
+            .all(|(i, (w, h))| is(i, format!("{w}x{h}").as_bytes()));
+        if all {
+            let name = in_language(&NATIVE_LABELS);
+            let last = list + 8 * (modes.len() as u32 - 1);
+            let text = m.ld32(last + 4);
+            m.write(text, name);
+            m.st8(text + name.len() as u32, 0);
+            m.st32(last, name.len() as u32);
+        }
+    }
 }
 
 /// The element a menu's id field `off` names, if the menu has made it.
@@ -240,7 +378,10 @@ fn element(m: Mem, this: u32, off: u32) -> Option<u32> {
 fn frame(c: &mut Cpu) {
     let (m, this) = (c.mem(), c.r[ECX]);
     let w = build();
+    IN_MENU.store(true, Ordering::Relaxed);
     call_original(c, w.frame);
+    IN_MENU.store(false, Ordering::Relaxed);
+    name_native(m, this);
     for off in [w.lines[1], w.lines[2], w.note, w.boxes[1], w.boxes[2]] {
         if let Some(e) = element(m, this, off) {
             m.st32(e + 0x0c, 0);
@@ -259,11 +400,7 @@ fn label(c: &mut Cpu) {
     let m = c.mem();
     let mut at = LABEL.load(Ordering::Relaxed);
     if at == 0 {
-        let lang = language();
-        let text = LABELS
-            .iter()
-            .find(|(l, _)| *l == lang)
-            .map_or(LABELS[1].1, |(_, t)| *t);
+        let text = in_language(&LABELS);
         at = rc_runtime::vm::heap_alloc(m, text.len() as u32 + 1, true);
         m.write(at, text);
         LABEL.store(at, Ordering::Relaxed);
@@ -430,6 +567,11 @@ pub fn register(exe: &[u8]) {
     rc_hle::ddraw::set_wide_copies(true);
     rc_hle::advapi32::set_fixed(fixed);
     rc_hle::advapi32::set_defaults(default);
+    rc_hle::ddraw::set_modes(rc_hle::ddraw::Modes {
+        offered: modes,
+        set: mode_set,
+    });
+    rc_platform::cursor::made_for(480);
     let Some(w) = stamp(exe).and_then(|s| BUILDS.iter().find(|w| w.stamp == s)) else {
         return;
     };
