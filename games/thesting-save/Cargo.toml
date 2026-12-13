@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: MIT
+[package]
+name = "thesting-save"
+description = "The Sting!'s saved games: every value named, as JSON and back (the stsave command)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "stsave"
+path = "src/main.rs"
+
+[dependencies]
+png = "0.18"
+serde_json.workspace = true
+
+[lints]
+workspace = true

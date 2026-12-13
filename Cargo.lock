@@ -5019,6 +5019,7 @@ dependencies = [
  "rc-runtime",
  "resvg",
  "sha2",
+ "thesting-save",
  "thesting-shard-00",
  "thesting-shard-01",
  "thesting-shard-02",
@@ -5083,6 +5084,14 @@ dependencies = [
  "thesting-shard-61",
  "thesting-shard-62",
  "thesting-shard-63",
+]
+
+[[package]]
+name = "thesting-save"
+version = "0.1.0"
+dependencies = [
+ "png",
+ "serde_json",
 ]
 
 [[package]]
@@ -5540,6 +5549,7 @@ dependencies = [
  "rc-hle",
  "rc-platform",
  "rc-runtime",
+ "thesting-save",
 ]
 
 [[package]]

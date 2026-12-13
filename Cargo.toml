@@ -11,6 +11,7 @@ members = [
   "platform",
   "mpeg",
   "games/thesting",
+  "games/thesting-save",
   "games/thesting-web",
   "games/thesting/lifted/shard*",
 ]

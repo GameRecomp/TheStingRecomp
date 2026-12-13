@@ -99,6 +99,7 @@ rc-runtime.workspace = true
 rc-abi.workspace = true
 rc-hle.workspace = true
 rc-platform.workspace = true
+thesting-save = { path = "../thesting-save" }
 sha2.workspace = true
 thesting-shard-00 = { path = "lifted/shard00", optional = true }
 thesting-shard-01 = { path = "lifted/shard01", optional = true }

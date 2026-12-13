@@ -37,12 +37,16 @@ On the game's own options pages, in its seven languages:
 - **Information**: the program's version, build and commit, the system, the game's version (no longer in the corner of
   the menu), the picture's size.
 
+**Saved games are JSON** (`Savegame/gameNNN.json`): everything the game keeps, under readable names, the picture as a PNG
+in base64. Saved games of the original (`.gam`) are read as before; saved again, the JSON takes their place.
+
 Also: a hardware cursor that is as large as it should be, the window kept as it was left (size, maximized, full
 screen), and a click ends a video.
 
 ### Known issues
 
-- Not played through; saving and loading have been tried in German only.
+- Not played through; loading a saved game has been tried in German only, saving in German, French and
+  Russian.
 - Systems other than Linux are built, but no start on a real one is recorded.
   The Switch package was not tried on a console.
 - In the browser the frame rate limit, antialiasing and anisotropic filtering do nothing.
@@ -54,6 +58,7 @@ Bugs of the original game: [ORIGINAL-BUGS.md](ORIGINAL-BUGS.md).
 
 - A bug of the original: where drawing the loading screen took long, loading never ended.
 - The German release ended in the city ("not a lifted function", issue #1): two of its functions were not translated.
+- The time in a saved game's name is the player's, not UTC.
 - A video's sound went on after Escape had ended the video (issue #1).
 - All releases but the German one began with 640x480 at their first start, whatever the window.
 - Packages made by the converter had no music; the English one had no game code; the Polish one could not be made;

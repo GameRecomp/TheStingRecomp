@@ -31,6 +31,11 @@ mod patches;
 #[path = "../../thesting/src/languages.rs"]
 mod languages;
 
+/// The saved games as JSON.
+#[cfg(target_family = "wasm")]
+#[path = "../../thesting/src/saves.rs"]
+mod saves;
+
 #[cfg(target_family = "wasm")]
 mod web {
     use rc_platform::Input;
@@ -179,6 +184,7 @@ mod web {
         rc_runtime::vfs::init(dir, Some(user));
         rc_hle::register_all();
         crate::patches::register(&exe);
+        crate::saves::register();
         rc_platform::set_present_hook(present);
         if host::env("RC_TRACE").is_some_and(|v| v.contains("imports")) {
             rc_runtime::imports::set_trace(true);

@@ -130,7 +130,7 @@ German `Clou2.exe` V1.0d (the plain 2.x builds alike):
   found out what was clicked is 0x9c past its start: our information page is the game page with other elements.
   The addresses of each build are in `games/thesting/src/patches.rs`.
 - **Saves**: `Savegame\gameNNN.gam` with a folder `gameNNN_plans\`, and `data\~TempGame.tmp`, in the install's
-  folder; the runtime puts them into the user directory.
+  folder; the runtime puts them into the user directory, the first as JSON ("Saved games" below).
 - A screenshot key writes `c:\snapshot%05d.bmp` (to map into the user directory).
 
 ## Start-up (seen in runs)
@@ -195,6 +195,40 @@ German `Clou2.exe` V1.0d (the plain 2.x builds alike):
 - The videos: MPEG-1 system streams with MPEG-1 video (352×264) and Layer II audio, decoded by `rc-mpeg`.
 - `.x` files through d3dxof: no run has asked for one (`DirectXFileCreate` is not implemented); probably only the
   developer tools inside the game load them **(open)**.
+
+## Saved games (2026-12-13)
+
+`Savegame\gameNNN.gam`, about 760 KB, the same form in all five builds. Every value was found in the code that writes
+and reads it, named after the editor that is still in the program (its dialogs "Item - Werkzeug", "Character", ...),
+the menu's texts and what the code does with it; `games/thesting-save` has them all, with their meaning. Files of five
+releases come back from it to the byte, as JSON too, and a game changed by hand in its JSON (money, two things in the
+inventory, accomplices) was loaded, seen and saved again with the same values.
+
+- The file is a chain of chunks: a tag, the length (big-endian), the contents padded to four bytes. Numbers are
+  little-endian; yes is 0xffffffff; a text ends with a zero and is padded. Order: `GAME` (empty), `INFO`, `HEAD`, an `OBJ `
+  for each object, `CAM `, `EOF ` (empty). Most chunks begin with the version of their form.
+- `INFO` (1): name and time of saving (`Name\n(dd/mm/yyyy  hh:mm)`), then `PREV` and 256 × 256 bytes of grey, or a 0.
+- `HEAD` (4): the time of day in milliseconds (a new game begins at 0), the money (a new game: 15), the chapter of the
+  story, which of the 18 burglaries are done, the accomplices known (objects), the player's cars (models; 315 the first
+  one), the next number for a thing in the inventory, and the inventory: number, model, `OPTS`, `COND`, the player's
+  share in it and three accomplices' with who they are.
+- The burglaries' chapters are 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 5, 5, 5, 6, 7, 8, 9; the next chapter needs 2, 4, 4, 1, 3, 1, 1, 1, 1 of
+  them.
+- `OPTS` (9): a model's properties. Name, type (0 item, 1 loot, 2 tool, 3 "Immobilie", 4 to 6 characters, 7 door,
+  8 window, 9 car), the chapter from which it is there, whether it can be clicked and when it is processed; for things
+  one can carry weight and value; for tools what they are good for, on which material and how loud there.
+- `OBJ ` (1): number (12345678 is the player), type, place, heading, hidden (2), not there before a later chapter (4),
+  taken away (8), whether its tasks are processed, its scripts' eight flags; the lists of tasks it has left for another,
+  then the current one: since when, the places of the current and the default task, the action, its target and
+  actor, the thing used. Then its state:
+- `COND` (6), by type: a tool's condition; open, switched on, locked; a person's dialogs (active, lasting, the keys of the
+  two texts, the numbers of the dialogs it switches on and off or makes lasting or not, chapter, coolness needed, the
+  event it sets off) and, for those with abilities, age, skill, weight, picking locks and safes, fighting, strength,
+  criminal record and coolness. Two words are always 0.
+- `CAM ` (1): where the camera is, what it looks at, its direction, its offset and the zoom.
+
+The plans of burglaries are no part of the file: `gameNNN_plans\` beside it is a copy of `CurrentPlans\`, files in
+a form of their own (chunks `BURG`, `HEAD`, `TALI`, `TASK`), which stay as they are.
 
 ## Platforms
 

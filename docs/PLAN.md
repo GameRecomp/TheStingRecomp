@@ -270,6 +270,8 @@ Binary treatment (German; the others in TARGETS):
 - [ ] Scripted runs (`RC_INPUT`, `RC_FRAMES`, `RC_SCREENSHOT`, the virtual clock) and a soak without trap
 - [x] Saves and loads: `Savegame\gameNNN.gam` and `gameNNN_plans\` (and `data\~TempGame.tmp`) in the user
       directory; saved from a new game and loaded in a fresh run (scripted: F1, the menu, the slot, Enter)
+- [x] Saved games as JSON, every value named (`games/thesting-save`, `stsave`); seen natively and in Firefox: saved, loaded
+      in a fresh run, changed by hand, an original's `.gam` read and replaced
 - [x] English: the English CD's data on the French CD's plain V2.0j (decision log), its loading text and fonts
       from the English executable's resources
 - [x] The 2.x builds' tutorial: an HTML page in Internet Explorer's WebBrowser control (dialog 603,
@@ -455,3 +457,5 @@ archive.org; the saves' format (only for an editor).
 | 2026-12-13 | **The converter page makes a package of several languages through a store of them** in the browser's storage: one language after the other, each in a worker of its own, then the package from the stored files. All CDs at once need 6 GB of memory, a page has 4. The player's store has the same layout, so languages can join it later, and its code is kept once for releases that run the same program. |
 | 2026-12-13 | **The page brings the language's code, so it chooses the language** (the same order as `languages::find`: the player's choice, the system's, English) and tells the program (`RC_LANGUAGE`). |
 | 2026-12-13 | **A program that holds the game's code itself (iOS, the Switch) gets one code for all languages**, functions the releases have in common in it once: two are the same if their code is and their calls lead to functions that are the same (begun with all that look alike, split until nothing changes). 71 MiB for the five programs instead of 97, so with 80 MiB reserved the program stays below the 128 MiB an ARM64 call reaches. Two shells, a small and a large one, would have doubled the build jobs; the empty room costs a package of one language 48 MiB, the templates nothing (their program is deflated). |
+| 2026-12-13 | **Saved games are JSON** as in TechnoMageRecomp (its `vfs::Keeper`: the game reads and writes its own bytes, the keeper makes and takes them when a file is opened or closed). New here: the game finds its saved games by listing the folder, so the keeper also says what the game knows a file by. The numbers of objects come with their names from the running game, for the reader. A file with anything we do not know, or that would not come back to the byte, is kept in the original's form: never a lost game. The plans' folders stay as they are. |
+| 2026-12-13 | **`localtime` knows the player's time zone** (`host::local_time` from TechnoMageRecomp), as saved games are named by it; with the virtual clock it stays UTC, so runs are the same everywhere. |

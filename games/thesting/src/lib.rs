@@ -10,6 +10,7 @@
 
 mod languages;
 mod patches;
+mod saves;
 #[cfg(all(target_os = "horizon", feature = "window"))]
 mod switch;
 
@@ -332,6 +333,7 @@ fn run(a: &Args) -> Result<ExitCode, String> {
     rc_runtime::vfs::set_exe_name(exe_name);
     rc_hle::register_all();
     patches::register(&exe);
+    saves::register();
     if std::env::var("RC_TRACE").is_ok_and(|v| v.contains("imports")) {
         rc_runtime::imports::set_trace(true);
     }

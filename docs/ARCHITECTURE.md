@@ -124,8 +124,10 @@ runs. Nothing above it names Bevy or wgpu types.
 | `game.toml` | Manifest: variants and media (URL, size, SHA-256), binaries with role, treatment and hashes; per binary `[binary.discover]` seeds and hints; patches. |
 | `Cargo.toml`, `src/main.rs`, `src/lib.rs` | The shell: arguments, locating the install (by the executable of any release), the hash check, mapping the lifted DLLs and the executable, boot; Android's entry. |
 | `src/patches.rs` | Hooks and points at guest addresses (per build, listed in `game.toml`): our switches on the video page, the resolutions, the pointer as a hardware cursor; the defaults of the game's settings. |
+| `src/saves.rs` | The saved games as JSON: `vfs::Keeper` for `Savegame\game*.gam`, so the game reads, lists and writes its own form. |
 | `lifted/` | The 64 shard crates the lifted Rust is built in. |
 | `../thesting-web/` | The player's runtime module for the browser. |
+| `../thesting-save/` | The saved games' form, as bytes and as JSON (the game uses it), and the `stsave` command (DEVELOPMENT.md). |
 
 ## Generated code (generated/, git-ignored)
 
@@ -142,6 +144,7 @@ docs/                PLAN, ARCHITECTURE, DEVELOPMENT, TARGETS, RESEARCH
 android/             the Android shell's manifest and icon
 games/thesting/      game.toml, the shell crate, the lifted-code shards
 games/thesting-web/  the browser player's runtime module
+games/thesting-save/ the saved games' form and stsave
 hle/                 Win32/DirectX/C runtime reimplementations (crate rc-hle, one module per DLL)
 platform/            the Bevy app, the GPU renderer, the frame sink (crate rc-platform)
 recomp/crates/       the recompiler and the `recomp` CLI

@@ -274,6 +274,23 @@ update brings a different `files.txt`. The program's log (stderr) goes to `log.t
 `Android/data/io.github.gamerecomp.thestingrecomp/files/`; `adb logcat` has Bevy's. Settings and saves are
 in the app's private storage.
 
+## Saved games: `stsave`
+
+The game's saved games are JSON (`Savegame/gameNNN.json`), so a text editor is enough to change one: what is left out has
+its usual value, a name that means nothing is told of in the log and left out, a file that cannot be read is not in the
+game's list (`stsave check` says why) and is kept as `gameNNN.unreadable.json` when its place is used again. Objects'
+names are for the reader only, their numbers count. All values: `games/thesting-save/src/lib.rs`, RESEARCH.md, "Saved
+games".
+
+```sh
+cargo build --release -p thesting-save
+target/release/stsave show game001.json                  # the player's state, how many objects of each kind
+target/release/stsave check game001.json                 # whether it can be read, names that mean nothing
+target/release/stsave convert game001.json game001.gam   # into the original's form, or back (by the files' names;
+                                                         # back with the code page, if not 1252: 1250 pl hu, 1251 ru)
+target/release/stsave diff game001.json game002.json     # the lines that differ
+```
+
 ## The browser (converter page and player)
 
 ```sh

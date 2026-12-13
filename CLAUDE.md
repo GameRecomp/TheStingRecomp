@@ -29,7 +29,8 @@ Where they disagree with this page or the decision log, the later one holds.
 - **Our additions**: widescreen, antialiasing and anisotropic filtering (switches on the game's own video page),
   smooth textures, a frame rate limit and the frame rate shown (added to it), an information page, several languages
   in one package and the choice among them,
-  resolutions up to 1600x1200 and a native one, a hardware cursor, `config.json`, the window as it was left.
+  resolutions up to 1600x1200 and a native one, a hardware cursor, `config.json`, saved games as JSON, the window as it
+  was left.
 - **Open**: playing it through by hand; the other platforms' packages (CI
   builds them; no start on a real system is recorded);
   M9 (release) and the rest of M10. The options pages were seen in all seven releases, what they set was tried in
@@ -76,6 +77,7 @@ coordinates. More in `docs/DEVELOPMENT.md`, "Scripted runs" and "Measuring".
 |---|---|
 | A Windows or DirectX function | `hle/src/<dll>.rs` (`kernel32`, `user32`, `gdi`, `msvcrt`, `ddraw`, `d3d`, `dinput`, `dsound`, ...) |
 | Something only this game needs, guest addresses | `games/thesting/src/patches.rs`, its hooks listed per build in `games/thesting/game.toml` |
+| Saved games (JSON, every value) | `games/thesting-save/`, `games/thesting/src/saves.rs` |
 | The program's start, settings, window defaults | `games/thesting/src/lib.rs`, `hle/src/config.rs` |
 | Window, mouse, keyboard, gamepads, full screen | `platform/src/bevy_app.rs`; scripted input and video skipping: `hle/src/lib.rs` |
 | The picture: a draw's vertices / batches, flips, render thread / wgpu | `hle/src/raster.rs` / `hle/src/d3d.rs` / `platform/src/gpu/` (browser: `gpu/web.rs`, `web/gl.js`) |

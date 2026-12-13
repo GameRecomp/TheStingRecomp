@@ -203,6 +203,9 @@ struct Build {
     sprite: u32,
     /// The global with the surface it draws onto (the screen's back buffer).
     screen: u32,
+    /// The global with the table of the world's objects, by their numbers; how many there are
+    /// follows it.
+    objects: u32,
     /// The loading screen, called after each little step of loading; the time loading began
     /// (milliseconds), and the tenth of a second since then in which it was drawn last.
     loading: u32,
@@ -235,6 +238,7 @@ const BUILDS: [Build; 5] = [
         loading_start: 0x579418,
         loading_drawn: 0x579a64,
         screen: 0x579a90,
+        objects: 0x5797f8,
     },
     Build {
         stamp: 0x3b86_76b4,
@@ -255,6 +259,7 @@ const BUILDS: [Build; 5] = [
         loading_start: 0x57ebe8,
         loading_drawn: 0x57f260,
         screen: 0x57f288,
+        objects: 0x57efc8,
     },
     Build {
         stamp: 0x3b9e_23e8,
@@ -275,6 +280,7 @@ const BUILDS: [Build; 5] = [
         loading_start: 0x57ebe8,
         loading_drawn: 0x57f260,
         screen: 0x57f288,
+        objects: 0x57efc8,
     },
     Build {
         stamp: 0x3b5c_4e60,
@@ -295,6 +301,7 @@ const BUILDS: [Build; 5] = [
         loading_start: 0x57ea98,
         loading_drawn: 0x57f110,
         screen: 0x57f138,
+        objects: 0x57ee78,
     },
     Build {
         stamp: 0x3b6e_87b3,
@@ -315,6 +322,7 @@ const BUILDS: [Build; 5] = [
         loading_start: 0x57ebf8,
         loading_drawn: 0x57f270,
         screen: 0x57f298,
+        objects: 0x57efd8,
     },
 ];
 
@@ -517,7 +525,7 @@ fn language() -> String {
     v.trim().rsplit('-').next().unwrap_or("en").to_string()
 }
 
-fn this_language() -> &'static str {
+pub fn this_language() -> &'static str {
     static LANGUAGE: OnceLock<String> = OnceLock::new();
     LANGUAGE.get_or_init(language)
 }
@@ -689,6 +697,7 @@ fn element_at(m: Mem, this: u32, id: u32) -> Option<u32> {
 /// its elements anew when it opens), and after it wrote the switches, the boxes are ours again.
 fn frame(c: &mut Cpu) {
     let (m, this) = (c.mem(), c.r[ECX]);
+    MEMORY.get_or_init(|| m);
     let w = build();
     IN_MENU.store(true, Ordering::Relaxed);
     call_original(c, w.frame);
@@ -1194,6 +1203,7 @@ static LOADING_NEXT: AtomicU64 = AtomicU64::new(0);
 /// at least four times as long as it took is left for loading.
 fn loading(c: &mut Cpu) {
     let (m, b) = (c.mem(), build());
+    MEMORY.get_or_init(|| m);
     let before = rc_runtime::clock::ticks_ms();
     if before < LOADING_NEXT.load(Ordering::Relaxed) {
         // As if this tenth's had been drawn.
@@ -1204,6 +1214,23 @@ fn loading(c: &mut Cpu) {
     let after = rc_runtime::clock::ticks_ms();
     // (Most calls draw nothing: they leave the time as it is.)
     LOADING_NEXT.fetch_max(after + 4 * (after - before), Ordering::Relaxed);
+}
+
+/// The game's memory, for what is asked for outside a hook.
+static MEMORY: OnceLock<Mem> = OnceLock::new();
+
+/// What an object of the world that is loaded is called, if it has a name.
+pub fn object_name(number: u32) -> Option<Vec<u8>> {
+    let (m, b) = (*MEMORY.get()?, BUILD.get()?);
+    let there = |p: u32| (p != 0).then_some(p);
+    if number >= m.ld32(b.objects + 4) {
+        return None;
+    }
+    let object = there(m.ld32(there(m.ld32(b.objects))? + 4 * number))?;
+    let model = there(m.ld32(object + 0x7c))?;
+    let options = there(m.ld32(model + 0x5c))?;
+    let name = m.cstr(there(m.ld32(options + 8))?, 64);
+    (!name.is_empty()).then_some(name)
 }
 
 /// Installs the hooks for the executable `exe`. Called once before the game's entry point runs.
