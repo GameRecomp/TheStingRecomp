@@ -141,6 +141,11 @@ pub mod gate {
         }
     }
 
+    /// Whether submits wait for the window's next frames.
+    pub fn is_closed() -> bool {
+        CLOSED.load(SeqCst) > 0
+    }
+
     /// A window frame prepared: a closing lasts one frame less.
     pub fn frame() {
         let n = CLOSED.load(SeqCst);

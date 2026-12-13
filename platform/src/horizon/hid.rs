@@ -98,7 +98,7 @@ const BUTTONS: [(u64, u16); 12] = [
 /// The directional buttons: left, up, right, down.
 const DPAD: [u64; 4] = [1 << 12, 1 << 13, 1 << 14, 1 << 15];
 
-/// The controllers: read once a frame by [`controllers`].
+/// The controllers: read once a frame by [`controllers`], and between the frames.
 pub(crate) struct Controllers {
     pad: PadState,
     last: Option<(u16, i16, i16)>,
@@ -123,6 +123,24 @@ impl Controllers {
             rumble: Rumble::default(),
             touch: Vec::new(),
         }
+    }
+
+    /// Between the window's frames: the buttons handed on and the rumble kept up as they
+    /// change; whether a finger has come or gone since the last frame, which takes one (the
+    /// touch screen's input goes through Bevy).
+    pub(crate) fn between_frames(&mut self) -> bool {
+        self.pad();
+        self.rumble.follow(crate::rumble::strength());
+        let mut state = TouchScreenState::default();
+        // SAFETY: room for one state.
+        if unsafe { hidGetTouchScreenStates(&mut state, 1) } == 0 {
+            return false;
+        }
+        let now = &state.touches[..state.count.clamp(0, 16) as usize];
+        now.len() != self.touch.len()
+            || now
+                .iter()
+                .any(|t| !self.touch.iter().any(|(id, _)| *id == t.finger_id))
     }
 
     /// The buttons and the direction to the game when they change.

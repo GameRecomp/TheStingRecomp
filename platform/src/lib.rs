@@ -1176,6 +1176,16 @@ static FRAME: Mutex<Frame> = Mutex::new(Frame {
 #[cfg(not(target_family = "wasm"))]
 static NEW_FRAME: Condvar = Condvar::new();
 
+/// Wait until a frame after number `shown` is handed over, at most `timeout`; whether one is.
+#[cfg(not(target_family = "wasm"))]
+pub fn wait_for_frame(shown: u64, timeout: std::time::Duration) -> bool {
+    let frame = FRAME.lock().expect("frame");
+    let (frame, _) = NEW_FRAME
+        .wait_timeout_while(frame, timeout, |f| f.number <= shown)
+        .expect("frame");
+    frame.number > shown
+}
+
 static PRESENT: OnceLock<fn(&Frame)> = OnceLock::new();
 
 /// Hold the game to `render::frame_rate_cap` (at its flip): wait until a frame's time has

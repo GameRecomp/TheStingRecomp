@@ -17,6 +17,7 @@ use raw_window_handle::{
 };
 use std::ffi::c_void;
 use std::ptr::NonNull;
+use std::time::{Duration, Instant};
 
 unsafe extern "C" {
     /// libnx: the program's window (the screen's layer).
@@ -113,27 +114,49 @@ fn setup(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
     spawn_screen(&mut commands, &mut images);
 }
 
-/// libnx's loop: Bevy drawn once a turn (the window's vsync paces it), until the system ends the
-/// program.
+/// The window drawn again at the latest after this long without a frame of the game's.
+const IDLE: Duration = Duration::from_millis(100);
+/// How often the controllers are read while the window waits for the game.
+const POLL: Duration = Duration::from_millis(4);
+
+/// libnx's loop, until the system ends the program: Bevy drawn when the game hands over a frame
+/// (or a finger touches the screen), as winit's loop elsewhere, not at the display's rate. Each
+/// drawing waits for the display (wgpu's OpenGL knows no present mode without vsync outside
+/// Windows) and holds the one GL context meanwhile, and the game's renderer waited for it.
 fn runner(mut app: App) -> AppExit {
     while app.plugins_state() == bevy::app::PluginsState::Adding {
         bevy::tasks::tick_global_task_pools_on_main_thread();
     }
     app.finish();
     app.cleanup();
-    let mut turns = 0u32;
+    let mut kept = Instant::now();
     loop {
         // SAFETY: a plain call into libnx, on the main thread.
         if !unsafe { appletMainLoop() } {
             return AppExit::Success;
         }
-        turns = turns.wrapping_add(1);
-        if turns % 180 == 0 {
+        if kept.elapsed() >= Duration::from_secs(3) {
+            kept = Instant::now();
             super::clock::keep();
         }
+        let shown = crate::frame_number();
         app.update();
         if let Some(exit) = app.should_exit() {
             return exit;
+        }
+        // A frame handed over while Bevy drew is drawn at once.
+        let drawn = Instant::now();
+        while drawn.elapsed() < IDLE
+            && !crate::gpu::gate::is_closed()
+            && !crate::wait_for_frame(shown, POLL)
+        {
+            let touched = app
+                .world_mut()
+                .get_non_send_mut::<hid::Controllers>()
+                .is_some_and(|mut c| c.between_frames());
+            if touched {
+                break;
+            }
         }
     }
 }
