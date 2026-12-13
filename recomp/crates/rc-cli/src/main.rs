@@ -48,13 +48,13 @@ USAGE:
                                             compare two builds function by function
     recomp lift [--games DIR] [--out DIR] [--set FILE] [--base ADDR] [--comments] [--verbose]
                 FILE_OR_FOLDER...
-                                            discover, lift every function and write C (default:
+                                            discover, lift every function and write Rust (default:
                                             generated/<game>/<binary>-<variant>/, plus the
-                                            game's set.c); a folder: every binary in it the
+                                            game's set.rs); a folder: every binary in it the
                                             manifest lifts. Writes only files that changed;
                                             --set FILE also writes a set of just these
                                             binaries (one build target's); --comments puts
-                                            each instruction above its C
+                                            each instruction above its Rust
     recomp lift --native TARGETS [--games DIR] [--out DIR] FILE_OR_FOLDER...
                                             the same to machine code (Cranelift), in seconds
                                             and without a compiler: one file per executable

@@ -137,7 +137,7 @@ add_dependencies(lifted recomp)
 
 # The media from archive.org, checked by hash, unpacked to orig/thesting/<variant>/.
 if(RC_LANGUAGE STREQUAL "en")
-  set(_medium "${_src}/orig/THESTING.mdf")
+  set(_medium "${_src}/orig/TheSting!.bin")
 else()
   set(_medium "${_src}/orig/2003-07.BIN")
 endif()

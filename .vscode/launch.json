@@ -50,7 +50,7 @@
       }
     },
     {
-      "name": "The Sting, scripted run (headless, virtual clock)",
+      "name": "The Sting, scripted run to the first room (headless)",
       "type": "cppdbg",
       "request": "launch",
       "preLaunchTask": "build game",
@@ -60,13 +60,15 @@
       "environment": [
         { "name": "RUST_BACKTRACE", "value": "1" },
         { "name": "RC_HEADLESS", "value": "1" },
-        { "name": "RC_CLOCK", "value": "virtual" },
-        { "name": "RC_FRAMES", "value": "1100" },
+        { "name": "RC_USER_DIR", "value": "${workspaceFolder}/target/try" },
+        { "name": "RC_RENDER_OUTPUT", "value": "1280x720" },
+        { "name": "RC_FRAMES", "value": "2000" },
         { "name": "RC_TRACE", "value": "fps" },
         { "name": "RC_SCREENSHOT", "value": "${workspaceFolder}/target/room.ppm" },
+        { "name": "RC_SCREENSHOT_FRAME", "value": "1900" },
         {
           "name": "RC_INPUT",
-          "value": "20:esc 60:esc 100:esc 140:esc 180:esc 220:esc 300:enter 360:esc 420:esc 480:esc 540:esc 600:esc 900:ctrl 960:ctrl"
+          "value": "20:esc 60:esc 100:esc 140:esc 180:esc 220:esc 1500:move@480,552 1510:click@480,552 1520:move@150,150"
         }
       ],
       "MIMode": "gdb",

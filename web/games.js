@@ -20,8 +20,7 @@ export const GAMES = {
     size: '800 MiB',
     web: 'thesting',
     icon: 'thesting.svg',
-    // The other languages follow once the executable that runs each is settled (docs/PLAN.md,
-    // "Versions").
+    // Which executable runs each language: docs/PLAN.md, "Versions".
     languages: [
       { code: 'de', label: 'Deutsch', title: 'Der Clou! 2', file: '2003-07.BIN',
         url: `${IA}SF2003-07/2003-07.BIN`, size: 816520320,
