@@ -179,6 +179,14 @@ pub fn run(title: &str, _app_id: &str, guest: impl FnOnce() + Send + 'static) ->
 fn run_bevy(title: &str, guest: impl FnOnce() + Send + 'static) {
     // The renderer draws on the window's GPU (handed over once Bevy has it).
     crate::gpu::expect_shared();
+    // The screen's size, asked for before anything is shown (a game that chooses its mode by it).
+    crate::window::start_as(crate::window::State {
+        width: SIZE.0,
+        height: SIZE.1,
+        maximized: false,
+        fullscreen: false,
+    });
+    crate::window::expect();
     std::thread::Builder::new()
         .name("guest-main".into())
         .stack_size(64 << 20)
