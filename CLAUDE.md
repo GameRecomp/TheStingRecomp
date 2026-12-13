@@ -23,16 +23,17 @@ Where they disagree with this page or the decision log, the later one holds.
 ## State (2026-12-13)
 
 - **Works, seen in runs**: all seven releases (de, en, fr, es, pl, hu, ru) reach their menus. In German the 3D city,
-  videos, CD music, sounds, saving and loading; in English the 2.x tutorial. The converter makes Linux packages; the
-  game also runs in the browser (Firefox).
+  videos, CD music, sounds, saving and loading; in English the 2.x tutorial. The converter makes Linux packages (of
+  several languages too) and one for the Nintendo Switch (not tried on a console); the game also runs in the browser
+  (Firefox).
 - **Our additions**: widescreen, antialiasing and anisotropic filtering (switches on the game's own video page),
   smooth textures, a frame rate limit and the frame rate shown (added to it), an information page, several languages
   in one package and the choice among them,
   resolutions up to 1600x1200 and a native one, a hardware cursor, `config.json`, the window as it was left.
 - **Open**: playing it through by hand; the other platforms' packages (CI
   builds them; no start on a real system is recorded);
-  M9 (release) and the rest of M10. The additions above were tried with the German build only; antialiasing and
-  anisotropic filtering do nothing in the browser yet. Saving and loading have not been tried again since frames are
+  M9 (release) and the rest of M10. The options pages were seen in all seven releases, what they set was tried in
+  German; antialiasing and anisotropic filtering do nothing in the browser yet. Saving and loading have not been tried again since frames are
   drawn on a thread of their own.
 
 ## Build, run, check
