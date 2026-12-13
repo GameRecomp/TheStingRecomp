@@ -1,39 +1,115 @@
 # TheStingRecomp – orientation for a new working session
 
 Static recompilation of Neo Software's burglary strategy game *The Sting!* (German: *Der Clou! 2*, JoWooD, 2001)
-into **Rust**, on a Rust runtime with a Bevy platform layer (Direct3D 7 on wgpu). Built from
-`../TechnoMageRecomp` (github.com/GameRecomp/TechnoMageRecomp, imported at `48d90c3`), the same architecture and
-conventions: **no C anywhere** (not even for lifted code) and **no SDL**. Start here, then read `docs/PLAN.md`
-(milestones, checklists, decision log), `docs/RESEARCH.md` and `docs/TARGETS.md`.
+into **Rust**: the original 32-bit Windows executable is translated ahead of time, and the translated code runs on a
+Rust runtime, our own reimplementation of the Windows and DirectX calls it makes (the "HLE" layer), and a Bevy/wgpu
+platform layer. Built from `../TechnoMageRecomp` (github.com/GameRecomp/TechnoMageRecomp, imported at `48d90c3`, its
+shared changes taken up to its 1.0.0): the same architecture and conventions, **no C anywhere**, **no SDL**.
 
-## State (2026-11-29)
+This page is enough to build, run, check and find the right file. Then, as needed:
 
-M0–M6 done, M7 and M8 mostly: all seven releases (de, en, fr, es, pl, hu, ru) reach their menus; videos, CD music,
-saves, the 2.x tutorial (a WebBrowser of ours) work; the converter makes Linux packages and runs in the browser.
-Open: playing through by hand, the other platforms' packages (CI), M9 (release), M10. A full native build compiles
-about 650 MB of lifted Rust: build with `-j 2` (memory).
+| Question | Read |
+|---|---|
+| How do the parts work together? Which module does what? | `docs/ARCHITECTURE.md` |
+| Commands, environment variables, scripted runs, measuring, packaging, VS Code | `docs/DEVELOPMENT.md` |
+| What is done, what is open, **why something is as it is** (decision log, newest last) | `docs/PLAN.md` |
+| How the game behaves, guest addresses, formats, the builds | `docs/RESEARCH.md` |
+| Media, executables, hashes | `docs/TARGETS.md`, `games/thesting/game.toml` |
+
+Older entries of the plan describe what was expected before the game ran (Direct3D 8, MCI videos, a `.x` parser).
+Where they disagree with this page or the decision log, the later one holds.
+
+## State (2026-12-13)
+
+- **Works, seen in runs**: all seven releases (de, en, fr, es, pl, hu, ru) reach their menus. In German the 3D city,
+  videos, CD music, sounds, saving and loading; in English the 2.x tutorial. The converter makes Linux packages; the
+  game also runs in the browser (Firefox).
+- **Our additions**: widescreen, antialiasing and anisotropic filtering (switches on the game's own video page),
+  resolutions up to 1600x1200 and a native one, a hardware cursor, `config.json`, the window as it was left.
+- **Open**: playing it through by hand; the other platforms' packages (CI
+  builds them; no start on a real system is recorded);
+  M9 (release) and the rest of M10. The additions above were tried with the German build only; antialiasing and
+  anisotropic filtering do nothing in the browser yet. Saving and loading have not been tried again since frames are
+  drawn on a thread of their own.
+
+## Build, run, check
 
 ```sh
-cargo run -p rc-cli --release -- extract orig/2003-07.BIN    # M1: → orig/thesting/cd-de/
-cargo run -p rc-cli --release -- lift orig/thesting/cd-de    # M3: generated/ (64 shards)
-cargo build --release -p thesting
-target/release/thesting --game-dir orig/thesting/cd-de       # RC_* options: docs/DEVELOPMENT.md
-tools/audit.sh                                               # what the pre-commit hook runs
+# Once: the game from its medium (orig/ is git-ignored; another language: docs/DEVELOPMENT.md, "Inputs")
+cargo run -p rc-cli --release -- extract orig/2003-07.BIN                # → orig/thesting/cd-de/
+
+# Every day: the game's code as machine code by Cranelift (lifts by itself when needed; seconds after a change)
+cmake --preset dev && cmake --build --preset dev                         # → build/dev/bin/thesting
+build/dev/bin/thesting --game-dir orig/thesting/cd-de
+
+# Before each commit
+cargo fmt --all
+RC_NO_GENERATED=1 cargo clippy --all-targets -- -D warnings
+RC_NO_GENERATED=1 cargo clippy -p thesting-web --target wasm32-unknown-unknown -- -D warnings
+RC_NO_GENERATED=1 cargo test -p rc-hle -p rc-platform -p rc-runtime      # and the crates you touched
+tools/audit.sh                                                           # what the pre-commit hook and CI run
 ```
+
+The other way, the lifted **Rust** compiled in (presets `release`, `dev-rust`), builds about 170 MB of source in 64
+shard crates: many minutes to hours and much memory, so use `-j 2`. It is needed only to step through lifted code
+or for a release build. `RC_NO_GENERATED=1` leaves the lifted code out.
+
+**Look at the result yourself**, without a window: this run ends in the first 3D room (checked 2026-12-13).
+
+```sh
+RC_HEADLESS=1 RC_USER_DIR=target/try RC_RENDER_OUTPUT=1280x720 RC_FRAMES=2000 RC_TRACE=fps \
+  RC_SCREENSHOT=target/room.ppm RC_SCREENSHOT_FRAME=1900 \
+  RC_INPUT="20:esc 60:esc 100:esc 140:esc 180:esc 220:esc 1500:move@480,552 1510:click@480,552 1520:move@150,150" \
+  build/dev/bin/thesting --game-dir orig/thesting/cd-de
+```
+
+Always set `RC_USER_DIR`, or the run uses the player's own saves and settings. Clicks are in the game's resolution,
+which the native setting takes from `RC_RENDER_OUTPUT` (1280x720 gives 960x720): another size needs other
+coordinates. More in `docs/DEVELOPMENT.md`, "Scripted runs" and "Measuring".
+
+## Where to change what
+
+| Task | Place |
+|---|---|
+| A Windows or DirectX function | `hle/src/<dll>.rs` (`kernel32`, `user32`, `gdi`, `msvcrt`, `ddraw`, `d3d`, `dinput`, `dsound`, ...) |
+| Something only this game needs, guest addresses | `games/thesting/src/patches.rs`, its hooks listed per build in `games/thesting/game.toml` |
+| The program's start, settings, window defaults | `games/thesting/src/lib.rs`, `hle/src/config.rs` |
+| Window, mouse, keyboard, gamepads, full screen | `platform/src/bevy_app.rs`; scripted input and video skipping: `hle/src/lib.rs` |
+| The picture: a draw's vertices / batches, flips, render thread / wgpu | `hle/src/raster.rs` / `hle/src/d3d.rs` / `platform/src/gpu/` (browser: `gpu/web.rs`, `web/gl.js`) |
+| Videos / CD music / sounds | `hle/src/amstream.rs` and `mpeg/` / `hle/src/mci.rs` / `hle/src/dsound.rs`, `mixer.rs` |
+| Guest memory, threads, calls, files, gdb | `runtime/src/` |
+| The translation itself | `recomp/crates/` (`rc-discover` → `rc-x86` → `rc-ir` → `rc-emit-*`) |
+| The converter page and player | `web/`, `games/thesting-web/` |
 
 ## Facts that matter
 
-- Inputs (git-ignored, in `orig/`): the archive.org media listed in `docs/TARGETS.md`, abandonware. German:
-  SCREENFUN 07/2003 cover CD (`2003-07.BIN`: raw MODE1/2352 data track plus 11 audio tracks: the music), V1.0d,
-  plain. The 2.x releases (English 2.0e and Spanish 2.0g inside **SecuROM**; Polish 2.0f, French 2.0j, Hungarian
-  2.0h plain) are measured; which plain executable runs the SecuROM languages is open (PLAN, "Versions").
-- The installer is **Wise** (raw deflate streams with CRC-32 in the overlay; the script's encoding is open); the
-  executable is copied from the CD's `Setup/` folder; the videos (`Game/Movies/*.mpg`, MPEG-1) stay on the CD.
-- `Clou2.exe`: MSVC 6, **MFC42 and MSVCRT as DLLs**, C++ exceptions, base `0x400000`, **no relocations**, not
-  packed. Imports: MFC42 (241 by ordinal), MSVCRT, MSVCIRT, kernel32, user32, gdi32, winmm (MCI, mixer, timers),
-  advapi32 (registry `Software\neoSoftware\DerClou!2`), shell32, shlwapi, ole32, DirectDraw 7, DirectInput,
-  DirectSound, d3dxof; Direct3D 8 through `LoadLibraryA`.
-- Shipped and lifted: `MFC42.DLL`, `MSVCIRT.DLL`. HLE: everything else, including `MSVCRT.DLL` (not shipped).
+- **The game draws with Direct3D 7** through DirectDraw 7. `D3D8.DLL` is only loaded by its DirectX version check.
+  Its videos (MPEG-1) come through DirectShow's multimedia streams, its music from the CD's audio tracks (MCI).
+- The executable (`Clou2.exe` German V1.0d; 2.x: `Sting.exe`, Hungarian `nagybalhe.exe`, Russian `VaBank.exe`): MSVC 6, C++ exceptions, base `0x400000`, **no relocations**. Lifted:
+  the executable, `MFC42.DLL` (at `0x01000000`) and `MSVCIRT.DLL` (at `0x01100000`). Everything else is HLE, `MSVCRT`
+  too. The only import without an implementation is `d3dxof!DirectXFileCreate`, which no run has reached.
+- **Five executables run the seven releases**: English and Spanish run on the French V2.0j, as their own are inside
+  SecuROM, which is never undone here. An address in `patches.rs` must be found for all five, and usually only the
+  German game is on disk. So find things by behaviour or by a checked search in memory, with "hidden" or "off" as
+  the fallback, rather than by a new address.
+- **Guest threads are cooperative**: one runs at a time. A frame is drawn on the render thread while the game goes on
+  to the next (`d3d::batch::flip_beside`); whatever touches the renderer on the game's thread goes through `renderer()`
+  or `settle()` first, and a job for that thread must not read guest memory.
+- **Settings** are in `config.json` in the user directory: `graphics` and `window` are ours, `registry` is what the game
+  keeps in the registry. The game writes its settings only when its window is destroyed.
+- Inputs are abandonware from archive.org; `docs/TARGETS.md` lists them with hashes.
+
+## Traps
+
+- Changing `hooks` or `points` in `game.toml` needs a new lift. The CMake build does it; a plain cargo build stops.
+- `RC_CLOCK=virtual` makes runs reproducible but stands still between frames: after loading (about frame 1600) the
+  game waits for ever. Use the real clock for anything longer.
+- With the real clock two runs never give the same picture: the figure moves and the lanterns flicker. Compare
+  against a second run of the **old** program before calling a difference a bug.
+- Frame times depend on what else the machine does. Measure old and new back to back, more than once.
+- Headless the pointer is in the picture; with a window it is the system's cursor, missing from screenshots.
+- The process can end with code 0 although a thread panicked: look for `panicked` in the log too.
+- The power lines stay jagged with antialiasing: they are alpha-tested textures, not edges.
 
 ## Conventions (same as TechnoMageRecomp)
 
@@ -43,11 +119,13 @@ tools/audit.sh                                               # what the pre-comm
   behaviour described in our own words are fine.
 - Every source file starts with `SPDX-License-Identifier: MIT`; no absolute home paths.
 - Docs, code and comments in English (the maintainer writes in German).
-- Commits in logical steps; author **and** committer `TerminShock <357108427+TerminShock@users.noreply.github.com>`
-  (as in the initial commit). Never the local git identity. Messages describe the change only: no AI tools, models
-  or attribution trailers (`tools/hooks/commit-msg` enforces it).
+- Commits in logical steps, each finished and checked step at once; push only when asked. Author **and** committer
+  `TerminShock <357108427+TerminShock@users.noreply.github.com>` (as in the initial commit), set through
+  `GIT_AUTHOR_NAME`, `GIT_AUTHOR_EMAIL`, `GIT_COMMITTER_NAME` and `GIT_COMMITTER_EMAIL`. Never the local git identity.
+  Messages describe the change only: no AI tools, models or attribution trailers. `tools/hooks/` enforces both the
+  message and the audit, once switched on for the clone: `git config core.hooksPath tools/hooks`.
 - No personal data anywhere in the repository.
 - Keep the docs current: tick `docs/PLAN.md`, findings to `docs/RESEARCH.md` (unknowns **(open)**), decisions to
-  the decision log, new builds to `docs/TARGETS.md` and the manifest first.
-- `/tmp` may be a RAM disk and the disk is not large: big artifacts go under `target/` or `orig/`, and
-  intermediate images are deleted after use.
+  the decision log, new builds to `docs/TARGETS.md` and the manifest first. Keep "State" and "Traps" here true.
+- `/tmp` may be a RAM disk and the disk is not large (`target/` alone grows past 20 GB): big artifacts go under
+  `target/` or `orig/`, and intermediate images are deleted after use.

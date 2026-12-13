@@ -3,8 +3,9 @@
 ## Requirements
 
 - Rust stable (`rust-toolchain.toml` installs `rustfmt`, `clippy` and the `wasm32-unknown-unknown` target).
-- Nothing else: no C compiler, no SDL. CMake (3.25) and Ninja only for the optional IDE front end below. On Linux Bevy needs the usual system libraries (Vulkan or GL driver,
-  X11 or Wayland, ALSA or PulseAudio/PipeWire, udev for gamepads) and their development packages to build.
+- CMake (3.25) and Ninja for the everyday build and VS Code: a front end that calls cargo and lifts when needed;
+  cargo alone does too. No C compiler, no SDL.
+- On Linux Bevy needs the usual system libraries (Vulkan or GL driver, X11 or Wayland, ALSA or PulseAudio/PipeWire, udev for gamepads) and their development packages to build.
 - For the difftests (M3): the `i686-unknown-linux-gnu` target.
 - For the browser build (M8): `wasm-bindgen-cli` matching the crate version.
 
@@ -17,7 +18,7 @@ cargo run -p rc-cli --release -- download --dest orig thesting de   # archive.or
 cargo run -p rc-cli --release -- extract orig/2003-07.BIN            # → orig/thesting/cd-de/ (about 5 s)
 ```
 
-The other languages the same way (`en`, and those docs/TARGETS.md lists once they are pinned). `extract` reads the
+The other languages the same way (`en`, `fr`, `es`, `pl`, `hu`, `ru`; docs/TARGETS.md). `extract` reads the
 data track (ISO 9660), unpacks the Wise installer, copies the executable from `Setup/`, the videos
 (`Game/Movies/`) to `cd/` and the audio tracks to `cd/tracks/` (for the virtual CD drive's MCI `cdaudio`).
 
@@ -25,11 +26,13 @@ data track (ISO 9660), unpacks the Wise installer, copies the executable from `S
 
 ```sh
 cargo run -p rc-cli --release -- lift orig/thesting/cd-de   # → generated/thesting/ (64 shard crates)
-cargo build --release -p thesting                      # build time measured in M3
+cargo build --release -p thesting -j 2
 target/release/thesting --game-dir orig/thesting/cd-de
 ```
 
-Which executable the English variant runs is open (docs/RESEARCH.md, "Versions"). A build without lifted code (`RC_NO_GENERATED=1`) is
+This is the long way (see "Quick builds" for the everyday one): about 170 MB of Rust, a clean release build 13 minutes on
+8 cores with 19 GB of memory, far longer with little; `-j 2` keeps the memory down. English and Spanish run on the
+French CD's executable, which `extract` takes from that CD (a supplement: have it in `orig/` too). A build without lifted code (`RC_NO_GENERATED=1`) is
 the template the converter puts its Cranelift code beside; it runs a package's `data/code-<target>-….bin`.
 
 ### The mouse pointer
@@ -66,18 +69,22 @@ stack goes through them. There are no lines or variables of lifted code; the reg
 | Variable | Effect |
 |---|---|
 | `RC_GAME_DIR` | the installed game (same as `--game-dir`) |
-| `RC_USER_DIR` | where saves and `the game's registry key` go (default: the platform's data directory) |
+| `RC_USER_DIR` | where saves and `config.json` go, in its folder `thestingrecomp` (default: the platform's data directory, on Linux `~/.local/share`). Set it for every trial run: without it the run uses the player's own |
 | `RC_HEADLESS=1` | no window (same as `--headless`); frames only for screenshots |
 | `RC_RENDERER=soft` | Direct3D in the software rasterizer instead of wgpu |
-| `WGPU_BACKEND=vulkan` (or `gl`, `dx12`, `metal`) | the graphics backend, for the window and the headless renderer alike (headless otherwise takes any: OpenGL in a virtual machine with llvmpipe, which misses some copies, docs/RESEARCH.md); without it the window follows the settings' `"renderer": "auto"` (the default: Vulkan, Direct3D 12, Metal; on Windows Vulkan, Direct3D 12 only with DXC's `dxcompiler.dll`, else OpenGL) or `"renderer": "opengl"` in `config.json` |
+| `WGPU_BACKEND=vulkan` (or `gl`, `dx12`, `metal`) | the graphics backend, for the window and the headless renderer alike (headless otherwise takes any: OpenGL in a virtual machine); without it the window follows the settings' `"renderer": "auto"` (the default: Vulkan, Direct3D 12, Metal; on Windows Vulkan, Direct3D 12 only with DXC's `dxcompiler.dll`, else OpenGL) or `"renderer": "opengl"` in `config.json` |
 | `RC_FRAMES=n` | end after `n` presented frames |
 | `RC_SCREENSHOT=file.ppm`, `RC_SCREENSHOT_FRAME=n` | write frame `n` (default: the first) |
-| `RC_INPUT="frame:key …"` | scripted input: `esc enter space ctrl alt z x m i s q tab f11 f12 up down left right click@x,y move@x,y press@b release@b wheel@n turn@dx,dy` (mouse button b: 0 left, 1 right, 2 middle; the wheel, 120 a notch; a raw movement), `close` (the window's close button) (`a-b:key` holds a key from frame a to b), the gamepad held four frames: `pad-square pad-triangle pad-cross pad-circle pad-l1 pad-l2 pad-r1 pad-r2 pad-select pad-start pad-left pad-right pad-up pad-down`, an on-screen button at `tap@x,y`; `fullscreen` switches between window and full screen as F11 does; `point@x,y` moves the pointer to a point of the screen with its margins (`move@` and `click@` take the game's coordinates) |
+| `RC_INPUT="frame:key …"` | scripted input: `esc enter space ctrl alt shift tab backspace up down left right`, the letters, the digits, `f1` to `f12`; `click@x,y move@x,y press@b release@b wheel@n turn@dx,dy` (mouse button b: 0 left, 1 right, 2 middle; the wheel, 120 a notch; a raw movement), `close` (the window's close button) (`a-b:key` holds a key from frame a to b), the gamepad held four frames: `pad-square pad-triangle pad-cross pad-circle pad-l1 pad-l2 pad-r1 pad-r2 pad-select pad-start pad-left pad-right pad-up pad-down`, an on-screen button at `tap@x,y`; `fullscreen` switches between window and full screen as F11 does; `point@x,y` moves the pointer to a point of the screen with its margins (`move@` and `click@` take the game's coordinates) |
 | `RC_PAD_STYLE=playstation\|xbox\|nintendo`, `RC_TOUCH=1` | scripted runs: the gamepad's buttons as that maker's; touch as the input in use (the on-screen buttons shown) |
 | `RC_RENDER_OUTPUT=WxH` | without a window: the window size native resolution and widescreen follow (scripted runs) |
+| `RC_WINDOW_SIZE=WxH` | the window's size at the start, instead of the one kept |
+| `RC_MOUSE=cursor` | the camera follows the cursor's way, not the mouse's raw movements ("The mouse pointer") |
+| `RC_AUDIO_DUMP=file.wav` | the mixed sound into a file (to check sound without speakers) |
 | `RC_AUDIO=alsa` | Linux: the sound through Bevy's audio (ALSA) rather than straight to PulseAudio or PipeWire's server for its clients (`libpulse-simple`, loaded at run time; ALSA when it is missing) |
 | `RC_CLOCK=virtual` | the guest's clock advances by frames (reproducible runs; smooth textures and fonts are enlarged at once, not in the background); it stands still between frames, so the game waits for ever where it polls `QueryPerformanceCounter` without drawing (after loading, frame 1600 or so of a scripted run): the real clock for anything longer |
-| `RC_TRACE=imports,files,fps,debug,rumble` | trace import calls, file opens, frame rate and where its time goes, `OutputDebugString`, the force feedback's strength |
+| `RC_TRACE=imports,files,fps,debug,rumble` | trace import calls (every one, COM methods too, without a filter: `grep` the output for the function), file opens, frame rate and where its time goes, `OutputDebugString`, the force feedback's strength |
+| `RC_TRACE=d3d,cursor` | the Direct3D commands of a frame without the GPU; the pointer's images |
 | `RC_TRACE=windows` | `ShowWindow` and window positions (and the WebBrowser's rectangles) |
 | `RC_TRACE=eh,res,gdi` | exceptions as they are dispatched, caught and unwound (which frame takes the continuation); `FindResourceA`; GDI text and blits |
 | `RC_WATCH=<hex address>` | a 32-bit guest value checked at every indirect call and import: each change logged with the call it came before (thread, `esp`, `ebp`, return address) |
@@ -87,12 +94,39 @@ stack goes through them. There are no lines or variables of lifted code; the reg
 | `RC_WINDOW_SHOT=frame:file.ppm` | the window's picture as Bevy rendered it, once that frame has been shown (under `xvfb-run` too, where a screen capture shows no Vulkan window) |
 | `RC_FRAME_HASHES=file` | a line per frame shown: its size and a hash of its pixels; two scripted runs (virtual clock) before and after a change compared frame by frame show any change in the picture |
 
-A scripted run (the keys and frames to the first scene are worked out in M5):
+### Scripted runs
+
+The way to see a change without a window or a hand at the mouse. This one skips the intro, closes the menu the game
+starts with and stands in the first 3D room (German; seen 2026-12-13):
 
 ```sh
-RC_HEADLESS=1 RC_INPUT="20:esc 60:esc 100:enter" RC_FRAMES=600 RC_SCREENSHOT=menu.ppm RC_SCREENSHOT_FRAME=590 \
-  RC_TRACE=fps target/release/thesting --game-dir orig/thesting/cd-de
+RC_HEADLESS=1 RC_USER_DIR=target/try RC_RENDER_OUTPUT=1280x720 RC_FRAMES=2000 RC_TRACE=fps \
+  RC_SCREENSHOT=target/room.ppm RC_SCREENSHOT_FRAME=1900 \
+  RC_INPUT="20:esc 60:esc 100:esc 140:esc 180:esc 220:esc 1500:move@480,552 1510:click@480,552 1520:move@150,150" \
+  build/dev/bin/thesting --game-dir orig/thesting/cd-de
 ```
+
+- Clicks are in the game's resolution. The native one, the default, is the largest 4:3 screen in `RC_RENDER_OUTPUT`:
+  960x720 here. With another size the click misses, and the run stays in the menu without any error.
+- The user directory keeps `config.json` between runs. Remove it for a run with the defaults, or write one with the
+  settings to try, such as `{"graphics":{"antialiasing":false}}`, to `<RC_USER_DIR>/thestingrecomp/config.json`.
+- The screenshot is a PPM; with a window the pointer is not in it.
+- What needs a real window (pointer, full screen, closing) can be tried under `Xvfb` with a window manager such as
+  openbox and events through XTest. Without a window manager full screen gets the wrong size.
+- After a run look for `panicked` in its output: the exit code can be 0 all the same.
+
+### Measuring
+
+Add `RC_TRACE=fps,profile RC_PROFILE=target/p.csv` to the run above and average the columns over the frames in the
+room (1700 on). `total_us` is the frame, `game_us` the game's own code with everything unnamed, `record_us` the draws
+taken in, `gpu_wait_us` the game waiting for the frame before, `render_thread_us` that frame on its own thread, beside
+the others. The slower of the two threads sets the frame rate.
+
+- Compare the old and the new program back to back and at least twice: on a busy machine the same program differs by
+  half. A menu over the room is a still picture and much faster than the room; look at the screenshot.
+- `perf record -F 999 -g` names the game's functions only from a file it can read; Cranelift's code is shown as
+  addresses. `perf` copies every program it sees into `~/.debug` (a gigabyte each) unless given `-N`.
+- Reference, German, the room at 1280x720 with all options on, in a virtual machine: 35 to 42 frames a second.
 
 ## The project's changes to the game
 
@@ -108,7 +142,15 @@ The program's own settings (`renderer`: "auto" or "opengl", `widescreen`, `antia
 `config.json` in the user directory, section `graphics` (`"resolution"`: "native", the default, or "1280x960", ...); the game's own settings are its section `registry` (the values
 the game writes under its key; `rc_hle::config`, `rc_hle::advapi32`). `TheStingRecomp.cfg` and `registry.txt` of
 older versions are read once, when there is no `config.json` yet. Section `window`: its size and whether it is full
-screen, as it was left. The game writes its settings when its window is destroyed, so closing ours does that first.
+screen, as it was left. Our own sections are written as soon as something changes (the page applied, a resolution chosen, the window
+resized). The game writes its section when its window is destroyed, so closing ours does that first; a run that
+`RC_FRAMES` ends does not (a script ends with `close` for that).
+
+**Another setting for the player.** The video page has room for three switches, the places of the game's own, and all
+three are taken (`patches::SWITCHES`: a setting in `config.json`, a function that sets it, its line's text in the seven
+languages in their code pages, Russian in Windows-1251). A fourth needs new elements in the game's menu object, which
+nothing here makes yet: either find how the page's builder adds a line and a box, in all five executables, or keep the
+setting in `config.json` only. The resolutions are display modes of ours (`patches::RESOLUTIONS`), not switches.
 
 ## Convert (what players run)
 
@@ -216,7 +258,8 @@ RC_FRAMES=1100 RC_INPUT="…" RC_SCREENSHOT=room.ppm RC_SCREENSHOT_FRAME=1090 \
 tools/web-test/run GAME_DIR out "RC_FRAMES=1100&RC_TRACE=fps&shots=1090&RC_INPUT=…"
 ```
 
-With `cfg=smooth_fonts%3D1%3Bwidescreen%3D1` the test page starts with those lines in the project's settings file.
+With `cfg=widescreen%3D0` the test page starts with that line in the old settings file, of which only `widescreen` and
+`renderer` are still taken.
 With `hashes=1` the test page writes a hash of every frame to `out/hashes` (a line a frame); a run with
 `RC_GPU_RESIDENT=0&RC_CLOCK=virtual` beside one without compares the WebGL2 path kept on the GPU with the read-back one.
 
@@ -248,7 +291,7 @@ VS Code picks a preset from `CMakePresets.json`, and `.vscode/` has the tasks an
 | `audit`, `fmt`, `clippy`, `cargo-test` | the checks, also CTest tests (`ctest --preset release`) |
 
 The builds land in cargo's `target/` as usual and are linked (copied on Windows) into `build/<preset>/bin/`, which
-the debug configurations start: the game in German or English, the scripted run to the first room, `recomp
+the debug configurations start: the game in German or English, the scripted run to the first room (`target/room.ppm`), `recomp
 lift`, and attaching to a running game. They use gdb through `rust-gdb` on Linux (from rustup; VS Code must find
 it on `PATH`) and the Visual Studio debugger on Windows. From a terminal:
 
@@ -263,6 +306,10 @@ cmake --build --preset release --target lift   # lift again
 ```sh
 tools/audit.sh
 cargo fmt --all --check
-cargo clippy --all-targets -- -D warnings
-cargo test
+RC_NO_GENERATED=1 cargo clippy --all-targets -- -D warnings
+RC_NO_GENERATED=1 cargo clippy -p thesting-web --target wasm32-unknown-unknown -- -D warnings
+RC_NO_GENERATED=1 cargo test
 ```
+
+Without `RC_NO_GENERATED=1` cargo compiles the lifted Rust in `generated/` along, for hours in a dev build. Tests marked
+`ignored` need the media in `orig/`.

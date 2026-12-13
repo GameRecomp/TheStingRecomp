@@ -19,8 +19,8 @@ Measured 2026-11-29 from the archived media (TARGETS.md). The version string is 
 - **1.x** is the German release (linked 2001-03-18, three months before the others). Its registry key is
   `Software\neoSoftware\DerClou!2`, its world file `clou2.wld`, its executable `Clou2.exe`.
 - **2.x** is every other release: English 2.0e (2001-05-22), Polish 2.0f (07-23), Spanish 2.0g (08-16), French
-  2.0j (08-24), Hungarian 2.0h (09-11). Key `Software\neoSoftware\TheSting!` (Hungarian: `ANagyBalhe!`), world
-  `Sting.wld`, executable `Sting.exe` (Hungarian: `nagybalhe.exe`). The letters are builds, not a common
+  2.0j (08-24), Hungarian 2.0h (09-11), Russian 2.0k (08-06, `VaBank.exe`, with the German key). Key
+  `Software\neoSoftware\TheSting!` (Hungarian: `ANagyBalhe!`), world `Sting.wld`, executable `Sting.exe` (Hungarian: `nagybalhe.exe`). The letters are builds, not a common
   sequence by date: the Hungarian 2.0h is newer than the French 2.0j.
 - **SecuROM**: the English and the Spanish executables carry `.cms_t` and `.cms_d` and a separate `.idata`
   (SecuROM's wrapper); the others are plain. The German one is from a magazine's cover CD and plain.
@@ -52,14 +52,13 @@ Measured 2026-11-29 from the archived media (TARGETS.md). The version string is 
   `DirectX/` (the DirectX 8 redistributable), `DCOM95/`. The European upload (`the-sting_202609`) is the same disc.
 - **French**: a raw Alcohol image (`.mdf`) inside a zip. **Spanish**: a 7z holding a raw `.bin`/`.cue` (11 audio
   tracks), a cover and a "fix" zip (not used). **Hungarian**: `.bin`/`.cue` (11 audio tracks). **Polish**: a Nero
-  image (`.nrg`) of the data track only (a 2003 re-release with a DivX bundle and a PDF manual; its videos are
+  image (`.nrg`) with the data track in 2048-byte sectors and 11 audio tracks (a 2003 re-release with a DivX bundle and a PDF manual; its videos are
   MPEG-1 too, re-encoded smaller); InstallShield setup. **Russian (Va-Bank!)**: a RAR holding the raw image
-  (`VABANK.bin`, 11 audio tracks), its world file again and a `Content.bin`; InstallShield with version-4
-  cabinets.
+  (`VABANK.bin`, 11 audio tracks), its world file again and a `Content.bin`; InstallShield with an early
+  version-5 cabinet (its version field says 4) that holds its own header.
 - The German audio tracks: 11, from sector 260 343 of the image to its end, 1:18 to 2:23 each (`cd_audio` in
   the manifest, from the cue sheet); `recomp extract` writes them as WAVs.
-- Every release has **eleven audio tracks** but the Polish (none: its music is **(open)**: perhaps the
-  re-release dropped it or the dump did).
+- Every release has **eleven audio tracks**.
 
 ## The installer (Wise)
 
@@ -123,7 +122,8 @@ German `Clou2.exe` V1.0d (the plain 2.x builds alike):
   the game's settings when the page opens and writes them back when it is applied; the bytes come from and go to
   the registry values `Shadowmaps`, `MipMap` and `HighResTextures` (MFC's profile functions) at start and exit.
   The addresses of each build are in `games/thesting/src/patches.rs`.
-- **Saves**: `%s\data\~TempGame.tmp` suggests a `data` folder in the install **(open)**.
+- **Saves**: `Savegame\gameNNN.gam` with a folder `gameNNN_plans\`, and `data\~TempGame.tmp`, in the install's
+  folder; the runtime puts them into the user directory.
 - A screenshot key writes `c:\snapshot%05d.bmp` (to map into the user directory).
 
 ## Start-up (seen in runs)
@@ -181,9 +181,9 @@ German `Clou2.exe` V1.0d (the plain 2.x builds alike):
 
 - `clou2.wld` / `Sting.wld`: one file starting with `WRLD`, read by the game itself. Nothing in the HLE needs it.
 - The sounds: plain RIFF WAVE (PCM) files.
-- The videos: MPEG-1 system streams (`file`: "MPEG sequence, v1, system multiplex"); the codecs inside (video
-  and Layer II audio expected) **(open)**.
-- `.x` files through d3dxof: where they are (the world file, resources) **(open)**.
+- The videos: MPEG-1 system streams with MPEG-1 video (352×264) and Layer II audio, decoded by `rc-mpeg`.
+- `.x` files through d3dxof: no run has asked for one (`DirectXFileCreate` is not implemented); probably only the
+  developer tools inside the game load them **(open)**.
 
 ## Platforms
 

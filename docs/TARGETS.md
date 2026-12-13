@@ -20,9 +20,8 @@ on archive.org; the converter downloads the pinned ones from the fixed URLs belo
 | – | Russian *Triada* | [`sting_202406`](https://archive.org/details/sting_202406) | `Sting Триада.rar` | 410 266 303 | `ddfabe2ef979b64c3f72a010bb384dd23b63a408bc0c3ddff1320e26b0907614` | – | – | downloaded; an unofficial translation (to check) |
 | – | Russian *XXI vek* | [`sting-21`](https://archive.org/details/sting-21) | `Sting 21 век.rar` | 260 378 133 | `0c6941999c4704a38338038e5f354ecd50c610a38921c0a210cc8b42ecfdcc69` | – | – | downloaded; an unofficial translation (to check) |
 
-Download URLs of the pinned media (fixed; the page uses `/cors/` instead of `/download/`):
-
-- `https://archive.org/download/SF2003-07/2003-07.BIN`
+The download URLs of the pinned media are fixed, in the manifest (`url`) and in `web/games.js` (there `/cors/` instead of
+`/download/`).
 
 The German cue sheet (`2003-07.CUE`, 775 bytes, SHA-256
 `a863e034b300602dbc4d469848ec19c9751316bf5ed7198b01b472921fc0eddf`) carries the audio tracks' positions in the one
@@ -39,6 +38,7 @@ image file (track 2 at 57:51:18 after a two-second pregap, track 12 at 75:27:60)
 | `Setup/Sting.exe` | `cd-pl` | 10 219 520 | `866867868588748383fbd2eae76b7b2d023f2fba284bba5763ccebc373cc14d0` | 2001-07-23 16:18:40 | V2.0f; plain; `Software\neoSoftware\TheSting!` |
 | `Setup/Sting.exe` | `cd-fr` | 10 448 896 | `f5402a55911ec001e416bdc1993a30d2c2bf0b5f0fd516122e06567fd42fc713` | 2001-08-24 15:45:56 | V2.0j; plain |
 | `Setup/Sting.exe` | `cd-es` | 10 725 507 | `2b159b6d7d74898a49b9ed1716a2a112ab346316014d1660fa6a6a489388f6bb` | 2001-08-16 09:21:49 | V2.0g; SecuROM |
+| `VaBank.exe` | `cd-ru` | 11 251 712 | `2b068f30745e19a9a53085a3eed22c6b2c6aa2ed4d61f8cf682054cb96b09197` | 2001-08-06 | V2.0k; plain; `Software\neoSoftware\DerClou!2` |
 | `Setup/nagybalhe.exe` | `cd-hu` | 10 522 624 | `df701e3da07b497c90288f014941f2023545c3a71a80a1ddf5da4352290e234b` | 2001-09-11 14:47:04 | V2.0h; plain; `Software\neoSoftware\ANagyBalhe!` |
 
 All are MSVC 6 (linker 6.0), base `0x400000`, without relocations, with MFC42 and MSVCRT as DLLs. The plain 2.x
@@ -58,8 +58,8 @@ they differ mostly in `.rsrc` (8.3 to 8.6 MiB: the localised user interface).
 
 The US installer (`Setup.exe`, 27 499 910 bytes, `0b5a098e…`) holds the same three DLLs (identical hashes) and
 `Sting.wld` (89 446 924 bytes). The French, Spanish and Hungarian `Setup.exe` (27.6–27.7 MB, linked 2000-04-25) are
-the same Wise stub with other contents; the Polish and Russian CDs use InstallShield (`Setup.inx`; `data1.cab` of
-version 4 with the header inside).
+the same Wise stub with other contents; the Polish and Russian CDs use InstallShield (`Setup.inx`; the Polish
+version 6, the Russian an early version-5 `data1.cab` with the header inside).
 
 ## Demos (not targeted)
 

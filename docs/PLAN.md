@@ -1,5 +1,12 @@
 # Plan
 
+**Where it stands (2026-12-13):** M1 and M3 to M6 reach what they were for, M7 and M8 are under way, M9 (the release)
+has not begun, parts of M10 are done early. Next: play the German game through by hand, then start the other platforms'
+packages. How to read this page: "Starting point" and the milestones' texts were written before the game ran, and some
+expected things are not so (the game draws with **Direct3D 7**, not 8; its videos come through DirectShow's streams, not
+MCI); items settled in another way than planned say so. The **decision log** at the end has the reasons, newest last,
+and wins where the two disagree.
+
 ## Goals
 
 1. **The Sting! runs natively** from its original executable: *The Sting!* / *Der Clou! 2* (Neo Software,
@@ -13,7 +20,7 @@
    game code** are Rust. No C, no C++, no assembly sources, no C compiler in any build. `tools/audit.sh` refuses C
    sources.
 4. **Rust-native platform, no SDL: Bevy** on wgpu, winit and cpal (PulseAudio directly on Linux), as in
-   TechnoMageRecomp. Direct3D 8 is drawn by our own renderer on wgpu (WebGL2 in the browser).
+   TechnoMageRecomp. Direct3D 7 is drawn by our own renderer on wgpu (WebGL2 in the browser).
 5. **Same architecture as TechnoMageRecomp** (github.com/GameRecomp/TechnoMageRecomp), which this project is
    built from: its recompiler crates (`recomp/`), runtime (`rc-runtime`, `rc-abi`), HLE layer (`rc-hle`), platform
    layer (`rc-platform`), shell, shard crates, converter (CLI and browser page), CI and packaging, imported at a
@@ -28,6 +35,8 @@ setup programs, the game's built-in developer tools (model and texture viewers b
 demos, the warez repacks.
 
 ## Starting point
+
+(As planned on 2026-11-29; what came of it is in the milestones and the decision log.)
 
 Upstream is **TechnoMageRecomp at `48d90c3`** (2026-11-29), imported in M0. What it brings and what changes here:
 
@@ -84,17 +93,17 @@ Status: ✅ done · 🔶 in progress · ⬜ not started
 | #   | Milestone | Status | Exit criterion |
 |-----|-----------|--------|----------------|
 | M0  | Foundation | 🔶 | Plan and docs; TechnoMageRecomp's workspace imported at `48d90c3` and renamed (`games/thesting`); the game's root and executable as runtime settings; CI and audit hook; `games/thesting/game.toml` pins the German and English media and every binary; `recomp identify` recognises them. |
-| M1  | Read the inputs | 🔶 | `recomp extract` turns every pinned medium into `orig/thesting/<variant>/` without third-party tools: the data track, the Wise installer (every file by its CRC-32, then by the manifest's SHA-256), the executable, the videos and the audio tracks (`cd/`); the registry values the installer would write. |
+| M1  | Read the inputs | ✅ | `recomp extract` turns every pinned medium into `orig/thesting/<variant>/` without third-party tools: the data track, the Wise installer (every file by its CRC-32, then by the manifest's SHA-256), the executable, the videos and the audio tracks (`cd/`); the registry values the installer would write. |
 | M2  | Find the code | 🔶 | Coverage report for `Clou2.exe`, `MFC42.DLL` and `MSVCIRT.DLL`: 100 % classified, every leftover settled by analysis or a manifest hint; the Direct3D 8 calls and the MCI commands listed; the versions measured against each other (`recomp codediff`). |
-| M3  | Lift and build | 🔶 | Every function lifts; no trap in reachable code; `rc-emit-rust` output compiles warning-free into `thesting`; difftests for every new instruction form (SSE, 3DNow! if used). |
-| M3c | C++ runtime | 🔶 | `rc-hle::msvcrt` covers the imports of the game, MFC42 and MSVCIRT; C++ exceptions thrown and caught across lifted code (tests with a hand-made guest program); MFC42 lifted, its `DllMain` and `AfxWinInit` run. |
-| M4  | Boots | 🔶 | MFC's `WinMain`: the application object, the main window (window classes, message maps through `AfxWndProc`), the registry read, the CD found, DirectDraw 7 enumerated, Direct3D 8 created. |
-| M5  | Picture and input | 🔶 | The main menu (2D over Direct3D 8) and the city map render in the Bevy window; a burglary scene in 3D (meshes from `.x`/the world file, textures, alpha, z, fog, lights); mouse and keyboard; windowed and full screen. |
-| M6  | Sound, music and video | ⬜ | DirectSound buffers (the sounds), the music from the CD's audio tracks through MCI `cdaudio` (with the mixer's volume), the MPEG-1 intro and cut scenes through MCI `mpegvideo` (our own decoder), timers. |
-| M7  | In game | ⬜ | The German campaign can be played through: planning, the city, burglaries, the gang; saves load; English starts and plays a burglary; scripted soak runs without trap. |
-| M8  | Converter and platforms | ⬜ | `recomp convert` and the browser page download (or take) the medium of the chosen language and produce Windows, Linux, macOS, Android, iOS and browser builds; all start and reach the city. |
+| M3  | Lift and build | ✅ | Every function lifts; no trap in reachable code; `rc-emit-rust` output compiles warning-free into `thesting`; difftests for every new instruction form (SSE, 3DNow! if used). |
+| M3c | C++ runtime | ✅ | `rc-hle::msvcrt` covers the imports of the game, MFC42 and MSVCIRT; C++ exceptions thrown and caught across lifted code (tests with a hand-made guest program); MFC42 lifted, its `DllMain` and `AfxWinInit` run. |
+| M4  | Boots | ✅ | MFC's `WinMain`: the application object, the main window (window classes, message maps through `AfxWndProc`), the registry read, the CD found, DirectDraw 7 enumerated, Direct3D created. |
+| M5  | Picture and input | ✅ | The main menu (2D over Direct3D 7) and the city map render in the Bevy window; a burglary scene in 3D (meshes from `.x`/the world file, textures, alpha, z, fog, lights); mouse and keyboard; windowed and full screen. |
+| M6  | Sound, music and video | ✅ | DirectSound buffers (the sounds), the music from the CD's audio tracks through MCI `cdaudio` (with the mixer's volume), the MPEG-1 intro and cut scenes through DirectShow's streams (our own decoder), timers. |
+| M7  | In game | 🔶 | The German campaign can be played through: planning, the city, burglaries, the gang; saves load; English starts and plays a burglary; scripted soak runs without trap. |
+| M8  | Converter and platforms | 🔶 | `recomp convert` and the browser page download (or take) the medium of the chosen language and produce Windows, Linux, macOS, Android, iOS and browser builds; all start and reach the city. |
 | M9  | **Release v0.1** | ⬜ | Played through on Linux, Windows and in the browser; release notes with the known issues. |
-| M10 | Improvements | ⬜ | After v0.1, each a switch: widescreen without stretching, native resolution, antialiasing, a frame rate limit, gamepad, touch, the information page. |
+| M10 | Improvements | 🔶 | After v0.1, each a switch: widescreen without stretching, native resolution, antialiasing, a frame rate limit, gamepad, touch, the information page. |
 
 ### M0 – Foundation
 
@@ -109,8 +118,7 @@ Status: ✅ done · 🔶 in progress · ⬜ not started
 - [x] Engine `thesting` in `rc-manifest`; the converter's package name `TheSting`; our own icon
       (`tools/icons/thesting.svg`, a safe's dial)
 - [x] `games/thesting/game.toml`: the German and English media and their binaries by hash
-- [ ] The other media pinned once their executables are measured: French, Spanish, Polish, Hungarian, Russian
-      (TARGETS lists what is measured so far)
+- [x] The other media pinned: French, Spanish, Polish, Hungarian, Russian (seven variants in the manifest)
 - [x] The German audio tracks' places in the image pinned in the manifest (`cd_audio`, written by `recomp cue` from
       `2003-07.CUE`), so the cue sheet is not downloaded
 - [x] `recomp identify` recognises the German medium and every binary
@@ -139,7 +147,7 @@ Binary treatment (German; the others in TARGETS):
       manifest's `cd_audio` lines
 - [x] `recomp extract` writes each audio track's PCM as `cd/tracks/NN.wav` (44.1 kHz, 16-bit stereo) and the table
       of contents as `cd/tracks/toc.txt` (track, LBA, sectors); German: 11 tracks, checked as music
-- [ ] A medium with one file a track (the English redump zip; `cd_audio` by file)
+- [x] ~~A medium with one file a track (the English redump zip)~~ Not needed: `cd-en` is the same disc in one image
 - [x] `rc-media::wise`: the overlay's raw deflate streams with their CRC-32 (66 in the German installer), the
       script's file records (`0x00`) checked against the streams (base by majority, size, CRC, length), its copies
       from the medium (`0x12`) and registry values (`0x0a`); only `%MAINDIR%` files are the install's; a CD with a
@@ -149,15 +157,12 @@ Binary treatment (German; the others in TARGETS):
 - [x] The videos (`Game/Movies/`) copied to `cd/Game` (`cd_dirs`), the disc's label to `cd/volume-label.txt`
 - [x] The installer's registry values (`CdPath` = `{src}\Game`, `InstallPath` = `{app}`, the uninstaller) to
       `registry-install.txt`; read by the runtime's registry in M4
-- [ ] English: the redump zip (`Sting!, The (USA).zip`, twelve track files) read in place (zip in `packed`), or its
-      `(Track 01).bin` downloaded on its own through archive.org's member download
-- [ ] Polish: the Nero image (`.nrg`, NER5 trailer, cooked 2048-byte sectors); its InstallShield setup
-      (`Setup.inx`) — **check** the cabinet version
-- [ ] Russian: **InstallShield 4** cabinets with the header inside `data1.cab` (`ISc(`, version 4; today's
-      `iscab` reads version 5 to 7 with a separate `.hdr`)
-- [ ] Spanish: the `.7z` (`packed`), French: the zip of the image, Hungarian: `.bin`/`.cue`, Russian: the RAR's
-      members through archive.org's member download (no RAR reader, as TechnoMageRecomp decided)
-- [ ] `recomp download thesting <lang>` from the fixed URLs, size and SHA-256 checked
+- [x] English: `the-sting_202609`, one raw image
+- [x] Polish: the Nero image (`rc-media::nrg`), InstallShield 6
+- [x] Russian: an early InstallShield 5 cabinet with its header inside `data1.cab`
+- [x] Spanish: the `.7z`, French: the zip of the image, Hungarian: the raw image, Russian: the image through
+      archive.org's member download (no RAR reader)
+- [x] `recomp download thesting <lang>` from the fixed URLs, size and SHA-256 checked
 - [ ] Ignored tests `orig_extract` for every medium in `orig/`
 
 ### M2 – Find the code
@@ -175,11 +180,8 @@ Binary treatment (German; the others in TARGETS):
       `MSVCIRT.DLL` (579) with their relocations, 100 % classified
 - [ ] The 3 + 148 unresolved indirect jumps settled (hints or analysis)
 - [ ] `recomp codediff`: German 1.0d against English 2.0e (inside SecuROM: only what is plain) and Polish 2.0f
-- [ ] The Direct3D 8 interface use: device creation flags (software or hardware vertex processing), FVF or vertex
-      shader declarations, render, texture-stage and sampler states, texture formats (DXT?), `.x` meshes through
-      d3dxof, the 2D user interface (textured quads or DirectDraw surfaces)
-- [ ] MCI: the command strings or structures for `cdaudio` (play from track to track, status, notify) and the
-      video (device type `mpegvideo` or DirectShow through `CoCreateInstance`: **open**)
+- [x] ~~The Direct3D 8 interface use~~ The game draws with Direct3D 7 (M5)
+- [x] MCI: `cdaudio` by `mciSendCommandA`; the videos are DirectShow's (M6)
 - [ ] x87 precision control (`_controlfp`), `SetThreadAffinityMask` and the `rdtsc` timing
 
 ### M3 – Lift and build
@@ -206,10 +208,11 @@ Binary treatment (German; the others in TARGETS):
       `_CxxThrowException` (`0xE06D7363`, rethrow), `__CxxFrameHandler` (try blocks by state, catch types by
       descriptor name, the catch object copied, unwind map, the catch block called, continuation in its frame),
       `_EH_prolog`
-- [ ] The exception paths tested with hand-written guest code (not yet run: nothing has thrown so far)
+- [ ] The exception paths tested with hand-written guest code (exceptions thrown and caught in the 2.x builds' start
+      led to two fixes; there is no test of our own yet)
 - [x] `MFC42.DLL` lifted and its `DllMain` run (CRT start-up, TLS, critical sections, atoms, resources)
-- [ ] Its imports from user32 and gdi32 implemented as far as the game reaches them
-- [ ] `MSVCIRT.DLL` lifted (`ofstream`, `cout`, `cerr`)
+- [x] Its imports from user32 and gdi32 (`thesting --check`: one import is missing, `d3dxof!DirectXFileCreate`)
+- [x] `MSVCIRT.DLL` lifted (`ofstream`, `cout`, `cerr`)
 
 ### M4 – Boots
 
@@ -237,13 +240,11 @@ Binary treatment (German; the others in TARGETS):
 - [x] **The game renders with Direct3D 7** (`IDirect3DDevice7` through DirectDraw 7), not Direct3D 8: the
       shared `d3d` module and GPU renderer draw it; added state blocks and `ComputeSphereVisibility`
 - [x] GDI on DirectDraw surfaces (`IDirectDrawSurface7::GetDC`: the game's text), the HUD seen in screenshots
-- [ ] The 3D world: the play screen shows the HUD over a grey picture (fog colour or nothing drawn:
-      **open**); a texture fails to load ("Cannot read TIFF header": the pointer is a black square)
-- [ ] `rc-hle::d3dxof`: `IDirectXFile`, `IDirectXFileEnumObject`, `IDirectXFileData` over text, binary and
-      MSZIP-compressed `.x` files, the templates the game registers
-- [ ] DirectDraw 7 as far as the game uses it beside Direct3D 8 (enumeration only, or 2D surfaces: **open**)
-- [ ] DirectInput keyboard and mouse; window messages for MFC's input
-- [ ] The Bevy window shows the frames; full screen (Alt+Enter, F11); the game's resolutions
+- [x] The 3D world: the city and the first room, textured, lit and fogged
+- [ ] `rc-hle::d3dxof` (`.x` files): only if a run ever calls `DirectXFileCreate`; none has
+- [x] DirectDraw 7: the screen, its back buffer, 2D surfaces, display modes
+- [x] DirectInput keyboard and mouse; window messages for MFC's input; the middle button and the wheel as messages
+- [x] The Bevy window shows the frames; full screen (Alt+Enter, F11); the game's resolutions
 - [x] The pointer as a hardware cursor (`patches::pointer`), seen on X11 in a window and with the widescreen margins
 
 ### M6 – Sound, music and video
@@ -290,8 +291,8 @@ Binary treatment (German; the others in TARGETS):
       AppImages made and started
 - [x] The converter page's flow in headless Firefox (`tools/web-test/flow`): the English CD and its French
       supplement converted by the worker in 33 s, stored and played
-- [ ] Windows, Linux (x86-64, ARM64), macOS, Android, iOS templates in the Pages and release workflows, as in
-      TechnoMageRecomp
+- [x] Windows, Linux (x86-64, ARM64), macOS, Android, iOS templates built by the Pages and release workflows
+- [ ] Those packages started on their systems (so far recorded: Linux x86-64)
 - [x] The browser player runs the game (Node 24, software rendering): MFC42 and MSVCIRT lifted at bases of ours
       below the browser's 768 MiB of guest memory, jumps between functions as WebAssembly tail calls
 - [x] The browser player in headless Firefox: Direct3D 7 on WebGL2 (`web/gl.js`), 20 frames a second, the intro
@@ -300,18 +301,8 @@ Binary treatment (German; the others in TARGETS):
 - [ ] Android and iOS: touch as the mouse, the data unpacked on the first start
 - [ ] Each platform started and the city reached (by hand where CI cannot)
 
-- [ ] **Upstream sync** with TechnoMageRecomp (imported at `48d90c3`; upstream at `1d61f23`, its 1.0.0, 28 commits
-      later): the shared parts, about 850 lines in `hle/`, `platform/`, `web/` and the release workflow, apply
-      almost cleanly (`hle/src/lib.rs` by hand). What they bring:
-  - input: the window's keys let go when it loses the focus, held keys let go by the page, DirectInput's buffer
-    without key repeats, the pointer hidden while the keyboard plays (after five seconds), Android: a mouse as a
-    mouse with pointer capture
-  - touch: the on-screen pad and OK in menus, buttons beside the 4:3 picture (The Sting needs a pointer more than a
-    pad: the layout ours, M10)
-  - scripted runs: `RC_WINDOW_SIZE`, the keys c, v and F1 to F4
-  - pictures: render targets without alpha stay opaque, the resolution in levels, smooth fonts' pages only where
-    glyphs are, the frame rate's overlay off the corner
-  - the release workflow's token may write releases (needed for M9)
+- [x] **Upstream sync** with TechnoMageRecomp: its shared changes from `48d90c3` to `1d61f23` (its 1.0.0) taken over,
+      later ones one by one (decision log)
 
 ### M9 – Release v0.1
 
@@ -326,8 +317,12 @@ Binary treatment (German; the others in TARGETS):
       (`widescreen` in `config.json`), for the widescreen mode below
 - [x] Widescreen without stretching, switched on the video page while the game runs: the world fills the
       window's proportions, the interface, menus and videos stay 4:3 in the middle
-- [ ] Native resolution, antialiasing, a frame rate limit, the information page: as switches on an options page
-      of ours
+- [x] Antialiasing, anisotropic filtering, resolutions up to 1600x1200 and a native one, on the game's video page
+      (tried with the German build; the two filters not in the browser yet)
+- [x] Settings in `config.json`, the window's size and full screen kept, a click ends a video
+- [x] The view distance at its farthest by default; a frame drawn on a thread of its own
+- [ ] The video page's new switches and resolutions seen in the other releases
+- [ ] A frame rate limit and the information page: as switches on an options page of ours
 - [ ] Gamepad and touch: the game is mouse-driven (point and click), so a pointer on the stick and buttons for the
       accomplices (1–4)
 - [ ] Smooth fonts and textures if they help (the shared scalers)
@@ -339,26 +334,22 @@ The builds measured so far (details in [TARGETS.md](TARGETS.md) and [RESEARCH.md
 | Language | Medium | Executable | Build | Linked | Copy protection |
 |----------|--------|------------|-------|--------|-----------------|
 | German | SCREENFUN 07/2003 cover CD | `Clou2.exe` | **V1.0d** | 2001-03-18 | none |
-| English | US retail CD (redump; the European English CD is the same disc) | `Sting.exe` | V2.0e | 2001-05-22 | **SecuROM** |
+| English | English CD (`the-sting_202609`; the US retail CD, redump 107071, is the same disc) | `Sting.exe` | V2.0e | 2001-05-22 | **SecuROM** |
 | Polish | *Kariera Gangstera* CD (Nero image) | `Sting.exe` | **V2.0f** | 2001-07-23 | none |
 | Spanish | *El Golpe del Siglo* CD | `Sting.exe` | V2.0g | 2001-08-16 | **SecuROM** |
 | French | CD | `Sting.exe` | **V2.0j** | 2001-08-24 | none |
 | Hungarian | *A Nagy Balhé* CD | `nagybalhe.exe` | **V2.0h** | 2001-09-11 | none |
-| Russian | *Va-Bank!* CD (and three unofficial translations) | in an InstallShield 4 cabinet | to measure | – | – |
+| Russian | *Va-Bank!* CD (and three unofficial translations) | `VaBank.exe` | **V2.0k** | 2001-08-06 | none |
 
 - **German** has the 1.x engine only; no German patch is archived on archive.org (searched 2026-11-29). A
   "servicepack #3" for *Der Clou! 2* is listed on a patch site that refuses automated reads: to check by hand.
-- **The 2.x line** (English, Polish, Spanish, French, Hungarian) is one code base: the plain builds' sections
+- **The 2.x line** (English, Polish, Spanish, French, Hungarian, Russian) is one code base: the plain builds' sections
   have nearly the same sizes, they differ mostly in the resources (the localised user interface). Four of them
-  are plain (2.0f, 2.0h, 2.0j and the German 1.0d), two are inside SecuROM (English 2.0e, Spanish 2.0g).
+  are plain (2.0f, 2.0h, 2.0j, 2.0k), two are inside SecuROM (English 2.0e, Spanish 2.0g).
 - **English and Spanish**: their own executables are inside SecuROM, which is not undone here (as in
-  TechnoMageRecomp). As TechnoMageRecomp runs its SecuROM CDs on the cover CD's plain executable, these run on a
-  **plain 2.x executable as a supplement**, with their own data (`Sting.wld`, sounds, videos) — if the language
-  sits in the data and the registry rather than in the executable's resources. Candidates: the French 2.0j (the
-  newest plain build), the Hungarian 2.0h, the Polish 2.0f; or another plain English build found later. Settled in
-  M2 by `codediff` of the plain builds and a look at the resources (strings, dialogs, the user interface's
-  pictures): if the user interface's texts are resources, the supplement's resources are taken from the
-  language's own executable, which SecuROM leaves readable (its `.rsrc` is not encrypted) **(open)**.
+  TechnoMageRecomp). Both run on the **French CD's plain V2.0j** (a supplement) with their own data (`Sting.wld`,
+  sounds, videos, dialogue); their own executable is kept beside it, never run, for its readable resources: the
+  pictures with text and the fonts (decision log).
 - The rule: each language at its newest official build without copy protection; a newer build is pinned like a
   medium (fixed archive.org URL, size, SHA-256) and applied by `recomp extract`.
 
@@ -383,30 +374,21 @@ to PulseAudio on Linux. What is new here: **GDI drawing into DIB sections** (MFC
 
 | Risk | Impact | Plan |
 |------|--------|------|
-| **MFC lifted** over a hand-written user32 | MFC relies on exact window message order, re-entrancy, CBT hooks, TLS and `CallWindowProc` subclassing; small differences hang or crash it | implement user32's window core properly once (classes, procedures, `SendMessage` re-entrancy, hooks), test with MFC's own start-up before the game; trace every message (`RC_TRACE=messages`) |
+| **MFC lifted** over a hand-written user32 | MFC relies on exact window message order, re-entrancy, CBT hooks, TLS and `CallWindowProc` subclassing; small differences hang or crash it | implement user32's window core properly once (classes, procedures, `SendMessage` re-entrancy, hooks), test with MFC's own start-up before the game |
 | **C++ exceptions** across lifted code | wrong unwinding corrupts the guest stack | the MSVC EH model (`FuncInfo`, state, unwind map, catch funclets) in the runtime with focused tests; the lifter treats catch funclets as functions returning the continuation address |
 | **No relocations** in `Clou2.exe` | missed functions (callbacks, vtables, message maps) trap at run time | MFC and C++ structures as pointer sources (M2), `RC_TRACE` of unknown targets, manifest seeds; the trap names its address |
-| **Direct3D 8** vs. TechnoMage's Direct3D 7 renderer | different interfaces, vertex buffers with locks, possibly vertex shaders, DXT textures | share the pixel pipeline; new object layer; vertex shaders only if M2 finds them (then a small interpreter on the CPU) |
 | **MPEG-1** decoder in Rust | a codec of our own: work and correctness | the format is old and fully specified; video (I/P/B frames, IDCT) and Layer II audio; tested against frame hashes of a reference decode made by hand outside the repository |
-| **English only with SecuROM** | no faithful English build | the Polish 2.0f (plain) or another source (Versions); never undo the protection |
-| Wise installer's script | file names unknown | the streams' order and contents identify most files; the script's format researched (open) |
+| **English only with SecuROM** | no faithful English build | settled: the French 2.0j with the English data (Versions); never undo the protection |
+| Wise installer's script | file names unknown | settled: the script's file records are read (`rc-media::wise`) |
 | CD audio | the archived images differ (one file vs. a file a track, pregaps) | the cue sheet as the source of truth, pinned; tracks by sample count |
 | archive.org items change or vanish | download fails | pinned SHA-256 refuses changed files; local media keep working |
 
 ## Research questions
 
-Tracked with answers in [RESEARCH.md](RESEARCH.md):
-
-1. Which builds exist per language (1.0d, 2.0e, 2.0f, others), which are plain? Is a patch archived anywhere?
-2. Is the game's language in the executable (resources, strings) or in the data (`*.wld`, sounds)? Can one
-   executable run another language's data?
-3. Direct3D 8: which interfaces, states, formats; software or hardware vertex processing; vertex shaders?
-4. How are the videos played: MCI `mpegvideo`, DirectShow, or a decoder of the game's own?
-5. How is the music played: MCI `cdaudio` track by track; does the game check the disc?
-6. The Wise installer's script: names, folders, registry values.
-7. The world file `*.wld` (`WRLD`): only as far as the HLE needs (it does not; the game reads it).
-8. Which threads does the game start (MFC worker threads, multimedia timers, loading)?
-9. Save games: where and in which format (for tests, later an editor as TechnoMageRecomp's `tmsave`).
+Answered in [RESEARCH.md](RESEARCH.md), where what is still unknown is marked **(open)**: the builds ("Versions"),
+the language (compiled into each 2.x build, the dialogue in a data file), Direct3D (7), the videos (DirectShow's
+streams), the music (MCI `cdaudio`), the installer's script, the saves' place. Left: patches of 2001 not archived on
+archive.org; the saves' format (only for an editor).
 
 ## Decision log
 
@@ -414,7 +396,7 @@ Tracked with answers in [RESEARCH.md](RESEARCH.md):
 |------|----------|
 | 2026-11-29 | **The project follows TechnoMageRecomp** (the maintainer's call): the same architecture and conventions, its workspace imported at `48d90c3` (recompiler crates, Rust runtime, HLE, Bevy platform, converter, web page, CI, packaging) and renamed; game-specific code lives in `games/thesting/`. MIT license. Commits as TerminShock. |
 | 2026-11-29 | **German leads with the SCREENFUN 07/2003 cover CD** (archive.org `SF2003-07`): the only archived German full version, V1.0d, its executable plain (no SecuROM, no packer). |
-| 2026-11-29 | **English is the US retail CD's redump** (archive.org `sting-the-usa`, redump 107071), pinned by the zip's hash; the European English upload (`the-sting_202609`) is the same disc in another dump and is not targeted. Its SecuROM executable is not lifted; which executable runs the English data is research (Versions). |
+| 2026-11-29 | ~~English is the US retail CD's redump~~ Superseded the same day: the manifest pins the other upload, `the-sting_202609`, one image of the same disc, which needs no reader for a file a track. Before: (archive.org `sting-the-usa`, redump 107071), pinned by the zip's hash; the European English upload (`the-sting_202609`) is the same disc in another dump and is not targeted. Its SecuROM executable is not lifted; which executable runs the English data is research (Versions). |
 | 2026-11-29 | **MFC42.DLL and MSVCIRT.DLL are lifted** (shipped with the game, faithful, relocations make discovery exact); **MSVCRT.DLL is HLE** (not shipped; the C runtime is a narrow, well-documented API, and C++ exceptions belong to the runtime's SEH anyway); SHLWAPI is HLE (six helpers). |
 | 2026-11-29 | ~~Direct3D 8 as a new HLE module~~ Superseded the same day: the game draws with **Direct3D 7** through DirectDraw 7 (`D3D8.DLL` is only loaded by its DirectX version check), so TechnoMage's Direct3D 7 layer and GPU renderer draw it; no `d3d8` module. |
 | 2026-11-29 | **CD audio from the archived images**: the audio tracks are read from the raw image by its cue sheet and played through an HLE MCI `cdaudio` from the virtual drive; nothing is converted to another format beyond PCM. |
