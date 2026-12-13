@@ -575,7 +575,7 @@ fn decoded(
     d
 }
 
-/// The texture enlarged for the GPU: smoothed four times (`smooth`, "smooth textures",
+/// The texture enlarged for the GPU: smoothed four times (twice where its memory is small) (`smooth`, "smooth textures",
 /// `upscale`) or not, and with the glyphs of the fonts tied to it redrawn (`fonts`, "smooth
 /// fonts", `glyphs`) at as many texels as the screen is drawn larger (`glyphs::factor`, so a
 /// font page follows the render resolution); made in the background (`enlarging`) and cached
@@ -593,6 +593,7 @@ fn enlarge(
 ) -> Option<(std::sync::Arc<Decoded>, u32)> {
     type Cache = crate::kept::Kept<crate::enlarging::Key, std::sync::Arc<Decoded>>;
     static ENLARGED: std::sync::Mutex<Option<Cache>> = std::sync::Mutex::new(None);
+    static SHOWN: std::sync::Mutex<Option<crate::enlarging::Shown>> = std::sync::Mutex::new(None);
     /// The factor font pages were last enlarged by: when it changes, the old pages go.
     static FONT_FACTOR: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
     if !smooth && fonts.is_none() {
@@ -604,12 +605,17 @@ fn enlarge(
         return None;
     }
     let largest = (rc_platform::render::max_texture() as usize).min(4096);
+    // Four times as large, one view of The Sting's city takes 450 MiB, more than a phone's GPU may
+    // have: there the large ones are made twice as large, a quarter of it.
+    let budget = rc_platform::gpu::texture_budget();
     let factor = if fonts.is_some() {
         let screen = crate::ddraw::screen_size();
         let f = crate::glyphs::factor(screen, crate::d3d::screen_render_size());
         f.min(largest / side.max(1))
-    } else if side <= 512 {
+    } else if side <= 128 || side <= 512 && budget >= 1 << 30 {
         4
+    } else if side <= 512 {
+        2
     } else {
         0
     };
@@ -646,8 +652,23 @@ fn enlarge(
         }
         kept.get(&k, frame).cloned()
     };
+    let text = fonts.is_some();
+    let shown = |e: &std::sync::Arc<Decoded>| {
+        if text || rc_runtime::clock::is_virtual() {
+            return true;
+        }
+        let mut shown = SHOWN.lock().expect("shown");
+        let shown = shown.get_or_insert_with(Default::default);
+        for k in rc_platform::gpu::take_dropped() {
+            shown.dropped(k);
+        }
+        // (With its mipmaps; the renderer drops down to three quarters of its budget.)
+        let (key, bytes) = ((obj, version, u32::from(k.2) | variant), e.bytes() / 3 * 4);
+        let limit = usize::try_from(budget / 4 * 3).unwrap_or(usize::MAX);
+        shown.draw(key, bytes, rc_platform::frame_number(), limit)
+    };
     if let Some(e) = lookup() {
-        return Some((e, variant));
+        return shown(&e).then_some((e, variant));
     }
     if crate::enlarging::pending(&k) {
         return None;
@@ -663,7 +684,7 @@ fn enlarge(
     );
     crate::enlarging::submit(k, job);
     // Done at once with the virtual clock.
-    lookup().map(|e| (e, variant))
+    lookup().filter(shown).map(|e| (e, variant))
 }
 
 /// The rectangle of texture coordinates a triangle covers, when each of its corners is at a

@@ -429,27 +429,6 @@ fn free(b: &[f32; 4]) -> bool {
 /// Samples per pixel with antialiasing on (`render::antialias`).
 const MSAA: u32 = 4;
 
-/// The bytes the game's textures may take on the GPU (`Renderer::evict_textures`): little on the
-/// Switch, whose GPU shares the memory with the 768 MiB of the guest's and everything else's,
-/// more on phones, much on a desktop's graphics card; `RC_TEXTURE_BUDGET` (MiB) sets another.
-const DEFAULT_TEXTURE_BUDGET: u64 = if cfg!(target_os = "horizon") {
-    160 << 20
-} else if cfg!(any(target_os = "android", target_os = "ios")) {
-    384 << 20
-} else {
-    1 << 30
-};
-
-fn texture_budget() -> u64 {
-    static BUDGET: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
-    *BUDGET.get_or_init(|| {
-        std::env::var("RC_TEXTURE_BUDGET")
-            .ok()
-            .and_then(|v| v.parse::<u64>().ok())
-            .map_or(DEFAULT_TEXTURE_BUDGET, |mib| mib << 20)
-    })
-}
-
 /// The target's pixels into a multisampled target: every sample of a pixel gets its colour.
 const BLIT: &str = r#"
 @group(0) @binding(0) var src: texture_2d<f32>;
@@ -895,16 +874,15 @@ impl Renderer {
         self.texture_bytes += bytes;
         self.textures
             .insert((t.key, mips), (view.clone(), frame, bytes));
-        self.evict_textures();
         view
     }
 
-    /// Over the budget (`texture_budget`): the textures used longest ago dropped (not this frame's), with the
+    /// Over the budget (`super::texture_budget`): the textures used longest ago dropped (not this frame's), with the
     /// bind groups that hold them, down to three quarters of it. A game's pages come again and
     /// again as the levels load them (and larger with smooth textures): kept by their count, they
     /// filled the memory of a GPU that shares it (the Switch's lost its device after some worlds).
     fn evict_textures(&mut self) {
-        let budget = texture_budget();
+        let budget = super::texture_budget();
         if self.texture_bytes <= budget {
             return;
         }
@@ -925,6 +903,7 @@ impl Renderer {
             self.texture_bytes -= bytes;
             gone.insert(key);
         }
+        super::dropped(gone.iter().map(|k| k.0));
         self.binds.retain(|k, _| {
             !k.iter()
                 .any(|(t, s)| t.is_some_and(|t| gone.contains(&(t, s.3))))
@@ -1398,6 +1377,8 @@ impl Renderer {
             }
             per_run.push((key, bind));
         }
+        // (Not before: one that a later run draws with would go first, and be uploaded again.)
+        self.evict_textures();
         // Multisampled: the target's pixels into every sample first, in the first pass.
         let blit = msaa_view.as_ref().map(|_| {
             let bind = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -1633,12 +1614,8 @@ fn has_mips(d: &Draw) -> bool {
     d.depth.is_some() && !d.pixel_exact && d.vertices.iter().step_by(3).all(|v| whole(v.box0))
 }
 
-/// The smaller pictures of a texture, each half as large as the one before, down to a texel. Its
-/// transparent texels add none of their colour to ones that are not, and of a colour-keyed one
-/// (`keyed`: a texel is there or all zero) a texel is there if half of it is. Where all are
-/// transparent their colour stays, as not every draw asks for alpha (The Sting adds its letters to
-/// the picture, some of them transparent all over).
-/// At most `most` of them.
+/// The smaller pictures of a texture, each half as large as the one before (`super::average`), down
+/// to a texel, at most `most` of them.
 fn mipmaps(rgba: &[[u8; 4]], size: (u32, u32), keyed: bool, most: usize) -> Vec<Vec<[u8; 4]>> {
     let (mut w, mut h) = (size.0.max(1) as usize, size.1.max(1) as usize);
     let mut out: Vec<Vec<[u8; 4]>> = Vec::new();
@@ -1651,19 +1628,7 @@ fn mipmaps(rgba: &[[u8; 4]], size: (u32, u32), keyed: bool, most: usize) -> Vec<
                 let (x0, y0) = (2 * x, 2 * y);
                 let (x1, y1) = ((x0 + 1).min(w - 1), (y0 + 1).min(h - 1));
                 let four = [(x0, y0), (x1, y0), (x0, y1), (x1, y1)].map(|(x, y)| from[y * w + x]);
-                let alpha: u32 = four.iter().map(|p| u32::from(p[3])).sum();
-                let colour = |k: usize| {
-                    let sum: u32 = four.iter().map(|p| u32::from(p[k]) * u32::from(p[3])).sum();
-                    (sum + alpha / 2).checked_div(alpha).unwrap_or(0) as u8
-                };
-                let plain =
-                    |k: usize| ((four.iter().map(|p| u32::from(p[k])).sum::<u32>() + 2) / 4) as u8;
-                next.push(match alpha {
-                    0 => [plain(0), plain(1), plain(2), 0],
-                    a if keyed && a < 2 * 255 => [0; 4],
-                    _ if keyed => [colour(0), colour(1), colour(2), 255],
-                    a => [colour(0), colour(1), colour(2), ((a + 2) / 4) as u8],
-                });
+                next.push(super::average(four, keyed));
             }
         }
         (w, h) = (nw, nh);

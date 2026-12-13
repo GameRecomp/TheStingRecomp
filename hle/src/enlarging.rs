@@ -8,7 +8,7 @@
 //! each frame for a few milliseconds (`pump`). With the virtual clock (`RC_CLOCK=virtual`,
 //! scripted runs) a job is done at once, so pictures stay the same from run to run.
 
-use std::collections::{HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::ops::Range;
 use std::sync::{Arc, Condvar, Mutex};
 
@@ -62,7 +62,8 @@ enum Stage {
     Sharpen,
     /// Not smooth: every texel taken `factor` times over.
     Nearest,
-    /// Smooth, for a factor other than 4: the 4× picture taken to `factor` (nearest).
+    /// Smooth, for a factor other than 4: the 4× picture taken to `factor` (2: the average of
+    /// four texels, as its first mipmap; others: nearest).
     Resample,
     /// The fonts' glyphs drawn over, a few at a time (set, first glyph), then done.
     Fonts(usize, usize),
@@ -180,7 +181,22 @@ impl Job {
                     }
                     match self.rows(k * h, k * w) {
                         Some(r) => {
-                            for y in r {
+                            for y in r.clone().filter(|_| k == 2) {
+                                let (one, two) = (2 * y * 4 * w, (2 * y + 1) * 4 * w);
+                                for x in 0..2 * w {
+                                    let at = [
+                                        one + 2 * x,
+                                        one + 2 * x + 1,
+                                        two + 2 * x,
+                                        two + 2 * x + 1,
+                                    ];
+                                    self.out[y * 2 * w + x] = rc_platform::gpu::average(
+                                        at.map(|i| self.four[i]),
+                                        self.keyed,
+                                    );
+                                }
+                            }
+                            for y in r.filter(|_| k != 2) {
                                 let sy = (4 * y + 2) / k;
                                 for x in 0..k * w {
                                     let sx = (4 * x + 2) / k;
@@ -254,6 +270,76 @@ impl Job {
             h: (self.factor * self.h) as u32,
             keyed: self.keyed,
             texels,
+        }
+    }
+}
+
+/// The enlarged textures drawn with, as far as the GPU has room for them. One more is an upload,
+/// new or not: what went from the GPU for others and is seen again costs as much as at first. A
+/// turn of the camera on a phone, whose GPU had no room for one view, uploaded up to a thousand in
+/// each frame and left 5 frames a second. Now a frame uploads a few (`HANDED`), and what has no room
+/// or is not its turn yet is drawn plain.
+#[derive(Default)]
+pub(crate) struct Shown {
+    /// By `gpu::Texture::key`: bytes, and the frame it was last drawn in.
+    on: HashMap<(u32, u32, u32), (usize, u64)>,
+    bytes: usize,
+    /// The frame something was last uploaded in, and how much (textures, bytes).
+    handed: (u64, usize, usize),
+    /// The frame there was no room in.
+    full: Option<u64>,
+}
+
+impl Shown {
+    /// Whether the texture `key` of `bytes` is drawn enlarged in `frame`, with room for `limit`
+    /// bytes on the GPU.
+    pub(crate) fn draw(
+        &mut self,
+        key: (u32, u32, u32),
+        bytes: usize,
+        frame: u64,
+        limit: usize,
+    ) -> bool {
+        if let Some(t) = self.on.get_mut(&key) {
+            t.1 = frame;
+            return true;
+        }
+        if self.handed.0 != frame {
+            self.handed = (frame, 0, 0);
+        }
+        let (_, textures, uploaded) = self.handed;
+        let enough = textures > 0 && uploaded + bytes > HANDED.1;
+        if textures >= HANDED.0 || enough || self.full == Some(frame) {
+            return false;
+        }
+        if self.bytes + bytes > limit && !self.make_room(limit.saturating_sub(bytes), frame) {
+            self.full = Some(frame);
+            return false;
+        }
+        self.on.insert(key, (bytes, frame));
+        self.bytes += bytes;
+        self.handed = (frame, textures + 1, uploaded + bytes);
+        true
+    }
+
+    /// Down to `most` bytes by what was drawn longest ago, but nothing of this frame and the last.
+    fn make_room(&mut self, most: usize, frame: u64) -> bool {
+        let old = self.on.iter().filter(|(_, t)| t.1 + 1 < frame);
+        let mut old: Vec<_> = old.map(|(k, t)| (t.1, *k)).collect();
+        old.sort_unstable();
+        for (_, key) in old {
+            if self.bytes <= most {
+                break;
+            }
+            self.dropped(key);
+        }
+        self.bytes <= most
+    }
+
+    /// `key` went from the GPU.
+    pub(crate) fn dropped(&mut self, key: (u32, u32, u32)) {
+        if let Some((bytes, _)) = self.on.remove(&key) {
+            self.bytes -= bytes;
         }
     }
 }
@@ -432,6 +518,62 @@ mod tests {
         };
         assert!(steps > 3);
         assert_eq!(out, whole);
+    }
+
+    #[test]
+    fn twice_as_large_is_the_first_mipmap_of_four_times() {
+        let (w, h) = (9, 7);
+        let src: Vec<Px> = (0..w * h)
+            .map(|i| [(i * 41 % 256) as u8, 7, 90, 255])
+            .collect();
+        let four = upscale::scale4x(&src, w, h);
+        let mut job = Job::new(Arc::new(src), (w, h), 2, false, true, Vec::new());
+        let two = job.run(&mut || true).expect("done");
+        assert_eq!(two.len(), 4 * w * h);
+        for (i, p) in two.iter().enumerate() {
+            let (x, y) = (2 * (i % (2 * w)), 2 * (i / (2 * w)));
+            let at = [(x, y), (x + 1, y), (x, y + 1), (x + 1, y + 1)];
+            let of = at.map(|(x, y)| four[y * 4 * w + x]);
+            assert_eq!(*p, rc_platform::gpu::average(of, false));
+        }
+    }
+
+    #[test]
+    fn a_frame_uploads_a_few_whether_new_or_not() {
+        let mut s = Shown::default();
+        let draw = |s: &mut Shown, frame| {
+            (0..20)
+                .filter(|&i| s.draw((i, 0, 2), 1, frame, 100))
+                .count()
+        };
+        assert_eq!(draw(&mut s, 1), HANDED.0);
+        assert_eq!(draw(&mut s, 1), HANDED.0);
+        assert_eq!(draw(&mut s, 2), 2 * HANDED.0);
+        assert_eq!(draw(&mut s, 3), 20);
+        // Gone from the GPU, they come back as slowly.
+        (0..20).for_each(|i| s.dropped((i, 0, 2)));
+        assert_eq!(s.bytes, 0);
+        assert_eq!(draw(&mut s, 4), HANDED.0);
+    }
+
+    #[test]
+    fn a_view_larger_than_the_gpu_keeps_what_has_room() {
+        let mut s = Shown::default();
+        let mut uploads = 0;
+        for frame in 1..50 {
+            let drawn: Vec<u32> = (0..20)
+                .filter(|&i| s.draw((i, 0, 2), 10, frame, 100))
+                .collect();
+            uploads += if s.handed.0 == frame { s.handed.1 } else { 0 };
+            assert!(s.bytes <= 100);
+            if frame > 2 {
+                assert_eq!(drawn, (0..10).collect::<Vec<_>>());
+            }
+        }
+        assert_eq!(uploads, 10);
+        // Another view: the old one makes room.
+        assert!(!s.draw((99, 0, 2), 10, 50, 100));
+        assert!(s.draw((99, 0, 2), 10, 51, 100));
     }
 
     #[test]

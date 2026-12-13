@@ -264,6 +264,62 @@ pub struct Texture {
     pub clamp: (bool, bool),
 }
 
+/// The bytes the game's textures may take on the GPU (native: `Renderer::evict_textures`): little on the
+/// Switch, whose GPU shares the memory with the 768 MiB of the guest's and everything else's,
+/// more on phones, much on a desktop's graphics card; `RC_TEXTURE_BUDGET` (MiB) sets another.
+const DEFAULT_TEXTURE_BUDGET: u64 = if cfg!(target_os = "horizon") {
+    160 << 20
+} else if cfg!(any(target_os = "android", target_os = "ios")) {
+    384 << 20
+} else {
+    1 << 30
+};
+
+pub fn texture_budget() -> u64 {
+    static BUDGET: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    *BUDGET.get_or_init(|| {
+        std::env::var("RC_TEXTURE_BUDGET")
+            .ok()
+            .and_then(|v| v.parse::<u64>().ok())
+            .map_or(DEFAULT_TEXTURE_BUDGET, |mib| mib << 20)
+    })
+}
+
+/// Enlarged textures the renderer dropped for others (`Texture::key`), since `take_dropped`.
+static DROPPED: std::sync::Mutex<Vec<(u32, u32, u32)>> = std::sync::Mutex::new(Vec::new());
+
+/// The renderer dropped these textures: the enlarged among them are kept for `take_dropped`.
+#[cfg(not(target_family = "wasm"))]
+pub(crate) fn dropped(keys: impl Iterator<Item = (u32, u32, u32)>) {
+    let enlarged = keys.filter(|k| k.0 != u32::MAX && k.2 > 1);
+    DROPPED.lock().expect("dropped").extend(enlarged);
+}
+
+/// The enlarged textures that went from the GPU since the last call: drawn with again, each is
+/// uploaded again.
+pub fn take_dropped() -> Vec<(u32, u32, u32)> {
+    std::mem::take(&mut *DROPPED.lock().expect("dropped"))
+}
+
+/// Four texels made one. Transparent ones add none of their colour to ones that are not, and of a
+/// colour-keyed texture (`keyed`: a texel is there or all zero) it is there if half of it is. Where
+/// all are transparent their colour stays, as not every draw asks for alpha (The Sting adds its
+/// letters to the picture, some of them transparent all over).
+pub fn average(four: [[u8; 4]; 4], keyed: bool) -> [u8; 4] {
+    let alpha: u32 = four.iter().map(|p| u32::from(p[3])).sum();
+    let colour = |k: usize| {
+        let sum: u32 = four.iter().map(|p| u32::from(p[k]) * u32::from(p[3])).sum();
+        (sum + alpha / 2).checked_div(alpha).unwrap_or(0) as u8
+    };
+    let plain = |k: usize| ((four.iter().map(|p| u32::from(p[k])).sum::<u32>() + 2) / 4) as u8;
+    match alpha {
+        0 => [plain(0), plain(1), plain(2), 0],
+        a if keyed && a < 2 * 255 => [0; 4],
+        _ if keyed => [colour(0), colour(1), colour(2), 255],
+        a => [colour(0), colour(1), colour(2), ((a + 2) / 4) as u8],
+    }
+}
+
 /// A texture stage: colour op and arguments, alpha op and arguments, coordinate set.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Stage {
