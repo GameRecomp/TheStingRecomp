@@ -24,6 +24,16 @@ were found.
 | 10 | Start | "The CD is not in the drive" with the CD there | Reported often: the game trusts the path its installer wrote | does not apply: the CD is a folder |
 | 11 | Everywhere | Switching to another program can hang the game | **Yes**, the readme warns of it | not seen: the game is never told |
 | 12 | Start program | Twice its size with Windows' large fonts | **Yes**, the readme says so | the start program is not used |
+| 13 | Loading | Found here: never ends where drawing a picture takes over a tenth of a second | **Yes**, reproduced (a desktop slowed down) | **fixed** |
+
+## Found here
+
+**13. Loading that never ends.** After each little step of loading the game calls its loading screen, which draws when a
+new tenth of a second has begun. It notes the time from *before* it draws, and it draws twice. Where the two pictures
+take longer than a tenth of a second, the next tenth has begun when they are done, so it draws again after the next
+step, and after each of the thousands that follow. With software rendering it had not finished after 15,000 pictures and 20
+minutes; with 80 ms a picture a desktop had not after 400 pictures, where it needs 25. Computers of 2001 drew the
+screen fast enough. Now at least four times as long as the drawing took is left for loading (`patches::loading`).
 
 ## Sources
 

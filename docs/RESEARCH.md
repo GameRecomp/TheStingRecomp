@@ -167,6 +167,10 @@ German `Clou2.exe` V1.0d (the plain 2.x builds alike):
   nearer and farther. The buttons and the wheel are window messages (`WM_MBUTTONDOWN`, `WM_MOUSEWHEEL`, ...), the
   turning DirectInput's movements.
 
+- **The loading screen** (V1.0d: 0x48d920, a bitmap's number and its colour) is called after each step of loading from a
+  function that picks the bitmap by the time since loading began; it draws two pictures when the tenth of a second since
+  then is another than the one it drew last. The code is the same in all builds.
+
 ### The 2.x builds (seen in runs of the French V2.0j)
 
 - The same start-up with `Software\neoSoftware\TheSting!` and the CD check on `TheSting!.exe`. The language is

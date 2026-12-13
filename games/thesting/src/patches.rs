@@ -204,6 +204,11 @@ struct Build {
     sprite: u32,
     /// The global with the surface it draws onto (the screen's back buffer).
     screen: u32,
+    /// The loading screen, called after each little step of loading; the time loading began
+    /// (milliseconds), and the tenth of a second since then in which it was drawn last.
+    loading: u32,
+    loading_start: u32,
+    loading_drawn: u32,
 }
 
 /// How far into the frame the menu has found out what was clicked (the same in every build).
@@ -227,6 +232,9 @@ const BUILDS: [Build; 5] = [
         make_slider: 0x430260,
         move_slider: 0x4469a0,
         sprite: 0x49f010,
+        loading: 0x48d920,
+        loading_start: 0x579418,
+        loading_drawn: 0x579a64,
         screen: 0x579a90,
     },
     Build {
@@ -244,6 +252,9 @@ const BUILDS: [Build; 5] = [
         make_slider: 0x430b80,
         move_slider: 0x447ce0,
         sprite: 0x4a2f20,
+        loading: 0x491480,
+        loading_start: 0x57ebe8,
+        loading_drawn: 0x57f260,
         screen: 0x57f288,
     },
     Build {
@@ -261,6 +272,9 @@ const BUILDS: [Build; 5] = [
         make_slider: 0x430b50,
         move_slider: 0x447cb0,
         sprite: 0x4a2e80,
+        loading: 0x491420,
+        loading_start: 0x57ebe8,
+        loading_drawn: 0x57f260,
         screen: 0x57f288,
     },
     Build {
@@ -278,6 +292,9 @@ const BUILDS: [Build; 5] = [
         make_slider: 0x430c00,
         move_slider: 0x447ce0,
         sprite: 0x4a2f60,
+        loading: 0x491510,
+        loading_start: 0x57ea98,
+        loading_drawn: 0x57f110,
         screen: 0x57f138,
     },
     Build {
@@ -295,6 +312,9 @@ const BUILDS: [Build; 5] = [
         make_slider: 0x430c00,
         move_slider: 0x447ce0,
         sprite: 0x4a2fb0,
+        loading: 0x491510,
+        loading_start: 0x57ebf8,
+        loading_drawn: 0x57f270,
         screen: 0x57f298,
     },
 ];
@@ -1155,6 +1175,29 @@ fn sprite(c: &mut Cpu) {
     ret_cdecl(c, 0);
 }
 
+// --- The loading screen -----------------------------------------------------------------------
+
+/// When the loading screen may be drawn again (the guest's clock).
+static LOADING_NEXT: AtomicU64 = AtomicU64::new(0);
+
+/// The loading screen: the game draws it when a new tenth of a second has begun, but notes the time
+/// before it draws. Where that takes longer than a tenth (a slow phone, software rendering) it is
+/// due again at once, after every one of thousands of tiny steps, and loading takes for ever. So
+/// at least four times as long as it took is left for loading.
+fn loading(c: &mut Cpu) {
+    let (m, b) = (c.mem(), build());
+    let before = rc_runtime::clock::ticks_ms();
+    if before < LOADING_NEXT.load(Ordering::Relaxed) {
+        // As if this tenth's had been drawn.
+        let since = (before as u32).wrapping_sub(m.ld32(b.loading_start));
+        m.st32(b.loading_drawn, since / 100);
+    }
+    call_original(c, b.loading);
+    let after = rc_runtime::clock::ticks_ms();
+    // (Most calls draw nothing: they leave the time as it is.)
+    LOADING_NEXT.fetch_max(after + 4 * (after - before), Ordering::Relaxed);
+}
+
 /// Installs the hooks for the executable `exe`. Called once before the game's entry point runs.
 pub fn register(exe: &[u8]) {
     load_settings();
@@ -1180,6 +1223,7 @@ pub fn register(exe: &[u8]) {
     hook(w.make_box, make_box);
     hook(w.make_slider, make_slider);
     hook(w.sprite, sprite);
+    hook(w.loading, loading);
 }
 
 #[cfg(test)]
