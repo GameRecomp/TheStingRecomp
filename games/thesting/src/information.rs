@@ -139,7 +139,12 @@ fn lines() -> [(&'static Labels, String); LINES] {
         (&PLATFORM_LABELS, system()),
         (
             &GAME_LABELS,
-            format!("{}, {}", build().version, this_language()),
+            format!(
+                "{} ({}), {}",
+                build().version,
+                day(build().stamp),
+                this_language()
+            ),
         ),
         (&SCREEN_LABELS, format!("{w}x{h}")),
     ]
@@ -155,7 +160,7 @@ fn main_lines(m: Mem, menu: u32) -> Vec<(u32, f32)> {
     let mut out: Vec<(u32, f32)> = (0..count)
         .filter_map(|id| element_at(m, menu, id))
         .filter(|&e| m.ld32(e) == m.ld32(like) && m.ld32(e + 0x0c) == MAIN_PAGE)
-        // In the middle: the game's version, in the corner, is no entry.
+        // In the middle: the game's version, in the corner, is no entry ([`take_version`]).
         .filter(|&e| m.ld32(e + 0x58) == m.ld32(like + 0x58))
         .map(|e| (e, f32::from_bits(m.ld32(e + 0x5c))))
         .collect();
@@ -163,10 +168,47 @@ fn main_lines(m: Mem, menu: u32) -> Vec<(u32, f32)> {
     out
 }
 
+/// The day of a time in seconds since 1970, as `2001-03-18`.
+fn day(time: u32) -> String {
+    // Counted from 1 March 2000, which begins a cycle of 400 years.
+    let days = i64::from(time) / 86400 - 11017;
+    let cycle = days.div_euclid(146_097);
+    let d = days.rem_euclid(146_097);
+    let y = (d - d / 1460 + d / 36524 - d / 146_096) / 365;
+    let d = d - (365 * y + y / 4 - y / 100);
+    let k = (5 * d + 2) / 153;
+    let (month, d) = ((k + 2) % 12 + 1, d - (153 * k + 2) / 5 + 1);
+    let year = 2000 + 400 * cycle + y + i64::from(month < 3);
+    format!("{year}-{month:02}-{d:02}")
+}
+
+/// The line in the corner of the main page with the game's version ("V1.0d (Mar 18 2001
+/// 13:52:24)") goes: our page tells it.
+fn take_version(m: Mem, menu: u32) {
+    let Some(like) = element(m, menu, SOUND_ENTRY) else {
+        return;
+    };
+    let count = m.ld32(m.ld32(menu + 0x48) - 0x10);
+    for e in (0..count).filter_map(|id| element_at(m, menu, id)) {
+        if m.ld32(e) != m.ld32(like) || m.ld32(e + 0x0c) != MAIN_PAGE {
+            continue;
+        }
+        let (len, text) = (m.ld32(e + 0x70), m.ld32(e + 0x74));
+        if text == 0 || !(1..64).contains(&len) {
+            continue;
+        }
+        if m.cstr(text, 64).starts_with(build().version.as_bytes()) {
+            m.st32(e + 0x0c, NO_PAGE);
+            m.st8(e + 0x10, 0);
+        }
+    }
+}
+
 /// The menu is being built (`this`: the menu): our entry after the sound's settings, the main
 /// page's lines a little closer together for it, and the page's elements.
 pub(super) fn add(c: &mut Cpu, this: u32, line: &Line) {
     let m = c.mem();
+    take_version(m, this);
     let before = main_lines(m, this);
     let sound = element(m, this, SOUND_ENTRY);
     let Some(at) = before.iter().position(|l| Some(l.0) == sound) else {
@@ -282,4 +324,18 @@ pub(super) fn clicked(m: Mem, this: u32) {
     }
     p.shown = ours;
     *PAGE.lock().expect("page") = Some(p);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn days_of_the_builds() {
+        assert_eq!(day(0x3ab4_afc2), "2001-03-18");
+        assert_eq!(day(0x3b86_76b4), "2001-08-24");
+        assert_eq!(day(951_782_400), "2000-02-29");
+        assert_eq!(day(1_704_067_199), "2023-12-31");
+        assert_eq!(day(0), "1970-01-01");
+    }
 }
