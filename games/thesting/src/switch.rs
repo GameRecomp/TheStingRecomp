@@ -6,10 +6,9 @@
 
 use std::process::ExitCode;
 
-/// The code section: 32 MiB, page aligned (TechnoMage's code for ARM64 is about 10 MB); the
-/// first bytes mark it for the converter (`RCSPACE\0` and the size, `rc_convert::nro`), zeros
+/// The code section, page aligned; the first bytes mark it for the converter (`RCSPACE\0` and the size, `rc_convert::nro`), zeros
 /// else. The homebrew loader maps it executable with the rest of the text segment.
-const CODE_SIZE: usize = 32 << 20;
+const CODE_SIZE: usize = crate::CODE_SECTION_SIZE;
 
 #[repr(C, align(4096))]
 struct CodeSection {

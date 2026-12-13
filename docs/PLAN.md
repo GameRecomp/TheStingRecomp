@@ -331,6 +331,8 @@ Binary treatment (German; the others in TARGETS):
 - [x] Several languages in one package, started in the system's language (`languages.rs`; all seven in one AppImage,
       each install compared file by file with `recomp extract`'s), what they have in common stored once (2.5 GB)
 - [x] All languages on the converter page too, for the browser and as a package; a language chosen before playing
+- [x] Several languages in the packages for iOS and the Switch too (iOS: the package made and its program checked as a file,
+      not started on a device)
 - [x] The language chosen in the game, for the next start ("Game settings"): another language is another executable
 - [x] Nintendo Switch packages (homebrew; from TechnoMageRecomp), up to the first room
 - [x] Saving and loading with the renderer as it is now (German): the slot with its picture and time, the figure where it
@@ -452,3 +454,4 @@ archive.org; the saves' format (only for an editor).
 | 2026-12-13 | **What the languages of a package have in common is stored once, by chunks cut where the contents say** (`rc_convert::pieces`, `rc_runtime::pieces`), instead of whole files in `shared/`: the seven CDs' music is one recording shifted by some thousand bytes, so no file was the same as another, and a package took 4 GB for 2.3 GB of contents. Each file stays at its place with the bytes it alone has, a list says what it is made of, and `host::File` puts it together, so no other code knows. The videos stay as they are: encoded anew for each release. |
 | 2026-12-13 | **The converter page makes a package of several languages through a store of them** in the browser's storage: one language after the other, each in a worker of its own, then the package from the stored files. All CDs at once need 6 GB of memory, a page has 4. The player's store has the same layout, so languages can join it later, and its code is kept once for releases that run the same program. |
 | 2026-12-13 | **The page brings the language's code, so it chooses the language** (the same order as `languages::find`: the player's choice, the system's, English) and tells the program (`RC_LANGUAGE`). |
+| 2026-12-13 | **A program that holds the game's code itself (iOS, the Switch) gets one code for all languages**, functions the releases have in common in it once: two are the same if their code is and their calls lead to functions that are the same (begun with all that look alike, split until nothing changes). 71 MiB for the five programs instead of 97, so with 80 MiB reserved the program stays below the 128 MiB an ARM64 call reaches. Two shells, a small and a large one, would have doubled the build jobs; the empty room costs a package of one language 48 MiB, the templates nothing (their program is deflated). |

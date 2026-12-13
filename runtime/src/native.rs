@@ -304,7 +304,7 @@ pub struct Loaded {
 }
 
 /// Load a blob of native code: map it executable and add its functions to the dispatcher. Not on
-/// the Switch, where homebrew gets no memory it may make executable (`load_in_place`).
+/// the Switch, where homebrew gets no memory it may make executable (`load_section`).
 #[cfg(not(any(target_family = "wasm", target_os = "horizon")))]
 pub fn load(b: &[u8]) -> Result<Loaded, String> {
     map(b).map(|(loaded, _)| loaded)
@@ -353,7 +353,7 @@ fn map(b: &[u8]) -> Result<(Loaded, &'static [u8]), String> {
 }
 
 /// The blob of program `exe` (its lower-case file name) in a section of the program that the
-/// converter wrote the game's code into (iOS, `load_in_place`): `RCCODES\0`, the number of
+/// converter wrote the game's code into (`load_section`): `RCCODES\0`, the number of
 /// blobs (u32), an entry for each (the name, 64 bytes padded with zeros; the blob's offset in the
 /// section and its length, u32 each), the blobs. `None` while the section is empty (a shell
 /// without the game) or holds no such program.
@@ -379,23 +379,39 @@ pub fn section_blob(section: &'static [u8], exe: &str) -> Option<&'static [u8]> 
 pub const SECTION_MAGIC: &[u8; 8] = b"RCCODES\0";
 pub const SECTION_ENTRY: usize = 72;
 
-/// A blob that is already in executable memory, for good: run in place, nothing copied or
-/// mapped. iOS runs no code the program was not signed with, so there the converter writes the
-/// blob into a section of the program (`__TEXT,__rcode`, which a sideloading tool signs with it).
-/// The blob's code is position independent (`rc-emit-native`).
+/// The blob with the code of several programs, beside theirs (`rc_emit_native::SHARED`).
 #[cfg(not(target_family = "wasm"))]
-pub fn load_in_place(b: &'static [u8]) -> Result<Loaded, String> {
+const SHARED: &str = "*";
+
+/// The code of program `exe` in a section of this program, if it is there: run in place, nothing
+/// copied or mapped. iOS runs no code the program was not signed with, so there the converter
+/// writes the code into a section of the program (`__TEXT,__rcode`, which a sideloading tool signs
+/// with it); the Switch gives homebrew no memory to make executable. The code is position
+/// independent (`rc-emit-native`); that of several programs is one, each program's blob its tables.
+#[cfg(not(target_family = "wasm"))]
+pub fn load_section(section: &'static [u8], exe: &str) -> Option<Result<Loaded, String>> {
+    let b = section_blob(section, exe)?;
+    Some(load_in_place(b, section_blob(section, SHARED)))
+}
+
+#[cfg(not(target_family = "wasm"))]
+fn load_in_place(b: &'static [u8], shared: Option<&'static [u8]>) -> Result<Loaded, String> {
     if b.len() < 48 {
         return Err("not native code from recomp".into());
     }
     let (code_at, csize) = (rd32(b, 36) as usize, rd32(b, 40) as usize);
-    if code_at.saturating_add(csize) > b.len() {
+    let code = if rd32(b, 44) == 1 {
+        shared.ok_or("native code is damaged (the programs' common code is missing)")?
+    } else {
+        b.get(code_at..).unwrap_or_default()
+    };
+    if csize > code.len() {
         return Err("native code is damaged (sizes)".into());
     }
-    let base = b[code_at..].as_ptr();
+    let base = code.as_ptr();
     read_tables(b, csize, &mut |off| {
-        // SAFETY: `off` lies inside the blob's code, which is executable and stays for the
-        // process (static), and the converter put a function of this signature there.
+        // SAFETY: `off` lies inside the code, which is executable and stays for the process
+        // (static), and the converter put a function of this signature there.
         unsafe { std::mem::transmute::<*const u8, NativeFn>(base.add(off)) }
     })
 }

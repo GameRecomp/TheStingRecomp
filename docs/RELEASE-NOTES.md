@@ -46,7 +46,6 @@ screen), and a click ends a video.
 - Systems other than Linux are built, but no start on a real one is recorded.
   The Switch package was not tried on a console.
 - In the browser the frame rate limit, antialiasing and anisotropic filtering do nothing.
-- Packages for iOS and the Switch hold one language.
 - Gamepads do little yet: Start (+ on the Switch) opens the menu, circle (A) is Escape.
 
 Bugs of the original game: [ORIGINAL-BUGS.md](ORIGINAL-BUGS.md).

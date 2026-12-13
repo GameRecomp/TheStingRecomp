@@ -26,8 +26,7 @@ const STAGES = [
 ];
 let webMode = false;
 
-/* The systems, with what to do with the result, for the chosen game (`one`: their packages hold
- * one language, the game's code being a part of the program). */
+/* The systems, with what to do with the result, for the chosen game. */
 function systems() {
   const g = game;
   const app = g.stem;
@@ -47,14 +46,12 @@ function systems() {
       label: 'iOS',
       file: `${app}.ipa`,
       type: { description: 'iOS app', accept: { 'application/octet-stream': ['.ipa'] } },
-      one: true,
       after: t('after_ios', { app }),
     },
     switch: {
       label: 'Nintendo Switch',
       file: `${app}.nro`,
       type: { description: 'Switch homebrew', accept: { 'application/octet-stream': ['.nro'] } },
-      one: true,
       after: t('after_switch', { app }),
     },
     web: {
@@ -362,17 +359,16 @@ function riskAccepted() {
 }
 
 /* The language buttons enabled unless a download or conversion runs, or the note is not accepted;
- * for the browser those it has are ticked; all at once where a package can hold them. */
+ * for the browser those it has are ticked. */
 function languageButtons(busy) {
   const system = chosenSystem();
   const missing = system === 'web' ? missingLanguages() : game.languages;
   for (const b of document.querySelectorAll('#languages button')) {
     const { code } = b.dataset;
     const there = code ? !missing.some((l) => l.code === code) : missing.length === 0;
-    const one = !code && !!(system && systems()[system].one);
     b.classList.toggle('there', there);
-    b.disabled = busy || !riskAccepted() || there || one;
-    if (!code) b.title = one ? t('one_language', { system: systems()[system].label }) : t('all_button', { size: allSize(missing) });
+    b.disabled = busy || !riskAccepted() || there;
+    if (!code) b.title = t('all_button', { size: allSize(missing) });
   }
 }
 
@@ -541,10 +537,6 @@ async function start(part = null) {
   const forGame = game;
   const jobs = media;
   const several = jobs.length > 1;
-  if (several && sys.one) {
-    showError(t('one_language', { system: sys.label }));
-    return false;
-  }
   const arch = build === system ? '' : '-ARM64';
   const outName = sys.file || `${forGame.stem}-${sys.label.replace(/\s/g, '')}${arch}.${sys.ext || 'zip'}`;
   $('error').hidden = true;

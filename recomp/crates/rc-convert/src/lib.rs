@@ -211,7 +211,8 @@ pub fn make_template(
             ios_info_plist(game, shell_name, !icons.is_empty()).as_bytes(),
         )
         .map_err(io)?;
-        z.file(&format!("{app}{shell_name}"), 0o755, shell)
+        // (Packed: its code section is empty.)
+        z.file_packed(&format!("{app}{shell_name}"), 0o755, shell)
             .map_err(io)?;
         for (name, png) in icons {
             z.file(&format!("{app}{name}"), 0o644, png).map_err(io)?;
@@ -225,7 +226,7 @@ pub fn make_template(
             return Err(format!("{shell_name}: a Switch shell is a .nro"));
         }
         z.dir(&root).map_err(io)?;
-        z.file(&format!("{root}{shell_name}"), 0o644, shell)
+        z.file_packed(&format!("{root}{shell_name}"), 0o644, shell)
             .map_err(io)?;
     } else if system == "macos" {
         // An app bundle: the shell in Contents/MacOS/, data/ beside it (where it looks).
@@ -379,7 +380,7 @@ pub struct Template<'a> {
 
 impl Template<'_> {
     /// Whether the game's code is written into the program itself (iOS, the
-    /// Switch), which has room for one.
+    /// Switch): `lift::one_code` makes it.
     pub fn code_in_program(&self) -> bool {
         self.ios || self.nro
     }

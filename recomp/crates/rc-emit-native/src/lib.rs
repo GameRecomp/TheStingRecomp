@@ -38,7 +38,7 @@ use rc_ir::{
     BinOp as B, Expr as E, Flag, Function, Helper, Part, Reg, Stmt as S, Term, UnOp as U, W,
 };
 
-pub use blob::{MAGIC, VERSION, link};
+pub use blob::{MAGIC, SHARED, VERSION, link, link_programs};
 
 /// Where `rc_cpu`'s fields are (runtime/include/rc/cpu.h). The blob
 /// records the two pointer fields' offsets and the loader checks them.
@@ -239,7 +239,7 @@ pub struct Call {
     pub addend: i64,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum CallKind {
     /// x86-64 `call rel32`.
     X64Rel32,

@@ -512,6 +512,16 @@ pub fn compile_native(
     p: &Program,
     progress: &mut dyn FnMut(usize),
 ) -> Result<Vec<u8>, Error> {
+    let all = compile_functions(target, p, progress)?;
+    rc_emit_native::link(target, &all, &p.modules).map_err(|e| e.to_string())
+}
+
+/// [`compile_native`]'s functions, not linked yet (`rc_emit_native::link_programs`).
+pub fn compile_functions(
+    target: rc_emit_native::Target,
+    p: &Program,
+    progress: &mut dyn FnMut(usize),
+) -> Result<Vec<rc_emit_native::Compiled>, Error> {
     let compiler = rc_emit_native::Compiler::new(target, rc_emit_native::Options::default())
         .map_err(|e| e.to_string())?;
     let entries: BTreeSet<u32> = p.functions.iter().map(|f| f.addr).collect();
@@ -520,5 +530,36 @@ pub fn compile_native(
         all.push(compiler.compile(f, &entries).map_err(|e| e.to_string())?);
         progress(1);
     }
-    rc_emit_native::link(target, &all, &p.modules).map_err(|e| e.to_string())
+    Ok(all)
+}
+
+/// A program compiled for a target: its name in the package, its functions and modules.
+pub type Part = (
+    rc_emit_native::Target,
+    String,
+    Vec<rc_emit_native::Compiled>,
+    Vec<String>,
+);
+
+/// The blobs for a program that holds the game's code itself (iOS, the Switch), from its
+/// programs: their tables, and one code for all of them (`rc_emit_native::link_programs`).
+pub fn one_code(parts: Vec<Part>) -> Result<Vec<(rc_emit_native::Target, String, Vec<u8>)>, Error> {
+    let target = parts.first().ok_or("no program to compile")?.0;
+    let (mut names, mut programs) = (Vec::new(), Vec::new());
+    for (t, name, functions, modules) in parts {
+        if t != target {
+            return Err("one program holds the code for one machine".into());
+        }
+        names.push(name);
+        programs.push((functions, modules));
+    }
+    let (code, tables) =
+        rc_emit_native::link_programs(target, &programs).map_err(|e| e.to_string())?;
+    names.push(rc_emit_native::SHARED.into());
+    let blobs = tables.into_iter().chain([code]);
+    Ok(names
+        .into_iter()
+        .zip(blobs)
+        .map(|(n, b)| (target, n, b))
+        .collect())
 }

@@ -169,23 +169,29 @@ fn data_dir() -> Option<PathBuf> {
         .map(|d| d.join("data"))
 }
 
+/// The room for the game's code in a program that holds it itself (iOS, the Switch): that of all
+/// the releases for ARM64 takes 71 MiB (`rc_emit_native::link_programs`). Together with the program's own code it has to stay
+/// below 128 MiB, as far as a call reaches.
+#[cfg(any(target_os = "ios", target_os = "horizon"))]
+const CODE_SECTION_SIZE: usize = 80 << 20;
+
 /// iOS runs only code the program was signed with: the converter writes the game's code into
 /// this section of the program (`rc_runtime::native::section_blob` has its layout), and a
-/// sideloading tool signs the program with it. Zeros in the shell: 32 MiB, page aligned
-/// (TheSting's code for ARM64 is about 9 MB).
+/// sideloading tool signs the program with it. Zeros in the shell, page aligned
+/// (`CODE_SECTION_SIZE`).
 #[cfg(target_os = "ios")]
 #[repr(C, align(16384))]
-struct CodeSection([u8; 32 << 20]);
+struct CodeSection([u8; CODE_SECTION_SIZE]);
 
 #[cfg(target_os = "ios")]
 #[used]
 #[link_section = "__TEXT,__rcode,regular,pure_instructions"]
-static CODE_SECTION: CodeSection = CodeSection([0; 32 << 20]);
+static CODE_SECTION: CodeSection = CodeSection([0; CODE_SECTION_SIZE]);
 
-/// The game's code the converter put into the program (iOS, the Switch), if any.
-fn code_in_program(exe: &str) -> Option<&'static [u8]> {
+/// Loads the game's code the converter put into the program (iOS, the Switch), if any.
+fn code_in_program(exe: &str) -> Option<Result<rc_runtime::native::Loaded, String>> {
     #[cfg(target_os = "horizon")]
-    return rc_runtime::native::section_blob(switch::code_section(), exe);
+    return rc_runtime::native::load_section(switch::code_section(), exe);
     #[cfg(target_os = "ios")]
     {
         // Read through a volatile pointer: the compiler sees zeros in the static, the program
@@ -195,7 +201,7 @@ fn code_in_program(exe: &str) -> Option<&'static [u8]> {
             // SAFETY: the static lives for the program; reading it is all that happens.
             unsafe { &*std::ptr::read_volatile(&p) }
         };
-        rc_runtime::native::section_blob(section, exe)
+        rc_runtime::native::load_section(section, exe)
     }
     #[cfg(not(any(target_os = "ios", target_os = "horizon")))]
     {
@@ -251,13 +257,13 @@ fn run(a: &Args) -> Result<ExitCode, String> {
     let exe_lower = (place.code.clone()).unwrap_or_else(|| exe_name.to_ascii_lowercase());
     let exe = std::fs::read(&exe_path).map_err(|e| format!("{}: {e}", exe_path.display()))?;
     let sha = sha256_hex(&exe);
-    let code = match lifted().iter().find(|b| b.sha256 == sha) {
-        Some(b) => Code::Rust(b),
-        None if code_in_program(&exe_lower).is_some() => {
-            // An iOS package: the code in the program itself.
-            let blob = code_in_program(&exe_lower).expect("checked");
-            let l = rc_runtime::native::load_in_place(blob)
-                .map_err(|e| format!("the program's code: {e}"))?;
+    let built_in = lifted().iter().find(|b| b.sha256 == sha);
+    let in_program = built_in.map_or_else(|| code_in_program(&exe_lower), |_| None);
+    let code = match (built_in, in_program) {
+        (Some(b), _) => Code::Rust(b),
+        (None, Some(loaded)) => {
+            // An iOS or Switch package: the code in the program itself.
+            let l = loaded.map_err(|e| format!("the program's code: {e}"))?;
             eprintln!(
                 "thesting: native code in the program, {} functions (modules {})",
                 l.functions,
@@ -267,14 +273,14 @@ fn run(a: &Args) -> Result<ExitCode, String> {
         }
         // The Switch maps no code at run time: a program without code in it (the shell) has none.
         #[cfg(target_os = "horizon")]
-        None => {
+        (None, None) => {
             return Err(format!(
                 "{}: no game code in this program: convert the game with `recomp convert --system switch`",
                 exe_path.display()
             ))
         }
         #[cfg(not(target_os = "horizon"))]
-        None => {
+        (None, None) => {
             // A package: data/code-<target>-<exe>.bin beside the program. A build without the
             // lifted Rust: what `recomp lift --native host` compiled.
             let target =

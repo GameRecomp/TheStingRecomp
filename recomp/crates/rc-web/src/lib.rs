@@ -20,7 +20,9 @@ use std::io::{self, Read, Seek, SeekFrom, Write};
 
 use js_sys::{Function, Reflect, Uint8Array};
 use rc_convert::install::{Install, Placed, language_dir};
-use rc_convert::lift::{Program, compile_native, compile_wasm, manifests};
+use rc_convert::lift::{
+    Program, compile_functions, compile_native, compile_wasm, manifests, one_code,
+};
 use rc_convert::pieces::{Cutter, Pieces};
 use rc_convert::rc_media::packed::Image;
 use wasm_bindgen::prelude::*;
@@ -237,6 +239,27 @@ fn open(
     Ok((inst, progs))
 }
 
+/// Compiles `p` for `target` into `blobs`, or for a program that holds the code itself into
+/// `parts`, which are linked together when all are there (`one_code`).
+fn compile_for(
+    tpl: &rc_convert::Template<'_>,
+    target: rc_convert::rc_emit_native::Target,
+    name: String,
+    p: &Program,
+    blobs: &mut Vec<(rc_convert::rc_emit_native::Target, String, Vec<u8>)>,
+    parts: &mut Vec<rc_convert::lift::Part>,
+    progress: &mut dyn FnMut(usize),
+) -> Result<(), JsValue> {
+    if tpl.code_in_program() {
+        let functions = compile_functions(target, p, progress).map_err(err)?;
+        parts.push((target, name, functions, p.modules.clone()));
+    } else {
+        let blob = compile_native(target, p, progress).map_err(err)?;
+        blobs.push((target, name, blob));
+    }
+    Ok(())
+}
+
 fn functions(progs: &[Program]) -> usize {
     progs.iter().map(|p| p.functions.len()).sum()
 }
@@ -259,18 +282,20 @@ pub fn convert(
     let (mut inst, progs) = open(size, read, &extra, &progress)?;
     let total = (functions(&progs) * tpl.targets.len()) as f64;
     let mut done = 0usize;
-    let mut blobs = Vec::new();
+    let (mut blobs, mut parts) = (Vec::new(), Vec::new());
     for p in &progs {
         for &t in &tpl.targets {
-            let blob = compile_native(t, p, &mut |k| {
+            let name = p.exe.to_ascii_lowercase();
+            compile_for(&tpl, t, name, p, &mut blobs, &mut parts, &mut |k| {
                 done += k;
                 if done.is_multiple_of(200) {
                     tell(&progress, "compile", done as f64, total);
                 }
-            })
-            .map_err(err)?;
-            blobs.push((t, p.exe.to_ascii_lowercase(), blob));
+            })?;
         }
+    }
+    if !parts.is_empty() {
+        blobs = one_code(parts).map_err(err)?;
     }
     tell(&progress, "compile", total, total);
 
@@ -581,9 +606,6 @@ pub fn package_store(
     output: Function,
 ) -> Result<String, JsValue> {
     let tpl = rc_convert::template(&template).map_err(err)?;
-    if tpl.code_in_program() {
-        return Err(err("a package for this system holds one language".into()));
-    }
     let files = files
         .iter()
         .map(|f| {
@@ -606,17 +628,19 @@ pub fn package_store(
             codes.push((code, language));
         }
     }
-    let (mut blobs, mut functions) = (Vec::new(), 0);
+    let (mut blobs, mut parts, mut functions) = (Vec::new(), Vec::new(), 0);
+    let mut made = 0.0;
     let steps = (codes.len() * tpl.targets.len()) as f64;
     for (code, language) in &codes {
-        tell(&progress, "lift", blobs.len() as f64, steps);
+        tell(&progress, "lift", made, steps);
         let dir = language_dir(language);
         let p = main_program(&mut |name| store.whole(&format!("{dir}{name}")))?;
         functions += p.functions.len();
         let all = p.functions.len() as f64;
         for &t in &tpl.targets {
-            let (before, mut done) = (blobs.len() as f64, 0);
-            let blob = compile_native(t, &p, &mut |k| {
+            let (before, mut done) = (made, 0);
+            let name = code.to_string();
+            compile_for(&tpl, t, name, &p, &mut blobs, &mut parts, &mut |k| {
                 done += k;
                 if done.is_multiple_of(200) {
                     let at = (before + done as f64 / all) / steps;
@@ -627,10 +651,12 @@ pub fn package_store(
                         all * steps,
                     );
                 }
-            })
-            .map_err(err)?;
-            blobs.push((t, code.to_string(), blob));
+            })?;
+            made += 1.0;
         }
+    }
+    if !parts.is_empty() {
+        blobs = one_code(parts).map_err(err)?;
     }
     tell(&progress, "compile", 1.0, 1.0);
 

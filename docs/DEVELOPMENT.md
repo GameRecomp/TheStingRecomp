@@ -196,8 +196,9 @@ and `recomp-pieces.txt` says what it is made of (`rc_convert::pieces`; read by `
 `host::File`, so nothing else knows). `recomp-languages.txt` names the languages and each one's code. Making it this way
 needs 6 GB of memory (the packed CDs are unpacked there); the converter page takes one language after the other. The program takes the player's choice ("Game settings"), else the system's language
 (`RC_SYSTEM_LANGUAGE` for trials), else English (`games/thesting/src/languages.rs`). Saved games are kept for each
-language by itself, in a folder of the user directory. iOS and the Switch hold one language: the code is a part of the
-program there. For development `--game-dir orig/thesting` with its `cd-<language>` folders is such a package.
+language by itself, in a folder of the user directory. On iOS and the Switch the code is a part of the
+program, which has room for 80 MiB (`thesting::CODE_SECTION_SIZE`): the five programs are linked as one code there, the
+functions they have in common once (`rc_emit_native::link_programs`; 71 MiB instead of 97). For development `--game-dir orig/thesting` with its `cd-<language>` folders is such a package.
 
 **Linux: AppStream and the desktop entry.** `games/thesting/linux/` holds both in the seven languages, named by the
 application id `io.github.gamerecomp.thestingrecomp` (Android's package too; the window gives it to the desktop as
@@ -219,7 +220,7 @@ recomp convert orig/2003-07.BIN --templates templates --system switch          #
 ```
 
 An `env.txt` beside the game's `log.txt` sets the `RC_` options. The console has 768 MiB for the guest, the
-code is a part of the program (one language a package), antialiasing and anisotropic filtering are off at first. The
+code is a part of the program, antialiasing and anisotropic filtering are off at first. The
 touch screen is the mouse; + opens the menu, A is Escape (`patches::PAD_KEYS`).
 
 **Linux builds on the oldest Ubuntu runner.** A Linux program needs the glibc it was linked against or a

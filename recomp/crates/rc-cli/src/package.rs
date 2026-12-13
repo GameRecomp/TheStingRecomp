@@ -6,7 +6,7 @@ use std::fs;
 use std::path::Path;
 use std::process::ExitCode;
 
-use crate::native::{compile, programs};
+use crate::native::{compile, functions, programs};
 
 /// `recomp template --game ID --system SYSTEM --shell PROGRAM [--runtime R --icon I.svg] -o
 /// OUT.zip`: with the AppImage runtime and the icon a Linux template makes AppImages, with the
@@ -435,9 +435,6 @@ pub fn convert_package(
         (None, Some(o)) => o.with_extension(extension(&tpl)),
         (None, None) => return Err("convert --template needs --out FILE".into()),
     };
-    if matches!(game, Game::Several(_)) && tpl.code_in_program() {
-        return Err("a package for this system holds one language: the game's code is a part of the program".into());
-    }
     let progs = game.programs(&ms)?;
     eprintln!(
         "lifted {} programs ({:.1} s)",
@@ -445,9 +442,15 @@ pub fn convert_package(
         t0.elapsed().as_secs_f64()
     );
     let mut blobs = Vec::new();
+    // A program that holds the code itself has little room: what the releases' have in common once.
+    let mut parts = Vec::new();
     for (name, p) in &progs {
         for &t in &tpl.targets {
-            blobs.push((t, name.clone(), compile(t, p)?));
+            if tpl.code_in_program() {
+                parts.push((t, name.clone(), functions(t, p)?, p.modules.clone()));
+            } else {
+                blobs.push((t, name.clone(), compile(t, p)?));
+            }
             eprintln!(
                 "compiled {} ({name}) for {} ({:.1} s)",
                 p.exe,
@@ -455,6 +458,14 @@ pub fn convert_package(
                 t0.elapsed().as_secs_f64()
             );
         }
+    }
+    if !parts.is_empty() {
+        blobs = rc_convert::lift::one_code(parts)?;
+        let size: usize = blobs.iter().map(|b| b.2.len()).sum();
+        eprintln!(
+            "linked as one code ({:.1} MiB)",
+            size as f64 / 1024.0 / 1024.0
+        );
     }
     let f = fs::File::create(&out).map_err(|e| format!("{}: {e}", out.display()))?;
     let total = game_bytes.max(1);
