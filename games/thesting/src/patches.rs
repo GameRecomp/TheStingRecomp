@@ -448,6 +448,17 @@ const NATIVE_LABELS: Labels = [
     ("ru", b"\xd0\xee\xe4\xed\xe0\xff"),
 ];
 
+/// What a gamepad can do so far, the Switch's above all, which has no keyboard: Start (+) opens the
+/// menu (F1), circle (A) is Escape.
+const PAD_KEYS: [rc_hle::PadKey; 2] = [
+    (rc_platform::pad::START, 0x3b, 0x70),
+    (rc_platform::pad::CIRCLE, 0x01, 0x1b),
+];
+
+/// Whether antialiasing and the like are on until the player says otherwise: not on the Switch,
+/// whose GPU has enough to do.
+const COSTLY: bool = !cfg!(target_os = "horizon");
+
 /// The game's switches that stay on: its registry values under `...\Settings`.
 const ALWAYS_ON: [&str; 3] = ["SHADOWMAPS", "MIPMAP", "HIGHRESTEXTURES"];
 
@@ -473,7 +484,8 @@ fn stamp(exe: &[u8]) -> Option<u32> {
 
 fn load_settings() {
     for s in &SWITCHES {
-        (s.set)(config::flag(GRAPHICS, s.setting, true));
+        let on = s.setting == WIDESCREEN || COSTLY;
+        (s.set)(config::flag(GRAPHICS, s.setting, on));
     }
     (SMOOTH.set)(config::flag(GRAPHICS, SMOOTH.setting, false));
     for s in &STEPPED {
@@ -1211,6 +1223,7 @@ pub fn register(exe: &[u8]) {
         set: mode_set,
     });
     rc_platform::cursor::made_for(480);
+    rc_hle::set_pad_keys(&PAD_KEYS);
     let Some(w) = stamp(exe).and_then(|s| BUILDS.iter().find(|w| w.stamp == s)) else {
         return;
     };

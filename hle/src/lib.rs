@@ -79,6 +79,35 @@ fn place_cursor(x: i32, y: i32) {
     }
 }
 
+/// A gamepad's button as a key, for a game that knows no gamepad: the button (`rc_platform::pad`),
+/// the key's DirectInput scan code and Windows virtual key.
+pub type PadKey = (u16, u8, u32);
+
+static PAD_KEYS: std::sync::OnceLock<&'static [PadKey]> = std::sync::OnceLock::new();
+
+/// Sets the buttons that are keys (a game project's, before the game runs).
+pub fn set_pad_keys(keys: &'static [PadKey]) {
+    let _ = PAD_KEYS.set(keys);
+}
+
+/// The gamepad's state: the joystick's, and the keys of the buttons that are some.
+fn pad(buttons: u16, x: i16, y: i16) {
+    pad_keys(buttons);
+    dinput::pad(buttons, x, y);
+}
+
+/// The gamepad's buttons held now: the keys of those that changed.
+fn pad_keys(buttons: u16) {
+    static HELD: std::sync::atomic::AtomicU16 = std::sync::atomic::AtomicU16::new(0);
+    let before = HELD.swap(buttons, std::sync::atomic::Ordering::Relaxed);
+    for &(button, scan, vk) in PAD_KEYS.get().copied().unwrap_or(&[]) {
+        if (before ^ buttons) & button != 0 {
+            let down = buttons & button != 0;
+            on_input(rc_platform::Input::Key { scan, vk, down });
+        }
+    }
+}
+
 /// Host input into DirectInput's state and the window's messages.
 fn on_input(i: rc_platform::Input) {
     use rc_platform::Input;
@@ -173,7 +202,7 @@ fn on_input(i: rc_platform::Input) {
             });
         }
         Input::Close => user32::close(),
-        Input::Pad { buttons, x, y } => dinput::pad(buttons, x, y),
+        Input::Pad { buttons, x, y } => pad(buttons, x, y),
         Input::TouchButtons { held } => dinput::touch_buttons(held),
         Input::Cursor { x, y } => {
             // Widescreen: the game's screen is the middle of the frame; on a margin the pointer
@@ -362,7 +391,7 @@ fn scripted_input(frame: u64) {
         let mut p = PAD_RELEASE.lock().expect("input");
         if p.is_some_and(|f| f <= frame) {
             *p = None;
-            dinput::pad(0, 0, 0);
+            pad(0, 0, 0);
             rc_platform::touch::set_held(0);
         }
     }
@@ -452,7 +481,7 @@ fn scripted_input(frame: u64) {
                 "down" => (0, 0, 32767),
                 _ => continue,
             };
-            dinput::pad(bits, x, y);
+            pad(bits, x, y);
             *PAD_RELEASE.lock().expect("input") = Some(frame + 4);
             continue;
         }
