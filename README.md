@@ -9,8 +9,8 @@ converter downloads the release in the language you choose and builds the game f
 **▶ [Open the converter page](https://gamerecomp.github.io/TheStingRecomp/)**: pick a language, and the page
 fetches that release from archive.org and converts it in your browser, to play there or to download for your system.
 
-TheStingRecomp is an unofficial project that rebuilds the game as a native program for today's systems: no
-emulator, no Wine. The game's own code is translated ahead of time ("static recompilation") into Rust and runs on a
+TheStingRecomp is an unofficial project that rebuilds the game as a native program for today's systems,
+without Wine. The game's own code is translated ahead of time ("static recompilation") into Rust and runs on a
 small replacement for the parts of Windows, MFC's C runtime and DirectX (Direct3D 7, drawn with Bevy and wgpu) it
 uses. It follows [TechnoMageRecomp](https://github.com/GameRecomp/TechnoMageRecomp) and shares its toolchain with
 [TropicoRecomp](https://github.com/GameRecomp/TropicoRecomp),
