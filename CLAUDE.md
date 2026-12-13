@@ -15,6 +15,7 @@ This page is enough to build, run, check and find the right file. Then, as neede
 | What is done, what is open, **why something is as it is** (decision log, newest last) | `docs/PLAN.md` |
 | How the game behaves, guest addresses, formats, the builds | `docs/RESEARCH.md` |
 | Media, executables, hashes | `docs/TARGETS.md`, `games/thesting/game.toml` |
+| What the original itself gets wrong; what a release says | `docs/ORIGINAL-BUGS.md`, `docs/RELEASE-NOTES.md` |
 
 Older entries of the plan describe what was expected before the game ran (Direct3D 8, MCI videos, a `.x` parser).
 Where they disagree with this page or the decision log, the later one holds.
@@ -25,7 +26,8 @@ Where they disagree with this page or the decision log, the later one holds.
   videos, CD music, sounds, saving and loading; in English the 2.x tutorial. The converter makes Linux packages; the
   game also runs in the browser (Firefox).
 - **Our additions**: widescreen, antialiasing and anisotropic filtering (switches on the game's own video page),
-  a frame rate limit and the frame rate shown (sliders added to it),
+  smooth textures, a frame rate limit and the frame rate shown (added to it), an information page, several languages
+  in one package and the choice among them,
   resolutions up to 1600x1200 and a native one, a hardware cursor, `config.json`, the window as it was left.
 - **Open**: playing it through by hand; the other platforms' packages (CI
   builds them; no start on a real system is recorded);

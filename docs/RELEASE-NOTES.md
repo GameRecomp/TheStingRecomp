@@ -1,0 +1,58 @@
+# Release notes
+
+## v0.1.0 (not released yet)
+
+The first version: *The Sting!* / *Der Clou! 2* (neo Software, JoWooD, 2001) as a native program, recompiled from your
+own copy or the one on archive.org. No Wine.
+
+**It has not been played through yet.** All seven releases (German, English, French, Spanish, Polish, Hungarian,
+Russian) start, reach their menus and the first rooms; how far each has been tried is in [PLAN.md](PLAN.md).
+
+### How to get it
+
+- **In the browser**: the [converter page](https://gamerecomp.github.io/TheStingRecomp/). Choose a system and a
+  language; the page downloads the release and converts it. It keeps the downloaded CD images for the next time, until
+  you remove them.
+- **With the converter program**: `recomp convert --download thesting --language de --system linux` (`windows`,
+  `linux-arm64`, `windows-arm64`, `macos`, `android`, `ios`, `switch`). `--language all`, or `de,en`, makes one package
+  of several languages.
+- **Linux**: one AppImage (without FUSE: `--appimage-extract-and-run`). **Windows**: unzip it, start `thesting.exe`.
+  **macOS**: not signed, so open it the first time with right-click → Open. **Android**: an APK. **iOS**: an IPA to
+  sideload. **Nintendo Switch** (homebrew): copy the `.nro` to `/switch/` and start it from the homebrew menu opened
+  over a game; it is played on the touch screen.
+
+Alt+Enter or F11 switches to full screen. Saved games and settings (`config.json`) are in your user directory
+(`~/.local/share/thestingrecomp`, `%APPDATA%\thestingrecomp`).
+
+### New beside the original
+
+On the game's own options pages, in its seven languages:
+
+- **Video settings**: resolutions up to 1600x1200 and the window's own, widescreen without stretching, antialiasing,
+  anisotropic filtering, smooth textures (off at first), a frame rate limit (30, 60, 90, 120 or the display's) and the
+  frame rate shown, also with where a frame's time goes.
+- **Game settings**: the language, in a package of several; it begins with the next start. The first start takes the
+  system's language. Each language keeps its own saved games.
+- **Information**: the program's version, build and commit, the system, the game's version, the picture's size.
+
+Also: a hardware cursor that is as large as it should be, the window kept as it was left (size, maximized, full
+screen), and a click ends a video.
+
+### Known issues
+
+- Not played through; saving and loading have been tried in German only.
+- Systems other than Linux are built, but no start on a real one is recorded.
+  The Switch package was not tried on a console.
+- In the browser the frame rate limit, antialiasing and anisotropic filtering do nothing, and packages hold one
+  language.
+- Gamepads are not used by the game yet; neither are the Switch's controllers.
+- A package of all seven languages is just below 4 GB, the largest an AppImage or a zip of ours can be.
+
+Bugs of the original game: [ORIGINAL-BUGS.md](ORIGINAL-BUGS.md).
+
+### Earlier fixes since the first packages
+
+- Packages made by the converter had no music; the English one had no game code; the Polish one could not be made;
+  the Polish and the Russian one asked for the CD and ended.
+
+The game is the property of its rights holders. This project contains no game code and no game data.
