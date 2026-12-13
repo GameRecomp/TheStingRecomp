@@ -318,6 +318,27 @@ pub fn surface_of(m: Mem, obj: u32) -> Option<(u32, u32, u32, u32, u32)> {
     Some((s.buf, s.width, s.height, s.pitch, s.bpp))
 }
 
+/// The pixels of a surface as RGBA8, those of its source colour key transparent (a sprite's
+/// picture on its own).
+pub fn keyed_rgba8(m: Mem, s: &SurfaceInfo) -> Vec<u8> {
+    let mut out = crate::raster::to_rgba8(m, s);
+    let bytes = s.bpp / 8;
+    for (i, p) in out.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+        let i = i as u32;
+        let at = s.buf + i / s.width * s.pitch + i % s.width * bytes;
+        let v = match bytes {
+            2 => u32::from(m.ld16(at)),
+            _ => m.ld32(at),
+        };
+        if s.src_key.is_some_and(|(lo, hi)| (lo..=hi).contains(&v)) {
+            *p = [0; 4];
+        } else if s.masks[3] == 0 {
+            p[3] = 255;
+        }
+    }
+    out
+}
+
 /// The z-buffer attached to the surface object `obj`, as [`surface_of`].
 pub fn zbuffer_of(m: Mem, obj: u32) -> Option<(u32, u32, u32, u32, u32)> {
     let z = surface(com::id_of(m, obj))?.zbuffer?;

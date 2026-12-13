@@ -597,6 +597,23 @@ pub mod cursor {
         }
     }
 
+    /// Where the game put the pointer itself, until the backend has moved the cursor there.
+    static PLACE: Mutex<Option<(i32, i32)>> = Mutex::new(None);
+
+    /// The game put the pointer at (`x`, `y`) of its screen, margins included (after looking
+    /// around with the mouse, say): the cursor has to go there, or it points elsewhere than the
+    /// game clicks until the mouse moves.
+    pub fn place(x: i32, y: i32) {
+        if enabled() {
+            *PLACE.lock().expect("cursor") = Some((x, y));
+        }
+    }
+
+    /// The place the cursor has to go to, once.
+    pub fn take_place() -> Option<(i32, i32)> {
+        PLACE.lock().expect("cursor").take()
+    }
+
     /// The pointer to show (None: the game draws none now) and a number that changes with it.
     pub fn current() -> (u64, Option<Arc<Image>>) {
         current_at(crate::frame_number())

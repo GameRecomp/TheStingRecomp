@@ -145,6 +145,11 @@ German `Clou2.exe` V1.0d (the plain 2.x builds alike):
   without the class the game ends with "Es fehlen Systemkomponenten, die zum Abspielen der Filme benötigt
   werden". The music: MCI `cdaudio` (device type 516) on `D:\`.
 - Headless, the game reaches its play screen: the HUD (compass, cash, rucksack) after a fade-in.
+- **The mouse pointer** is one picture (17×19 pixels, a colour key, its tip the top left corner) on a surface made
+  once (V1.0d: the global at 0x579724). The frame's function draws it last before the flip, at the mouse
+  (0x578bb8, 0x578bbc), through the blit that draws the interface's pictures too (0x49f010), unless a flag hides
+  it. Looking around with the mouse keeps its place and puts it back with `SetCursorPos` (0x478710). The two
+  monochrome cursors among the resources are not the game's pointer.
 
 ### The 2.x builds (seen in runs of the French V2.0j)
 

@@ -69,6 +69,14 @@ pub fn set_cursor_map(f: fn(i32) -> i32) {
     let _ = CURSOR_MAP.set(f);
 }
 
+/// The game moved its pointer to (`x`, `y`) of its screen: a hardware cursor goes there too. Not
+/// where a game patch maps the pointer (`set_cursor_map`, which has no inverse).
+fn place_cursor(x: i32, y: i32) {
+    if CURSOR_MAP.get().is_none() {
+        rc_platform::cursor::place(x + ddraw::margin() as i32, y);
+    }
+}
+
 /// Host input into DirectInput's state and the window's messages.
 fn on_input(i: rc_platform::Input) {
     use rc_platform::Input;

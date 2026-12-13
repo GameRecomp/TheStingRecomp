@@ -32,6 +32,12 @@ target/release/thesting --game-dir orig/thesting/cd-de
 Which executable the English variant runs is open (docs/RESEARCH.md, "Versions"). A build without lifted code (`RC_NO_GENERATED=1`) is
 the template the converter puts its Cranelift code beside; it runs a package's `data/code-<target>-….bin`.
 
+### The mouse pointer
+
+With a window the game's pointer is a hardware cursor (`patches::pointer`, `rc_platform::cursor`): the game's blit of
+it is left out of the frame, so `RC_SCREENSHOT` shows none but writes it as `<file>.cursor.pam` (RGBA).
+`RC_TRACE=cursor` counts its images. Headless runs have the pointer in the frame, as the game draws it.
+
 ### Quick builds: machine code instead of Rust
 
 ```sh

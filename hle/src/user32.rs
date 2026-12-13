@@ -2030,7 +2030,9 @@ fn GetCursorPos(c: &mut Cpu) {
 fn SetCursorPos(c: &mut Cpu) {
     let (x, y) = (arg(c, 0) as i32, arg(c, 1) as i32);
     let (ox, oy) = origin(main_window());
-    st().cursor = (x - ox, y - oy);
+    let (x, y) = (x - ox, y - oy);
+    st().cursor = (x, y);
+    crate::place_cursor(x, y);
     ret_stdcall(c, 1, 2);
 }
 

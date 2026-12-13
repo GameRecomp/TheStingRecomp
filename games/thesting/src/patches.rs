@@ -12,6 +12,9 @@
 //! game has Direct3D transform its world, so the shared margins do it all; the world runs on
 //! into them, the interface and videos stay 4:3 (docs/PLAN.md, decision log). The game cuts its
 //! pointer to the 4:3 screen: on a margin it is drawn there by us.
+//!
+//! With a window (or a page) the pointer is a hardware cursor instead (`pointer`): the game's
+//! picture of it becomes the system's mouse cursor, and the game's blit of it is left out.
 
 use rc_runtime::cpu::{EAX, ECX, ESI};
 use rc_runtime::dispatch::{call_guest, call_original, hook, on_point};
@@ -19,7 +22,7 @@ use rc_runtime::imports::ret_cdecl;
 use rc_runtime::mem::Mem;
 use rc_runtime::Cpu;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
 
 /// The program's own settings file in the user directory (the window's renderer, the switches
 /// of ours). The game keeps its own settings in the registry.
@@ -284,12 +287,87 @@ fn apply(c: &mut Cpu) {
     APPLIED.store(true, Ordering::Relaxed);
 }
 
-/// The game's sprite blit: one that reaches past the 4:3 area onto a margin is cut to the wide
+// --- The mouse pointer as a hardware cursor ---------------------------------------------------
+
+/// The largest pointer (the game's is 17 by 19 pixels).
+const POINTER_MAX: u32 = 64;
+
+/// A sprite that may be the pointer: its picture, where the mouse was when it was drawn there, and
+/// whether it is the pointer.
+struct Pointer {
+    image: rc_platform::cursor::Image,
+    at: (i32, i32),
+    known: bool,
+}
+
+static POINTER: Mutex<Option<Pointer>> = Mutex::new(None);
+
+/// Whether a sprite with this picture, drawn whole at `at`, is the pointer. The game has one
+/// picture of it, drawn last in a frame with its tip (the top left corner) at the mouse, through
+/// the blit that draws the interface's pictures too. No build's address is needed to tell it from
+/// them: it is the picture that was drawn right at the mouse in two different places.
+fn is_pointer(
+    known: &mut Option<Pointer>,
+    image: &rc_platform::cursor::Image,
+    at: (i32, i32),
+    mouse: (i32, i32),
+) -> bool {
+    match known {
+        Some(p) if p.image == *image => {
+            p.known |= at == mouse && at != p.at;
+            p.known
+        }
+        Some(p) if p.known => false,
+        _ => {
+            if at == mouse {
+                *known = Some(Pointer {
+                    image: image.clone(),
+                    at,
+                    known: false,
+                });
+            }
+            false
+        }
+    }
+}
+
+/// The sprite blit's pointer taken as the hardware cursor, if this is it (`a`: the blit's
+/// arguments). While the game draws none (videos, looking around) there is no cursor either.
+fn pointer(m: Mem, a: &[i32; 7]) -> bool {
+    if !rc_platform::cursor::enabled() || a[3] != 0 || a[4] != 0 {
+        return false;
+    }
+    let Some(s) = rc_hle::ddraw::info(m, a[0] as u32) else {
+        return false;
+    };
+    let whole = a[5] >= s.width as i32 && a[6] >= s.height as i32;
+    if !whole || s.width.max(s.height) > POINTER_MAX {
+        return false;
+    }
+    let image = rc_platform::cursor::Image {
+        width: s.width,
+        height: s.height,
+        hotspot: (0, 0),
+        rgba: rc_hle::ddraw::keyed_rgba8(m, &s),
+        scale: 1,
+    };
+    let mut known = POINTER.lock().expect("pointer");
+    let yes = is_pointer(&mut known, &image, (a[1], a[2]), rc_hle::user32::cursor());
+    if yes {
+        rc_platform::cursor::show(image);
+    }
+    yes
+}
+
+/// The game's sprite blit: the pointer becomes the hardware cursor; one that reaches past the 4:3 area onto a margin is cut to the wide
 /// screen, not the game's (the pointer over the world there); any other is the game's own.
 fn sprite(c: &mut Cpu) {
     let (m, b) = (c.mem(), build());
     let dst = m.ld32(b.screen);
     let a: [i32; 7] = std::array::from_fn(|i| c.arg(i as u32) as i32);
+    if pointer(m, &a) {
+        return ret_cdecl(c, 0);
+    }
     let src = a[0] as u32;
     let ox = rc_hle::ddraw::margin_of(m, dst) as i32;
     let sizes = rc_hle::ddraw::surface_of(m, src).zip(rc_hle::ddraw::surface_of(m, dst));
@@ -348,4 +426,36 @@ pub fn register(exe: &[u8]) {
     on_point(w.load_done, load_done);
     on_point(w.apply, apply);
     hook(w.sprite, sprite);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn picture(v: u8) -> rc_platform::cursor::Image {
+        rc_platform::cursor::Image {
+            width: 1,
+            height: 1,
+            hotspot: (0, 0),
+            rgba: vec![v; 4],
+            scale: 1,
+        }
+    }
+
+    #[test]
+    fn the_pointer_is_what_follows_the_mouse() {
+        let (arrow, button) = (picture(1), picture(2));
+        let mut p = None;
+        // A picture of the interface under the mouse by chance, and again: it does not move.
+        assert!(!is_pointer(&mut p, &button, (5, 5), (5, 5)));
+        assert!(!is_pointer(&mut p, &button, (5, 5), (5, 5)));
+        // The pointer, at rest and then elsewhere.
+        assert!(!is_pointer(&mut p, &arrow, (5, 5), (5, 5)));
+        assert!(!is_pointer(&mut p, &arrow, (5, 5), (5, 5)));
+        assert!(is_pointer(&mut p, &arrow, (9, 7), (9, 7)));
+        // From then on wherever it is (the mouse has moved on since the game asked).
+        assert!(is_pointer(&mut p, &arrow, (9, 7), (12, 8)));
+        assert!(!is_pointer(&mut p, &button, (12, 8), (12, 8)));
+        assert!(is_pointer(&mut p, &arrow, (12, 8), (12, 8)));
+    }
 }

@@ -177,6 +177,7 @@ pub fn run(title: &str, guest: impl FnOnce() + Send + 'static) -> ! {
                 present_mode,
                 keyboard,
                 mouse,
+                place_cursor.after(mouse),
                 gamepad,
                 vibrate,
                 touch,
@@ -949,6 +950,46 @@ fn mouse(
     }
 }
 
+/// The cursor goes where the game put its pointer (`cursor::place`). Wayland lets no program move
+/// the cursor: there the game hears where it really is.
+fn place_cursor(
+    mut windows: Query<(&mut Window, Option<&bevy::window::RawHandleWrapper>)>,
+    screen: Res<Screen>,
+) {
+    let Ok((mut win, handle)) = windows.single_mut() else {
+        return;
+    };
+    let Some((x, y)) = crate::cursor::take_place() else {
+        return;
+    };
+    if !win.focused {
+        return;
+    }
+    if handle.is_some_and(on_wayland) {
+        if let Some(p) = win.cursor_position() {
+            let (x, y) = to_game(&win, &screen, p);
+            input(Input::Cursor { x, y });
+        }
+        return;
+    }
+    let p = from_game(&win, &screen, (x, y));
+    win.set_cursor_position(Some(p));
+}
+
+/// Whether the window is Wayland's.
+fn on_wayland(handle: &bevy::window::RawHandleWrapper) -> bool {
+    #[cfg(all(target_os = "linux", not(target_os = "android")))]
+    return matches!(
+        handle.get_window_handle(),
+        raw_window_handle::RawWindowHandle::Wayland(_)
+    );
+    #[cfg(not(all(target_os = "linux", not(target_os = "android"))))]
+    {
+        let _ = handle;
+        false
+    }
+}
+
 /// The gamepads' vibration follows the game's force feedback (`rumble`): when it changes, and
 /// renewed while it lasts (Bevy's rumbles have a duration). On Android through its own API.
 fn vibrate(
@@ -1061,6 +1102,18 @@ fn to_game(win: &Window, screen: &Screen, p: Vec2) -> (i32, i32) {
     let x = ((p.x - ox) / scale).clamp(0.0, gw - 1.0);
     let y = ((p.y - oy) / scale).clamp(0.0, gh - 1.0);
     (x as i32, y as i32)
+}
+
+/// The window's point of the middle of the game's pixel `p` (`to_game` gives `p` back).
+fn from_game(win: &Window, screen: &Screen, p: (i32, i32)) -> Vec2 {
+    let (w, h) = (win.width(), win.height());
+    let (gw, gh) = (screen.game.0 as f32, screen.game.1 as f32);
+    let scale = (w / gw).min(h / gh);
+    let (ox, oy) = ((w - gw * scale) / 2.0, (h - gh * scale) / 2.0);
+    Vec2::new(
+        ox + (p.0 as f32 + 0.5) * scale,
+        oy + (p.1 as f32 + 0.5) * scale,
+    )
 }
 
 /// The fingers on a touch screen in the game's menus, as the mouse: the first one moves the

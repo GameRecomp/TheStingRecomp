@@ -244,6 +244,7 @@ Binary treatment (German; the others in TARGETS):
 - [ ] DirectDraw 7 as far as the game uses it beside Direct3D 8 (enumeration only, or 2D surfaces: **open**)
 - [ ] DirectInput keyboard and mouse; window messages for MFC's input
 - [ ] The Bevy window shows the frames; full screen (Alt+Enter, F11); the game's resolutions
+- [x] The pointer as a hardware cursor (`patches::pointer`), seen on X11 in a window and with the widescreen margins
 
 ### M6 – Sound, music and video
 
@@ -437,3 +438,4 @@ Tracked with answers in [RESEARCH.md](RESEARCH.md):
 | 2026-12-11 | **The converter page and the player in the languages of the game's seven releases** (from TechnoMageRecomp's 442a7bd): German, English, French, Spanish, Polish, Russian and Hungarian in `web/i18n.js`, the browser's language, English where it is none of them (`?lang=` chooses one). The converter's summary is given in it around its numbers; the converter's and the downloads' error messages stay in English. |
 | 2026-12-12 | **Downloads on the command line accepted first too** (as in TechnoMageRecomp): before the first download of a run `recomp` (`download`, `--download`) shows the converter page's notice (a test keeps the two texts the same) and goes on only when "yes" is typed. No input, as in a script without one, is a refusal, and no option skips it; media already there are not asked about. |
 | 2026-12-12 | **Debug builds run Cranelift's code, not the lifted Rust** (`RC_CODE=native`, the `dev` preset): compiling the shards took far too long for a change in the runtime or the HLE. The shell's `lifted` feature (on by default) links the shards; without it the program loads what `recomp lift --native host` made, the converter's code, and describes it to gdb through its JIT interface (names by guest address, call stacks). The lifted Rust stays the way for `release` and, to step through it, `dev-rust`. |
+| 2026-12-13 | **The game's pointer is a hardware cursor** where there is a window or a page (as in TechnoMageRecomp): it follows the mouse at once, whatever the game's frame rate. Our hook of the sprite blit takes it out, told from the interface's pictures by what it does (the small picture drawn right at the mouse in two places) rather than by an address for each build. Where the game puts the pointer itself (`SetCursorPos`) the system's cursor goes too; Wayland allows no such move, there the game is told where the cursor is. |
