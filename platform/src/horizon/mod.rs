@@ -4,7 +4,7 @@
 //! (its user directory, its log, the package's RomFS), and the Bevy host that takes the place of
 //! winit, gilrs and Bevy's audio there ([`bevy_app`]: the window on libnx's `NWindow`, drawn by
 //! Bevy's renderer with wgpu on OpenGL ES ([`egl`]), the controllers, the touch screen and rumble
-//! ([`hid`]), the sound through audout ([`audio`])).
+//! ([`hid`]), the sound through audout ([`audio`])), and the CPU's clock ([`clock`]).
 //!
 //! std is built for the Switch from source (`tools/build-switch`): threads, files and clocks go
 //! through newlib, which libnx backs with the system's threads, the SD card (`sdmc:`) and its
@@ -12,6 +12,7 @@
 
 pub mod audio;
 pub mod bevy_app;
+pub mod clock;
 pub mod egl;
 pub mod hid;
 
@@ -103,6 +104,7 @@ pub fn start() {
         eprintln!("switch: no RomFS in this program (result {r:#x})");
     }
     environment();
+    clock::boost();
     // Bevy's asset reader looks for the program's folder, which Horizon cannot tell
     // (`current_exe`): the package's RomFS (no Bevy asset is loaded from it).
     if std::env::var_os("BEVY_ASSET_ROOT").is_none() {

@@ -121,10 +121,15 @@ fn runner(mut app: App) -> AppExit {
     }
     app.finish();
     app.cleanup();
+    let mut turns = 0u32;
     loop {
         // SAFETY: a plain call into libnx, on the main thread.
         if !unsafe { appletMainLoop() } {
             return AppExit::Success;
+        }
+        turns = turns.wrapping_add(1);
+        if turns % 180 == 0 {
+            super::clock::keep();
         }
         app.update();
         if let Some(exit) = app.should_exit() {
