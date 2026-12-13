@@ -531,10 +531,30 @@ fn decode(m: Mem, info: &SurfaceInfo, key: Option<(u32, u32)>) -> Decoded {
     }
 }
 
+/// The bytes textures enlarged may take in memory, and a quarter of it those only decoded: a
+/// city's are thousands, most of them tiny, so they are not counted. What is seen stays
+/// whatever it takes (`kept`).
+const TEXTURE_MEMORY: usize = if cfg!(target_os = "horizon") {
+    160 << 20
+} else if cfg!(any(
+    target_os = "android",
+    target_os = "ios",
+    target_family = "wasm"
+)) {
+    384 << 20
+} else {
+    1 << 30
+};
+
+impl Decoded {
+    fn bytes(&self) -> usize {
+        self.texels.len() * 4
+    }
+}
+
 type CacheKey = (u32, u32, bool);
-static TEXTURES: std::sync::Mutex<
-    Option<std::collections::HashMap<CacheKey, std::sync::Arc<Decoded>>>,
-> = std::sync::Mutex::new(None);
+static TEXTURES: std::sync::Mutex<Option<crate::kept::Kept<CacheKey, std::sync::Arc<Decoded>>>> =
+    std::sync::Mutex::new(None);
 
 fn decoded(
     m: Mem,
@@ -544,16 +564,14 @@ fn decoded(
     key: Option<(u32, u32)>,
 ) -> std::sync::Arc<Decoded> {
     let k = (obj, version, key.is_some());
+    let frame = rc_platform::frame_number();
     let mut cache = TEXTURES.lock().expect("textures");
-    let map = cache.get_or_insert_with(Default::default);
-    if let Some(d) = map.get(&k) {
+    let kept = cache.get_or_insert_with(|| crate::kept::Kept::new(TEXTURE_MEMORY / 4));
+    if let Some(d) = kept.get(&k, frame) {
         return d.clone();
     }
-    if map.len() > 1024 {
-        map.clear();
-    }
     let d = std::sync::Arc::new(decode(m, info, key));
-    map.insert(k, d.clone());
+    kept.insert(k, d.clone(), d.bytes(), frame);
     d
 }
 
@@ -573,7 +591,7 @@ fn enlarge(
     smooth: bool,
     fonts: Option<(Vec<std::sync::Arc<crate::glyphs::GlyphSet>>, u64)>,
 ) -> Option<(std::sync::Arc<Decoded>, u32)> {
-    type Cache = std::collections::HashMap<crate::enlarging::Key, std::sync::Arc<Decoded>>;
+    type Cache = crate::kept::Kept<crate::enlarging::Key, std::sync::Arc<Decoded>>;
     static ENLARGED: std::sync::Mutex<Option<Cache>> = std::sync::Mutex::new(None);
     /// The factor font pages were last enlarged by: when it changes, the old pages go.
     static FONT_FACTOR: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
@@ -581,6 +599,10 @@ fn enlarge(
         return None;
     }
     let side = info.width.max(info.height) as usize;
+    if side <= 1 {
+        // One colour (hundreds of a city's light maps): nothing to smooth.
+        return None;
+    }
     let largest = (rc_platform::render::max_texture() as usize).min(4096);
     let factor = if fonts.is_some() {
         let screen = crate::ddraw::screen_size();
@@ -603,29 +625,26 @@ fn enlarge(
         && FONT_FACTOR.swap(factor as u32, std::sync::atomic::Ordering::Relaxed) != factor as u32
     {
         // The render resolution changed: font pages enlarged for the old one are not used again.
-        if let Some(map) = ENLARGED.lock().expect("enlarged").as_mut() {
-            map.retain(|k, _| k.3 & 4 == 0 || (k.3 >> 3) & 0xf == factor as u32);
+        if let Some(kept) = ENLARGED.lock().expect("enlarged").as_mut() {
+            kept.retain(|k| k.3 & 4 == 0 || (k.3 >> 3) & 0xf == factor as u32);
         }
     }
     let k = (obj, version, key.is_some(), variant);
     let lookup = || {
+        let frame = rc_platform::frame_number();
         let mut cache = ENLARGED.lock().expect("enlarged");
-        let map = cache.get_or_insert_with(Default::default);
+        let kept = cache.get_or_insert_with(|| crate::kept::Kept::new(TEXTURE_MEMORY));
         for done in crate::enlarging::take_done() {
-            if map.len() > 1024 {
-                map.clear();
-            }
-            map.insert(
-                done.key,
-                std::sync::Arc::new(Decoded {
-                    w: done.w,
-                    h: done.h,
-                    texels: std::sync::Arc::new(done.texels),
-                    keyed: done.keyed,
-                }),
-            );
+            let d = Decoded {
+                w: done.w,
+                h: done.h,
+                texels: std::sync::Arc::new(done.texels),
+                keyed: done.keyed,
+            };
+            let bytes = d.bytes();
+            kept.insert(done.key, std::sync::Arc::new(d), bytes, frame);
         }
-        map.get(&k).cloned()
+        kept.get(&k, frame).cloned()
     };
     if let Some(e) = lookup() {
         return Some((e, variant));

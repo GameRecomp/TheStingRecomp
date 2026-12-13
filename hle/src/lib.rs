@@ -38,6 +38,7 @@ pub mod dsound;
 mod enlarging;
 pub mod gdi;
 pub mod glyphs;
+mod kept;
 pub mod kernel32;
 pub mod kernel32_mfc;
 pub mod mci;
