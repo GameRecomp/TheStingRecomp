@@ -509,6 +509,10 @@ fn settings() {
 /// The settings' section of the window: its size, and whether it is maximized or in full screen.
 const WINDOW: &str = "window";
 
+/// The application id (reverse DNS): the window's name for the desktop, as in
+/// `linux/<APP_ID>.desktop` and `.metainfo.xml` (and Android's package).
+pub const APP_ID: &str = "io.github.gamerecomp.thestingrecomp";
+
 /// The program: the game in a window (or headless, see [`Args`]).
 pub fn main() -> ExitCode {
     crash_log();
@@ -521,7 +525,7 @@ pub fn main() -> ExitCode {
             check: false,
             headless: false,
         };
-        rc_platform::bevy_app::run("TheSting", move || {
+        rc_platform::bevy_app::run("TheSting", APP_ID, move || {
             if let Err(e) = run(&a) {
                 eprintln!("thesting: {e}");
                 std::process::exit(2);

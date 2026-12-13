@@ -1,0 +1,41 @@
+# SPDX-License-Identifier: MIT
+# The Linux AppImage's desktop entry, put into the template by `recomp template`, which adds
+# X-AppImage-Version (docs/DEVELOPMENT.md, "Linux: AppStream and the desktop entry").
+[Desktop Entry]
+Type=Application
+Version=1.5
+Name=The Sting!
+Name[de]=Der Clou! 2
+Name[es]=El Golpe del Siglo
+Name[pl]=Kariera Gangstera
+Name[hu]=A Nagy Balhé
+Name[ru]=Ва-Банк!
+GenericName=Burglary Strategy Game
+GenericName[de]=Einbruchs-Strategiespiel
+GenericName[fr]=Jeu de stratégie et de cambriolage
+GenericName[es]=Juego de estrategia de robos
+GenericName[pl]=Strategiczna gra o włamaniach
+GenericName[hu]=Betöréses stratégiai játék
+GenericName[ru]=Стратегия об ограблениях
+Comment=The 2001 burglary strategy game, recompiled from your own copy
+Comment[de]=Das Einbruchs-Strategiespiel von 2001, neu übersetzt aus deiner eigenen Kopie
+Comment[fr]=Le jeu de stratégie et de cambriolage de 2001, recompilé à partir de votre propre copie
+Comment[es]=El juego de estrategia de robos de 2001, recompilado a partir de tu propia copia
+Comment[pl]=Strategiczna gra o włamaniach z 2001 roku, zrekompilowana z twojej własnej kopii
+Comment[hu]=A 2001-es betöréses stratégiai játék, a saját példányodból újrafordítva
+Comment[ru]=Стратегия об ограблениях 2001 года, перекомпилированная из вашей собственной копии
+Keywords=The Sting;Der Clou;neo Software;JoWooD;burglary;heist;strategy;
+Keywords[de]=Der Clou;The Sting;neo Software;JoWooD;Einbruch;Strategie;
+Keywords[fr]=The Sting;Der Clou;neo Software;JoWooD;cambriolage;stratégie;
+Keywords[es]=El Golpe del Siglo;The Sting;neo Software;JoWooD;robo;estrategia;
+Keywords[pl]=Kariera Gangstera;The Sting;neo Software;JoWooD;włamanie;strategia;
+Keywords[hu]=A Nagy Balhé;The Sting;neo Software;JoWooD;betörés;stratégia;
+Keywords[ru]=Ва-Банк;The Sting;neo Software;JoWooD;ограбление;стратегия;
+Exec=AppRun
+Icon=io.github.gamerecomp.thestingrecomp
+Terminal=false
+Categories=Game;StrategyGame;
+StartupNotify=true
+StartupWMClass=io.github.gamerecomp.thestingrecomp
+SingleMainWindow=true
+PrefersNonDefaultGPU=true

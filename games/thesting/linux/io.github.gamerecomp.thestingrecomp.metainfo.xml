@@ -1,0 +1,128 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: MIT -->
+<!-- The AppStream metadata of the Linux AppImage (usr/share/metainfo/), put into the template by
+     `recomp template` (docs/DEVELOPMENT.md, "Linux: AppStream and the desktop entry").
+     The newest <release> is the workspace's version (a test in rc-cli checks it). -->
+<component type="desktop-application">
+  <id>io.github.gamerecomp.thestingrecomp</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+
+  <name>The Sting!</name>
+  <name xml:lang="de">Der Clou! 2</name>
+  <name xml:lang="es">El Golpe del Siglo</name>
+  <name xml:lang="pl">Kariera Gangstera</name>
+  <name xml:lang="hu">A Nagy Balhé</name>
+  <name xml:lang="ru">Ва-Банк!</name>
+
+  <summary>Burglary strategy game from 2001, recompiled from your own copy</summary>
+  <summary xml:lang="de">Einbruchs-Strategiespiel von 2001, neu übersetzt aus deiner eigenen Kopie</summary>
+  <summary xml:lang="fr">Jeu de stratégie et de cambriolage de 2001, recompilé à partir de votre propre copie</summary>
+  <summary xml:lang="es">Juego de estrategia de robos de 2001, recompilado a partir de tu propia copia</summary>
+  <summary xml:lang="pl">Strategiczna gra o włamaniach z 2001 roku, zrekompilowana z twojej własnej kopii</summary>
+  <summary xml:lang="hu">Betöréses stratégiai játék 2001-ből, a saját példányodból újrafordítva</summary>
+  <summary xml:lang="ru">Стратегия об ограблениях 2001 года, перекомпилированная из вашей копии</summary>
+
+  <developer id="io.github.gamerecomp">
+    <name>GameRecomp</name>
+  </developer>
+
+  <description>
+    <p>Look around a city in 3D, find accomplices and tools, plan a burglary step by step, and then carry it out.</p>
+    <p xml:lang="de">Sieh dich in einer Stadt in 3D um, finde Komplizen und Werkzeug, plane einen Einbruch Schritt für Schritt und führe ihn dann aus.</p>
+    <p xml:lang="fr">Explorez une ville en 3D, trouvez des complices et des outils, planifiez un cambriolage étape par étape, puis passez à l'action.</p>
+    <p xml:lang="es">Recorre una ciudad en 3D, busca cómplices y herramientas, planea un robo paso a paso y llévalo a cabo.</p>
+    <p xml:lang="pl">Rozejrzyj się po mieście w 3D, znajdź wspólników i narzędzia, zaplanuj włamanie krok po kroku, a potem je przeprowadź.</p>
+    <p xml:lang="hu">Nézz körül egy 3D-s városban, keress cinkosokat és szerszámokat, tervezz meg egy betörést lépésről lépésre, aztán hajtsd végre.</p>
+    <p xml:lang="ru">Осмотритесь в трёхмерном городе, найдите сообщников и инструменты, спланируйте ограбление шаг за шагом и осуществите его.</p>
+    <p>This is the original game by neo Software, recompiled to native code, without Wine. The game's files come from your own copy; the converter downloads it from archive.org or takes the CD you have.</p>
+    <p xml:lang="de">Dies ist das Originalspiel von neo Software, neu übersetzt in nativen Code, ohne Wine. Die Dateien des Spiels stammen aus deiner eigenen Kopie; der Konverter lädt sie von archive.org oder nimmt die CD, die du hast.</p>
+    <p xml:lang="fr">Il s'agit du jeu original de neo Software, recompilé en code natif, sans Wine. Les fichiers du jeu viennent de votre propre copie ; le convertisseur la télécharge depuis archive.org ou utilise le CD que vous avez.</p>
+    <p xml:lang="es">Es el juego original de neo Software, recompilado a código nativo, sin Wine. Los archivos del juego proceden de tu propia copia; el conversor la descarga de archive.org o usa el CD que tengas.</p>
+    <p xml:lang="pl">To oryginalna gra studia neo Software, zrekompilowana do kodu natywnego, bez Wine. Pliki gry pochodzą z twojej własnej kopii; konwerter pobiera ją z archive.org albo używa płyty, którą masz.</p>
+    <p xml:lang="hu">Ez a neo Software eredeti játéka, natív kódra újrafordítva, Wine nélkül. A játék fájljai a saját példányodból származnak; az átalakító letölti az archive.org-ról, vagy a meglévő CD-det használja.</p>
+    <p xml:lang="ru">Это оригинальная игра neo Software, перекомпилированная в машинный код, без Wine. Файлы игры берутся из вашей собственной копии; конвертер скачивает её с archive.org или использует ваш диск.</p>
+    <p>The game is the property of its rights holders. This program contains no game code; it runs the code of your copy.</p>
+    <p xml:lang="de">Das Spiel ist Eigentum seiner Rechteinhaber. Dieses Programm enthält keinen Code des Spiels; es führt den Code deiner Kopie aus.</p>
+    <p xml:lang="fr">Le jeu appartient à ses ayants droit. Ce programme ne contient aucun code du jeu ; il exécute le code de votre copie.</p>
+    <p xml:lang="es">El juego es propiedad de sus titulares de derechos. Este programa no contiene código del juego; ejecuta el código de tu copia.</p>
+    <p xml:lang="pl">Gra jest własnością posiadaczy praw. Ten program nie zawiera kodu gry; uruchamia kod z twojej kopii.</p>
+    <p xml:lang="hu">A játék a jogtulajdonosaié. Ez a program nem tartalmazza a játék kódját; a te példányod kódját futtatja.</p>
+    <p xml:lang="ru">Игра принадлежит правообладателям. В этой программе нет кода игры; она выполняет код вашей копии.</p>
+  </description>
+
+  <launchable type="desktop-id">io.github.gamerecomp.thestingrecomp.desktop</launchable>
+
+  <url type="homepage">https://gamerecomp.github.io/TheStingRecomp/</url>
+  <url type="bugtracker">https://github.com/GameRecomp/TheStingRecomp/issues</url>
+  <url type="vcs-browser">https://github.com/GameRecomp/TheStingRecomp</url>
+  <url type="help">https://github.com/GameRecomp/TheStingRecomp#readme</url>
+  <url type="faq">https://github.com/GameRecomp/TheStingRecomp/blob/main/docs/RELEASE-NOTES.md</url>
+  <url type="contribute">https://github.com/GameRecomp/TheStingRecomp/blob/main/CONTRIBUTING.md</url>
+
+  <categories>
+    <category>Game</category>
+    <category>StrategyGame</category>
+  </categories>
+
+  <keywords>
+    <keyword>The Sting</keyword>
+    <keyword>Der Clou</keyword>
+    <keyword>neo Software</keyword>
+    <keyword>burglary</keyword>
+    <keyword>heist</keyword>
+    <keyword>strategy</keyword>
+    <keyword>recompilation</keyword>
+    <keyword xml:lang="de">Einbruch</keyword>
+    <keyword xml:lang="de">Strategie</keyword>
+    <keyword xml:lang="fr">cambriolage</keyword>
+    <keyword xml:lang="fr">stratégie</keyword>
+    <keyword xml:lang="es">robo</keyword>
+    <keyword xml:lang="es">estrategia</keyword>
+    <keyword xml:lang="pl">włamanie</keyword>
+    <keyword xml:lang="pl">strategia</keyword>
+    <keyword xml:lang="hu">betörés</keyword>
+    <keyword xml:lang="hu">stratégia</keyword>
+    <keyword xml:lang="ru">ограбление</keyword>
+    <keyword xml:lang="ru">стратегия</keyword>
+  </keywords>
+
+  <!-- The game's languages (its texts, speech and videos): the package holds those converted. -->
+  <languages>
+    <lang>de</lang>
+    <lang>en</lang>
+    <lang>fr</lang>
+    <lang>es</lang>
+    <lang>pl</lang>
+    <lang>hu</lang>
+    <lang>ru</lang>
+  </languages>
+
+  <requires>
+    <display_length compare="ge">480</display_length>
+    <internet>offline-only</internet>
+  </requires>
+  <recommends>
+    <control>pointing</control>
+    <control>keyboard</control>
+    <memory>2048</memory>
+  </recommends>
+
+  <content_rating type="oars-1.1">
+    <content_attribute id="violence-cartoon">mild</content_attribute>
+  </content_rating>
+
+  <branding>
+    <color type="primary" scheme_preference="light">#e8c65a</color>
+    <color type="primary" scheme_preference="dark">#4a3a10</color>
+  </branding>
+
+  <releases>
+    <release version="0.1.0" date="2026-12-13" type="development">
+      <description>
+        <p>The first version: all seven releases start; it has not been played through yet.</p>
+        <p xml:lang="de">Die erste Version: alle sieben Ausgaben starten; durchgespielt ist sie noch nicht.</p>
+      </description>
+    </release>
+  </releases>
+</component>

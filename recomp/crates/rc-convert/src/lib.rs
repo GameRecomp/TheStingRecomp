@@ -61,10 +61,82 @@ pub fn stem(game: &str) -> &'static str {
 }
 
 /// What an AppImage template holds besides the shell: the AppImage runtime for its machine (the
-/// type2-runtime's `runtime-<arch>`) and the game's icon (SVG).
+/// type2-runtime's `runtime-<arch>`), the game's icon (SVG, and a PNG of 256 pixels for
+/// `.DirIcon`) and the game's desktop integration.
 pub struct AppImageParts<'a> {
     pub runtime: &'a [u8],
     pub icon_svg: &'a [u8],
+    pub icon_png: Option<&'a [u8]>,
+    pub desktop: Option<DesktopFiles<'a>>,
+}
+
+/// A game's desktop entry and AppStream metadata (`games/<game>/linux/`), named by its
+/// application id (reverse DNS). Without them a template gets a plain desktop entry named after
+/// the game.
+pub struct DesktopFiles<'a> {
+    pub app_id: &'a str,
+    pub desktop: &'a [u8],
+    pub metainfo: &'a [u8],
+}
+
+/// The AppDir's files besides `AppRun` (paths relative to it, modes, contents): the desktop
+/// entry (at the top, as the AppImage specification wants, and in `usr/share/applications/`),
+/// with `X-AppImage-Version` the converter's version; the icon (at the top, in the hicolor theme,
+/// and as `.DirIcon`); the AppStream metadata in `usr/share/metainfo/`.
+fn appdir_files(game: &str, a: &AppImageParts<'_>) -> Vec<(String, u32, Vec<u8>)> {
+    let version = env!("CARGO_PKG_VERSION");
+    let mut files = Vec::new();
+    let (id, desktop) = match &a.desktop {
+        Some(d) => {
+            let mut text = String::from_utf8_lossy(d.desktop).into_owned();
+            if !text.ends_with('\n') {
+                text.push('\n');
+            }
+            text.push_str(&format!("X-AppImage-Version={version}\n"));
+            files.push((
+                format!("usr/share/metainfo/{}.metainfo.xml", d.app_id),
+                0o644,
+                d.metainfo.to_vec(),
+            ));
+            (d.app_id.to_string(), text)
+        }
+        None => {
+            let id = stem(game).to_ascii_lowercase();
+            let text = format!(
+                "[Desktop Entry]\nType=Application\nName={}\nComment={} on this computer, recompiled from your own copy\n\
+                 Exec=AppRun\nIcon={id}\nCategories=Game;\nTerminal=false\nX-AppImage-Version={version}\n",
+                stem(game),
+                stem(game)
+            );
+            (id, text)
+        }
+    };
+    files.push((format!("{id}.desktop"), 0o644, desktop.clone().into_bytes()));
+    if a.desktop.is_some() {
+        files.push((
+            format!("usr/share/applications/{id}.desktop"),
+            0o644,
+            desktop.into_bytes(),
+        ));
+    }
+    files.push((format!("{id}.svg"), 0o644, a.icon_svg.to_vec()));
+    files.push((
+        format!("usr/share/icons/hicolor/scalable/apps/{id}.svg"),
+        0o644,
+        a.icon_svg.to_vec(),
+    ));
+    match a.icon_png {
+        Some(png) => {
+            files.push((
+                format!("usr/share/icons/hicolor/256x256/apps/{id}.png"),
+                0o644,
+                png.to_vec(),
+            ));
+            files.push((".DirIcon".into(), 0o644, png.to_vec()));
+        }
+        None => files.push((".DirIcon".into(), 0o644, a.icon_svg.to_vec())),
+    }
+    files
 }
 
 /// Where an AppImage template keeps the runtime (outside the AppDir).
@@ -111,21 +183,13 @@ pub fn make_template(
         if !system.starts_with("linux") {
             return Err(format!("an AppImage is for Linux, not {system}"));
         }
-        let id = stem(game).to_ascii_lowercase();
         z.dir("appimage/").map_err(io)?;
         z.file(APPIMAGE_RUNTIME, 0o755, a.runtime).map_err(io)?;
         z.dir(&root).map_err(io)?;
         z.file(&format!("{root}AppRun"), 0o755, shell).map_err(io)?;
-        let desktop = format!(
-            "[Desktop Entry]\nType=Application\nName={}\nComment={} on this computer, recompiled from your own copy\n\
-             Exec=AppRun\nIcon={id}\nCategories=Game;\nTerminal=false\n",
-            stem(game),
-            stem(game)
-        );
-        z.file(&format!("{root}{id}.desktop"), 0o644, desktop.as_bytes())
-            .map_err(io)?;
-        z.file(&format!("{root}{id}.svg"), 0o644, a.icon_svg)
-            .map_err(io)?;
+        for (path, mode, data) in appdir_files(game, a) {
+            z.file(&format!("{root}{path}"), mode, &data).map_err(io)?;
+        }
     } else if system == "ios" {
         // An IPA: Payload/<stem>.app with the shell, its Info.plist and data/ beside it. The
         // shell must have the section the code goes into.

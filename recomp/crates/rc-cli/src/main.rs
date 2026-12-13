@@ -312,7 +312,7 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
                     )
                 }
             };
-            package::template(game, system, shell, appimage, ios_icon, out)
+            package::template(&o.games, game, system, shell, appimage, ios_icon, out)
         }
         "package" => {
             let o = parse_opts(rest)?;

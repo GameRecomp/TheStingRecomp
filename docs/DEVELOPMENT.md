@@ -188,6 +188,14 @@ the shell built on that machine (CI builds the ARM64 ones on GitHub's `ubuntu-22
 runners); the converter itself compiles the code for any of them on any machine (Cranelift's targets
 `x86_64-sysv`, `x86_64-windows`, `arm64-linux`, `arm64-windows`, `arm64-apple`).
 
+**Linux: AppStream and the desktop entry.** `games/thesting/linux/` holds both in the seven languages, named by the
+application id `io.github.gamerecomp.thestingrecomp` (Android's package too; the window gives it to the desktop as
+Wayland's app id and X11's `WM_CLASS`, `thesting::APP_ID`). `recomp template --runtime … --icon …` puts them into the
+AppImage with the icon (`.DirIcon` and the hicolor theme) and adds `X-AppImage-Version`. No screenshots: they would show
+the game's art. **A new version** needs its `<release>` there; a test (`rc-cli`, `the_linux_files_name_this_version`)
+holds the newest one to the workspace's version. After a change: `appstreamcli validate --pedantic
+games/thesting/linux/*.metainfo.xml` and `desktop-file-validate games/thesting/linux/*.desktop`.
+
 **Linux builds on the oldest Ubuntu runner.** A Linux program needs the glibc it was linked against or a
 newer one: built on `ubuntu-latest` it refuses older systems ("GLIBC_2.xx not found"). The Pages and release
 workflows build the Linux shells and the converter on the oldest Ubuntu GitHub still offers (`ubuntu-22.04`,

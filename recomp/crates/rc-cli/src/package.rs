@@ -9,8 +9,10 @@ use std::process::ExitCode;
 use crate::native::{compile, programs};
 
 /// `recomp template --game ID --system SYSTEM --shell PROGRAM [--runtime R --icon I.svg] -o
-/// OUT.zip`: with the AppImage runtime and the icon a Linux template makes AppImages.
+/// OUT.zip`: with the AppImage runtime and the icon a Linux template makes AppImages, with the
+/// game's desktop entry and AppStream metadata from `games/<game>/linux/` ([`linux_files`]).
 pub fn template(
+    games: &Path,
     game: &str,
     system: &str,
     shell: &Path,
@@ -29,7 +31,11 @@ pub fn template(
         .and_then(|n| n.to_str())
         .ok_or("--shell needs a file")?;
     let parts = match appimage {
-        Some((r, i)) => Some((read(r)?, read(i)?)),
+        Some((r, i)) => {
+            let svg = read(i)?;
+            let png = icon_png(&svg, 256)?;
+            Some((read(r)?, svg, png, linux_files(games, game)?))
+        }
         None => None,
     };
     let zip = rc_convert::make_template(
@@ -37,15 +43,73 @@ pub fn template(
         system,
         name,
         &bytes,
-        parts.as_ref().map(|(r, i)| rc_convert::AppImageParts {
-            runtime: r,
-            icon_svg: i,
-        }),
+        parts
+            .as_ref()
+            .map(|(r, svg, png, linux)| rc_convert::AppImageParts {
+                runtime: r,
+                icon_svg: svg,
+                icon_png: Some(png),
+                desktop: linux
+                    .as_ref()
+                    .map(|(id, desktop, metainfo)| rc_convert::DesktopFiles {
+                        app_id: id,
+                        desktop,
+                        metainfo,
+                    }),
+            }),
         &icons,
     )?;
     fs::write(out, zip).map_err(|e| format!("{}: {e}", out.display()))?;
     println!("template    {game} for {system}: {}", out.display());
     Ok(ExitCode::SUCCESS)
+}
+
+/// The game's desktop entry and AppStream metadata for Linux: in `<games>/<game>/linux/`, the
+/// `<app id>.metainfo.xml` and the `<app id>.desktop` beside it (the app id in reverse DNS, as
+/// AppStream wants it). `None` when the game has none.
+type LinuxFiles = (String, Vec<u8>, Vec<u8>);
+
+fn linux_files(games: &Path, game: &str) -> Result<Option<LinuxFiles>, String> {
+    let dir = games.join(game).join("linux");
+    let Ok(list) = fs::read_dir(&dir) else {
+        return Ok(None);
+    };
+    let mut ids: Vec<String> = list
+        .filter_map(|e| e.ok()?.file_name().into_string().ok())
+        .filter_map(|n| n.strip_suffix(".metainfo.xml").map(str::to_string))
+        .collect();
+    ids.sort();
+    let [id] = ids.as_slice() else {
+        return match ids.len() {
+            0 => Ok(None),
+            _ => Err(format!("{}: more than one .metainfo.xml", dir.display())),
+        };
+    };
+    let read = |p: std::path::PathBuf| fs::read(&p).map_err(|e| format!("{}: {e}", p.display()));
+    let metainfo = read(dir.join(format!("{id}.metainfo.xml")))?;
+    let desktop = read(dir.join(format!("{id}.desktop")))?;
+    Ok(Some((id.clone(), desktop, metainfo)))
+}
+
+/// The icon as a PNG of `px` pixels a side, transparent around it (an AppImage's `.DirIcon`
+/// and the hicolor theme's).
+fn icon_png(svg: &[u8], px: u32) -> Result<Vec<u8>, String> {
+    use resvg::{tiny_skia, usvg};
+    let tree = usvg::Tree::from_data(svg, &usvg::Options::default())
+        .map_err(|e| format!("the icon: {e}"))?;
+    let size = tree.size();
+    let mut pixmap = tiny_skia::Pixmap::new(px, px).ok_or("the icon: no pixmap")?;
+    let scale = px as f32 / size.width().max(size.height());
+    let (tx, ty) = (
+        (px as f32 - size.width() * scale) / 2.0,
+        (px as f32 - size.height() * scale) / 2.0,
+    );
+    resvg::render(
+        &tree,
+        tiny_skia::Transform::from_row(scale, 0.0, 0.0, scale, tx, ty),
+        &mut pixmap.as_mut(),
+    );
+    pixmap.encode_png().map_err(|e| format!("the icon: {e}"))
 }
 
 /// The iOS app's icons (`rc_convert::IOS_ICON_SIZES`) from the game's SVG: drawn on a dark
@@ -346,6 +410,90 @@ pub fn convert_package(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The game's AppStream metadata: its newest release is the workspace's version (bump both
+    /// together), its desktop entry is there and leaves `X-AppImage-Version` to the template.
+    #[test]
+    fn the_linux_files_name_this_version() {
+        let games = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../games");
+        let (id, desktop, metainfo) = linux_files(&games, "thesting").unwrap().unwrap();
+        assert_eq!(id, "io.github.gamerecomp.thestingrecomp");
+        let metainfo = String::from_utf8(metainfo).unwrap();
+        assert!(metainfo.contains(&format!("<id>{id}</id>")));
+        assert!(metainfo.contains(&format!(
+            "<launchable type=\"desktop-id\">{id}.desktop</launchable>"
+        )));
+        let newest = metainfo
+            .split("<release version=\"")
+            .nth(1)
+            .and_then(|r| r.split('"').next())
+            .unwrap();
+        assert_eq!(newest, env!("CARGO_PKG_VERSION"));
+        let desktop = String::from_utf8(desktop).unwrap();
+        assert!(desktop.contains(&format!("Icon={id}\n")));
+        assert!(desktop.contains(&format!("StartupWMClass={id}\n")));
+        assert!(!desktop
+            .lines()
+            .any(|l| l.starts_with("X-AppImage-Version=")));
+    }
+
+    #[test]
+    fn the_appimage_template_has_the_desktop_files() {
+        let games = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../games");
+        let (id, desktop, metainfo) = linux_files(&games, "thesting").unwrap().unwrap();
+        let svg = include_bytes!("../../../../tools/icons/thesting.svg");
+        let png = icon_png(svg, 256).unwrap();
+        let zip = rc_convert::make_template(
+            "thesting",
+            "linux",
+            "thesting",
+            b"shell",
+            Some(rc_convert::AppImageParts {
+                runtime: b"runtime",
+                icon_svg: svg,
+                icon_png: Some(&png),
+                desktop: Some(rc_convert::DesktopFiles {
+                    app_id: &id,
+                    desktop: &desktop,
+                    metainfo: &metainfo,
+                }),
+            }),
+            &[],
+        )
+        .unwrap();
+        let entries = rc_convert::zip::read_stored(&zip).unwrap();
+        let file = |name: &str| {
+            entries
+                .iter()
+                .find(|e| e.name == format!("TheSting/{name}"))
+                .unwrap_or_else(|| panic!("{name}"))
+                .data
+                .to_vec()
+        };
+        let top = String::from_utf8(file(&format!("{id}.desktop"))).unwrap();
+        assert!(top.ends_with(&format!(
+            "X-AppImage-Version={}\n",
+            env!("CARGO_PKG_VERSION")
+        )));
+        assert_eq!(
+            file(&format!("usr/share/applications/{id}.desktop")),
+            top.as_bytes()
+        );
+        assert_eq!(
+            file(&format!("usr/share/metainfo/{id}.metainfo.xml")),
+            metainfo
+        );
+        assert_eq!(file(".DirIcon"), png);
+        assert_eq!(
+            file(&format!("usr/share/icons/hicolor/256x256/apps/{id}.png")),
+            png
+        );
+        assert_eq!(
+            file(&format!("usr/share/icons/hicolor/scalable/apps/{id}.svg")),
+            svg
+        );
+        assert_eq!(file(&format!("{id}.svg")), svg.to_vec());
+    }
 
     #[test]
     fn the_ios_icons_have_their_sizes() {

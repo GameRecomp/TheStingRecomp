@@ -75,8 +75,10 @@ impl Decodable for GameAudio {
 }
 
 /// Run the window on this thread and `guest` on another; returns never (the window closing
-/// ends the process).
-pub fn run(title: &str, guest: impl FnOnce() + Send + 'static) -> ! {
+/// ends the process). `app_id` (reverse DNS) names the window to the desktop: Wayland's app id
+/// and X11's `WM_CLASS`, which the desktop entry's `StartupWMClass` matches (its icon and name
+/// in the task bar).
+pub fn run(title: &str, app_id: &str, guest: impl FnOnce() + Send + 'static) -> ! {
     // The renderer draws on the window's GPU (handed over once Bevy has it).
     crate::gpu::expect_shared();
     let start = crate::window::start();
@@ -125,6 +127,7 @@ pub fn run(title: &str, guest: impl FnOnce() + Send + 'static) -> ! {
         .set(WindowPlugin {
             primary_window: Some(Window {
                 title: title.to_string(),
+                name: Some(app_id.to_string()),
                 resolution: (start.width, start.height).into(),
                 // A phone's or tablet's screen is the window.
                 mode: if start.fullscreen {
