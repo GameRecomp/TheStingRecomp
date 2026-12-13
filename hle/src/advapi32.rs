@@ -77,11 +77,14 @@ fn default(key: &str, name: &str) -> Option<(u32, Vec<u8>)> {
     f.and_then(|f| f(key, &name.to_ascii_uppercase()))
 }
 
-static THERE: Mutex<Option<fn(key: &str) -> bool>> = Mutex::new(None);
+/// Whether a key (upper case) is there.
+pub type There = fn(key: &str) -> bool;
+
+static THERE: Mutex<Option<There>> = Mutex::new(None);
 
 /// Sets which keys (upper case) are there before anything was stored in them: those the fixed
 /// values and defaults are for. A game that finds no key does not ask for the values in it.
-pub fn set_there(f: fn(key: &str) -> bool) {
+pub fn set_there(f: There) {
     *THERE.lock().expect("keys") = Some(f);
 }
 
