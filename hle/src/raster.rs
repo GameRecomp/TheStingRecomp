@@ -1324,6 +1324,60 @@ fn mark_texel_for_pixel(tris: &mut [rc_platform::gpu::Vertex], width: f32, heigh
     any
 }
 
+/// Whether surfaces of a still world that lie on one another get layers (`set_still_layers`).
+#[cfg(feature = "gpu")]
+static STILL_LAYERS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// For a game whose world has surfaces exactly on one another, which flicker (`layers`). Called
+/// before the game runs.
+pub fn set_still_layers(on: bool) {
+    #[cfg(feature = "gpu")]
+    STILL_LAYERS.store(on, std::sync::atomic::Ordering::Relaxed);
+    #[cfg(not(feature = "gpu"))]
+    let _ = on;
+}
+
+/// The layers of an opaque mesh's `count` triangles (`corners`: their vertices in `data`).
+#[cfg(feature = "gpu")]
+fn layers_of(
+    st: &State,
+    fvf: u32,
+    data: &[u8],
+    count: usize,
+    corners: impl Fn(usize) -> (usize, usize, usize),
+) -> Option<std::sync::Arc<[u8]>> {
+    use std::hash::{Hash, Hasher};
+    let stride = crate::d3d::fvf_stride(fvf) as usize;
+    let opaque = rs(st, RS_ALPHABLENDENABLE, 0) == 0
+        && rs(st, RS_ZENABLE, 1) != 0
+        && rs(st, RS_ZWRITEENABLE, 1) != 0;
+    let on = STILL_LAYERS.load(std::sync::atomic::Ordering::Relaxed);
+    // D3DFVF_XYZ: the game has its world transformed.
+    if !on || !opaque || fvf & 0xe != 0x2 || count == 0 || stride == 0 {
+        return None;
+    }
+    // Which mesh this is, and where: its size and a few of its vertices tell.
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    st.world.map(f32::to_bits).hash(&mut h);
+    (data.len(), count, corners(0), corners(count - 1)).hash(&mut h);
+    let n = data.len() / stride;
+    for i in [0, n / 3, n / 2, n - 1] {
+        data[i * stride..i * stride + 12].hash(&mut h);
+    }
+    let place = |i: usize| {
+        let f = |k: usize| {
+            let o = i * stride + 4 * k;
+            f32::from_le_bytes([data[o], data[o + 1], data[o + 2], data[o + 3]])
+        };
+        let [x, y, z, _] = transform([f(0), f(1), f(2), 1.0], &st.world);
+        [x, y, z]
+    };
+    crate::layers::of(h.finish(), rc_platform::frame_number(), || {
+        let triangle = |k: usize| <[usize; 3]>::from(corners(k)).map(place);
+        (0..count).map(triangle).collect()
+    })
+}
+
 /// The draw as the GPU renderer takes it: culled screen-space triangles, the textures decoded
 /// (shared with the software path's cache), the stage setup and the pixel state. `None` when
 /// it draws nothing.
@@ -1389,8 +1443,9 @@ pub fn gpu_draw(
     };
     let cull = rs(st, RS_CULLMODE, 3);
     let flat = rs(st, RS_SHADEMODE, 2) == 1;
-    let gv = |v: &Vert, box0: [f32; 4]| gpu::Vertex {
-        pos: [v.x, v.y, v.z, v.rhw],
+    let layers = layers_of(st, fvf, data, count, corners).filter(|_| primitive == 4);
+    let gv = |v: &Vert, box0: [f32; 4], back: f32| gpu::Vertex {
+        pos: [v.x, v.y, v.z + back, v.rhw],
         diffuse: v.diffuse,
         specular: v.specular,
         uv0: v.uv[0],
@@ -1400,7 +1455,9 @@ pub fn gpu_draw(
         box0,
     };
     let mut out = Vec::with_capacity(count * 3);
-    for (a, b, c) in (0..count).map(corners) {
+    for (k, (a, b, c)) in (0..count).map(corners).enumerate() {
+        let layer = layers.as_ref().map_or(0, |l| l[k]);
+        let back = f32::from(layer) * crate::layers::STEP;
         let (va, mut vb, mut vc) = (verts[a], verts[b], verts[c]);
         if flat {
             vb.diffuse = va.diffuse;
@@ -1417,7 +1474,7 @@ pub fn gpu_draw(
             if va.rhw <= 0.0 || vb.rhw <= 0.0 || vc.rhw <= 0.0 {
                 return;
             }
-            out.extend([gv(va, box0), gv(vb, box0), gv(vc, box0)]);
+            out.extend([va, vb, vc].map(|v| gv(v, box0, back)));
         };
         let t = [va, vb, vc];
         if in_front(&t) {

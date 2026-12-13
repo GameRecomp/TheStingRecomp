@@ -41,6 +41,8 @@ pub mod glyphs;
 mod kept;
 pub mod kernel32;
 pub mod kernel32_mfc;
+#[cfg(feature = "gpu")]
+mod layers;
 pub mod mci;
 pub mod mfcdelay;
 pub mod mixer;

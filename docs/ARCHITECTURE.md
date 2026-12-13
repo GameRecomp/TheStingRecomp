@@ -91,6 +91,7 @@ implementation: one, `d3dxof!DirectXFileCreate` (no run has reached it).
 | `ole`, `webbrowser`, `com` | COM; the WebBrowser control of the 2.x tutorial; COM objects in guest memory |
 | `mfcdelay`, `shell`, `small`, `dmusic`, `codepage` | MFC's late-loaded functions; shell32 and shlwapi; small modules (the gamma ramp, ole32); the DirectX version check's DirectMusic; Windows-1252 |
 | `profile` | the frame profiler (`RC_TRACE=profile`) |
+| `layers` | surfaces of the still world exactly on one another: which is in front, decided once, so they do not flicker |
 | `enlarging`, `upscale`, `kept` | smooth textures: made in the background, the scaler, and what keeps them (and the decoded ones) within a limit of bytes |
 | `mss32`, `glyphs` | from TechnoMageRecomp (Miles, smooth fonts), kept shared |
 
