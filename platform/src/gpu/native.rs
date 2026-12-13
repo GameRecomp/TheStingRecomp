@@ -1350,16 +1350,6 @@ impl Renderer {
         }
         for r in &mut runs {
             if r.mesh {
-                let start = indices.len() as u32;
-                for d in &draws[r.draws.clone()] {
-                    if let Some((mesh, _)) = &d.mesh {
-                        indices.extend(self.meshes.vertices(mesh));
-                    }
-                }
-                r.own = start..indices.len() as u32;
-                if has_rims(draws[r.draws.start]) {
-                    r.rim = r.own.clone();
-                }
                 continue;
             }
             let here = |v: &Vec<u8>| (v.len() / std::mem::size_of::<Vertex>()) as u32;
@@ -1387,6 +1377,11 @@ impl Renderer {
             }
             r.rim = r.own.end..here(&vbytes);
         }
+        let steps = steps(&mut runs, &draws, &cleared, |mesh| {
+            let start = indices.len() as u32;
+            indices.extend(self.meshes.vertices(mesh));
+            start..indices.len() as u32
+        });
         if ubytes.is_empty() {
             ubytes.resize(256, 0);
         }
@@ -1472,8 +1467,15 @@ impl Renderer {
         self.vbytes = vbytes;
         self.indices = indices;
         // Per run: its pipeline and texture bind group (made before the pass borrows them).
-        let mut per_run = Vec::new();
-        for r in &runs {
+        let mut per_run: Vec<Option<(PipelineKey, wgpu::BindGroup)>> = Vec::new();
+        per_run.resize_with(runs.len(), || None);
+        for s in &steps {
+            if let Some((key, _)) = &per_run[s.run] {
+                let key = (key.0, key.1, key.2, s.rim, key.4, key.5, key.6);
+                self.pipeline(key);
+                continue;
+            }
+            let r = &runs[s.run];
             let d = draws[r.draws.start];
             let key: PipelineKey = (
                 d.blend,
@@ -1484,10 +1486,7 @@ impl Renderer {
                 r.special,
                 r.mesh,
             );
-            self.pipeline(key);
-            if !r.rim.is_empty() {
-                self.pipeline((key.0, key.1, key.2, true, key.4, key.5, key.6));
-            }
+            self.pipeline((key.0, key.1, key.2, s.rim, key.4, key.5, key.6));
             let bkey: BindKey = [0, 1].map(|i| match &d.textures[i] {
                 Some(t) => (
                     Some(t.key),
@@ -1555,7 +1554,7 @@ impl Renderer {
                     v.1 = frame;
                 }
             }
-            per_run.push((key, bind));
+            per_run[s.run] = Some((key, bind));
         }
         // (Not before: one that a later run draws with would go first, and be uploaded again.)
         self.evict_textures();
@@ -1577,7 +1576,7 @@ impl Renderer {
         // into the samples.
         let fresh = super::covers(commands, view);
         let blit = blit.filter(|_| !fresh);
-        // A render pass per run of draws between depth clears: `k` runs and `drawn` draws done.
+        // A render pass per run of draws between depth clears: `k` steps and `drawn` draws done.
         let mut k = 0;
         let mut drawn = 0;
         let mut i = 0;
@@ -1637,8 +1636,11 @@ impl Renderer {
                 drawn += n;
                 // Only what changes from one draw to the next is set.
                 let (mut pipeline, mut uniforms, mut textures) = (None, None, None);
-                while let Some(r) = runs.get(k).filter(|r| r.draws.start < drawn) {
-                    let (key, bind) = &per_run[k];
+                while let Some(s) = steps.get(k).filter(|s| s.before < drawn) {
+                    let r = &runs[s.run];
+                    let Some((key, bind)) = &per_run[s.run] else {
+                        continue;
+                    };
                     if uniforms.replace(r.uniforms) != Some(r.uniforms) {
                         pass.set_bind_group(0, &ubind, &[r.uniforms]);
                     }
@@ -1649,19 +1651,14 @@ impl Renderer {
                         let meshes = self.meshes.buffer.as_ref().filter(|_| r.mesh);
                         pass.set_vertex_buffer(0, meshes.unwrap_or(&vbuf).slice(..));
                     }
-                    let rims = (key.0, key.1, key.2, true, key.4, key.5, key.6);
-                    for (key, range) in [(*key, &r.own), (rims, &r.rim)] {
-                        if range.is_empty() {
-                            continue;
-                        }
-                        if pipeline.replace(key) != Some(key) {
-                            pass.set_pipeline(&self.pipelines[&key]);
-                        }
-                        if r.mesh {
-                            pass.draw_indexed(range.clone(), 0, 0..1);
-                        } else {
-                            pass.draw(range.clone(), 0..1);
-                        }
+                    let key = (key.0, key.1, key.2, s.rim, key.4, key.5, key.6);
+                    if pipeline.replace(key) != Some(key) {
+                        pass.set_pipeline(&self.pipelines[&key]);
+                    }
+                    if r.mesh {
+                        pass.draw_indexed(s.range.clone(), 0, 0..1);
+                    } else {
+                        pass.draw(s.range.clone(), 0..1);
                     }
                     k += 1;
                 }
@@ -1864,6 +1861,121 @@ struct Run {
     rim: std::ops::Range<u32>,
     /// Of meshes: those are indices.
     mesh: bool,
+}
+
+/// One draw call, in the state of a run.
+struct Step {
+    /// The draw it belongs with: before the first depth clear after it.
+    before: usize,
+    run: usize,
+    rim: bool,
+    /// Of vertices, for meshes of indices.
+    range: std::ops::Range<u32>,
+}
+
+/// The draw calls for `runs`. Those of meshes (`place` puts one's indices at the end of them) are
+/// drawn by their state: of opaque ones that keep the nearest the depth test decides what shows,
+/// not the order, so all between two other draws go together, those in the same state as one and
+/// their rims after them (from a mesh's pipeline to the rims' and back costs a driver more than
+/// the triangles).
+fn steps(
+    runs: &mut [Run],
+    draws: &[&Draw],
+    cleared: &std::collections::HashSet<usize>,
+    mut place: impl FnMut(&Mesh) -> std::ops::Range<u32>,
+) -> Vec<Step> {
+    let mut out: Vec<Step> = Vec::with_capacity(2 * runs.len());
+    let mut k = 0;
+    while k < runs.len() {
+        let start = runs[k].draws.start;
+        if !runs[k].mesh {
+            let r = &runs[k];
+            for (rim, range) in [(false, r.own.clone()), (true, r.rim.clone())] {
+                out.push(Step {
+                    before: start,
+                    run: k,
+                    rim,
+                    range,
+                });
+            }
+            k += 1;
+            continue;
+        }
+        // Up to the next that is another kind: the runs by their state, each state's in order.
+        let mut end = k + 1;
+        while end < runs.len()
+            && runs[end].mesh
+            && nearest(draws[start])
+            && nearest(draws[runs[end].draws.start])
+            && !cleared.contains(&runs[end].draws.start)
+        {
+            end += 1;
+        }
+        let mut groups: Vec<Vec<usize>> = Vec::new();
+        let mut by_state = HashMap::new();
+        for (n, r) in runs[k..end].iter().enumerate() {
+            let d = draws[r.draws.start];
+            let textures = [0, 1].map(|i| {
+                let t = d.textures[i].as_ref();
+                t.map(|t| (t.key, t.bilinear, t.clamp))
+            });
+            let special = Special {
+                boxed: false,
+                ..r.special
+            };
+            let state = (
+                r.uniforms,
+                textures,
+                special,
+                r.mips,
+                d.depth,
+                d.target_alpha,
+            );
+            let group = *by_state.entry(state).or_insert_with(|| {
+                groups.push(Vec::new());
+                groups.len() - 1
+            });
+            groups[group].push(k + n);
+        }
+        let mut rims = Vec::new();
+        for group in &groups {
+            let first = group[0];
+            runs[first].special.boxed = group.iter().any(|&g| runs[g].special.boxed);
+            let mut range = 0..0;
+            for &g in group {
+                for d in &draws[runs[g].draws.clone()] {
+                    let Some((mesh, _)) = &d.mesh else {
+                        continue;
+                    };
+                    let at = place(mesh);
+                    range = if range.is_empty() {
+                        at.start
+                    } else {
+                        range.start
+                    }..at.end;
+                }
+            }
+            let step = |rim| Step {
+                before: start,
+                run: first,
+                rim,
+                range: range.clone(),
+            };
+            out.push(step(false));
+            if has_rims(draws[runs[first].draws.start]) {
+                rims.push(step(true));
+            }
+        }
+        out.extend(rims);
+        k = end;
+    }
+    out.retain(|s| !s.range.is_empty());
+    out
+}
+
+/// Whether a draw is opaque and its depth test keeps the nearest (`D3DCMP_LESS` 2, `LESSEQUAL` 4).
+fn nearest(d: &Draw) -> bool {
+    has_rims(d) && d.depth.is_some_and(|(test, _)| matches!(test, 2 | 4))
 }
 
 /// Whether any of a triangle can be on a screen of `view` pixels (its rim, at most a pixel
