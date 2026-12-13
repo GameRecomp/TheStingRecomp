@@ -1375,7 +1375,16 @@ fn handedness(m: &[f32; 16]) -> f32 {
     (a[0] * cross[0] + a[1] * cross[1] + a[2] * cross[2]).signum()
 }
 
-/// The layers of an opaque mesh's `count` triangles (`corners`: their vertices in `data`).
+/// Whether a draw hides what is behind it.
+#[cfg(feature = "gpu")]
+fn opaque(st: &State) -> bool {
+    rs(st, RS_ALPHABLENDENABLE, 0) == 0
+        && rs(st, RS_ZENABLE, 1) != 0
+        && rs(st, RS_ZWRITEENABLE, 1) != 0
+}
+
+/// The layers of an opaque mesh's `count` triangles (`corners`: their vertices in `data`), or `None`
+/// while they are not known.
 #[cfg(feature = "gpu")]
 fn layers_of(
     st: &State,
@@ -1383,15 +1392,12 @@ fn layers_of(
     data: &[u8],
     count: usize,
     corners: impl Fn(usize) -> (usize, usize, usize),
-) -> Option<std::sync::Arc<[i8]>> {
+) -> Option<crate::layers::OfDraw> {
     let stride = crate::d3d::fvf_stride(fvf) as usize;
-    let opaque = rs(st, RS_ALPHABLENDENABLE, 0) == 0
-        && rs(st, RS_ZENABLE, 1) != 0
-        && rs(st, RS_ZWRITEENABLE, 1) != 0;
     let on = STILL_LAYERS.load(std::sync::atomic::Ordering::Relaxed);
     // D3DFVF_XYZ: the game has its world transformed.
-    if !on || !opaque || fvf & 0xe != 0x2 || count == 0 || stride == 0 {
-        return None;
+    if !on || !opaque(st) || fvf & 0xe != 0x2 || count == 0 || stride == 0 {
+        return Some(None);
     }
     // Which mesh this is, and where: all its vertices' places and which make its triangles.
     let mut key = count as u64;
@@ -1423,6 +1429,10 @@ fn layers_of(
     })
 }
 
+#[cfg(feature = "gpu")]
+#[path = "still.rs"]
+mod still;
+
 /// The draw as the GPU renderer takes it: culled screen-space triangles, the textures decoded
 /// (shared with the software path's cache), the stage setup and the pixel state. `None` when
 /// it draws nothing.
@@ -1436,6 +1446,11 @@ pub fn gpu_draw(
     indices: &[u16],
 ) -> Option<rc_platform::gpu::Draw> {
     use rc_platform::gpu;
+    // A mesh that stands still is on the GPU already.
+    let still = still::key(st, primitive, fvf, data, indices);
+    if let Some((mesh, eye, seen)) = still.and_then(|key| still::find(m, st, key)) {
+        return seen.then(|| finish(m, st, false, Vec::new(), Some((mesh, eye))));
+    }
     let mut verts = vertices(m, st, fvf, data);
     if verts.is_empty() {
         return None;
@@ -1488,7 +1503,12 @@ pub fn gpu_draw(
     };
     let cull = rs(st, RS_CULLMODE, 3);
     let flat = rs(st, RS_SHADEMODE, 2) == 1;
-    let layers = layers_of(st, fvf, data, count, corners).filter(|_| primitive == 4);
+    let layers = layers_of(st, fvf, data, count, corners);
+    if let (Some(key), Some(layers)) = (still, &layers) {
+        let triangles = (0..count).map(corners);
+        still::note(key, (st, fvf, data), &verts, triangles, layers.as_deref());
+    }
+    let layers = layers.flatten().filter(|_| primitive == 4);
     let seen = handedness(&st.view) * handedness(&st.projection);
     let gv = |v: &Vert, box0: [f32; 4], back: f32| gpu::Vertex {
         pos: [v.x, v.y, v.z + back, v.rhw],
@@ -1536,6 +1556,24 @@ pub fn gpu_draw(
     if out.is_empty() {
         return None;
     }
+    let flat = verts.iter().all(|v| v.clip.is_none());
+    Some(finish(m, st, flat, out, None))
+}
+
+/// A draw of triangles on the screen (`flat`: put there by the game) or of a mesh, with its textures
+/// and the rest of its state.
+#[cfg(feature = "gpu")]
+fn finish(
+    m: Mem,
+    st: &State,
+    flat: bool,
+    mut out: Vec<rc_platform::gpu::Vertex>,
+    mesh: Option<(
+        std::sync::Arc<rc_platform::gpu::Mesh>,
+        std::sync::Arc<rc_platform::gpu::Eye>,
+    )>,
+) -> rc_platform::gpu::Draw {
+    use rc_platform::gpu;
     let mut textures: [Option<gpu::Texture>; 2] = [None, None];
     let mut enlarged = 1;
     for (s, slot) in textures.iter_mut().enumerate() {
@@ -1579,7 +1617,7 @@ pub fn gpu_draw(
                 // nearest texel: filtered, its edges would take in the packed neighbours.
                 // (What Direct3D transforms is the world, even where it happens to fit so.)
                 let quad_2d = variant != 0
-                    && verts.iter().all(|v| v.clip.is_none())
+                    && flat
                     && out
                         .as_chunks::<3>()
                         .0
@@ -1628,7 +1666,8 @@ pub fn gpu_draw(
         let n = enlarged as f32;
         mark_texel_for_pixel(&mut out, t.width as f32 / n, t.height as f32 / n)
     });
-    Some(gpu::Draw {
+    gpu::Draw {
+        mesh,
         pixel_exact,
         enlarged,
         target_alpha: ddraw::info(m, st.target).is_some_and(|i| i.masks[3] != 0),
@@ -1654,7 +1693,7 @@ pub fn gpu_draw(
                     .then(|| (rsf(st, RS_FOGSTART, 0.0), rsf(st, RS_FOGEND, 1.0))),
             )
         }),
-    })
+    }
 }
 
 /// Pixels of a surface as RGBA8, and back.

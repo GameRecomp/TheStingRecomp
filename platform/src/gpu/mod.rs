@@ -251,6 +251,11 @@ pub(crate) fn lies_on((test, write): (u32, bool)) -> bool {
 /// [`Vertex::box0`] of a triangle sampled freely.
 pub const NO_BOX: [f32; 4] = [1.0, 1.0, 0.0, 0.0];
 
+/// Whether a [`Vertex::box0`] is none, or (nearly) the whole of the texture.
+pub fn whole(b: [f32; 4]) -> bool {
+    b == NO_BOX || (b[2] - b[0] > 0.97 && b[3] - b[1] > 0.97)
+}
+
 /// A texture's pixels (RGBA8), identified by `key` for the GPU-side cache.
 #[derive(Debug, Clone)]
 pub struct Texture {
@@ -332,10 +337,57 @@ pub struct Stage {
     pub coords: u32,
 }
 
+/// A corner of a triangle of a [`Mesh`]: where it and the two after it round the triangle are in the
+/// world (the vertex shader needs all three, for the rims), and what is the same in each frame.
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Default, bytemuck::Pod, bytemuck::Zeroable)]
+pub struct MeshVertex {
+    pub at: [f32; 3],
+    pub next: [f32; 3],
+    pub last: [f32; 3],
+    pub diffuse: [u8; 4],
+    pub uv0: [f32; 2],
+    pub uv1: [f32; 2],
+    /// As [`Vertex::box0`].
+    pub box0: [f32; 4],
+    /// How much farther away its triangle is put, seen from the side its normal points to (from the
+    /// other side as much nearer).
+    pub back: f32,
+}
+
+/// Triangles that stand still in the world, lit already: they stay on the GPU, which does the rest.
+#[derive(Debug)]
+pub struct Mesh {
+    /// Another for each: the GPU's copy goes by it.
+    pub id: u64,
+    pub vertices: Vec<MeshVertex>,
+    /// Some triangle shows a piece of its texture only ([`MeshVertex::box0`]).
+    pub boxed: bool,
+    /// All of them show (nearly) the whole of it, if any.
+    pub whole: bool,
+}
+
+/// From where a mesh is seen.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Eye {
+    /// From the world to Direct3D's clip space (row vectors).
+    pub matrix: [f32; 16],
+    /// A point's distance along the view: its product with (x, y, z, 1).
+    pub depth: [f32; 4],
+    /// Where the eye is.
+    pub at: [f32; 3],
+    /// The viewport: x, y, width, height; its nearest depth is 0, this its farthest.
+    pub port: [f32; 4],
+    pub far: f32,
+}
+
 /// One draw: triangles (three vertices each) and the state they are drawn in.
 #[derive(Debug, Clone)]
 pub struct Draw {
+    /// On the screen already (none with a `mesh`).
     pub vertices: Vec<Vertex>,
+    /// Instead of them a mesh in the world, and from where it is seen (natively only).
+    pub mesh: Option<(Arc<Mesh>, Arc<Eye>)>,
     pub textures: [Option<Texture>; 2],
     pub stages: Vec<Stage>,
     pub factor: [f32; 4],
@@ -371,7 +423,8 @@ pub struct Draw {
 /// Fog: the colour and, for linear table fog, (start, end); vertex fog without.
 pub type Fog = ([f32; 4], Option<(f32, f32)>);
 
-/// What a batch holds, in order.
+/// What a batch holds, in order. (Nearly all are draws: a box for each would only cost.)
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone)]
 pub enum Command {
     Draw(Draw),

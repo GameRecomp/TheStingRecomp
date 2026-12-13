@@ -91,6 +91,7 @@ stack goes through them. There are no lines or variables of lifted code; the reg
 | `RC_TRACE=eh,res,gdi` | exceptions as they are dispatched, caught and unwound (which frame takes the continuation); `FindResourceA`; GDI text and blits |
 | `RC_WATCH=<hex address>` | a 32-bit guest value checked at every indirect call and import: each change logged with the call it came before (thread, `esp`, `ebp`, return address) |
 | `RC_TRACE=profile` (`RC_PROFILE=file.csv`) | a frame profiler: per frame the time of each section (game code, Direct3D recording, the GPU batch's read, upload, wait and write-back, the picture with native resolution, presenting, copies, sleeps; `render_thread` is the frame before drawn beside the game and not part of the sum, `gpu_wait` then the wait for it), one CSV line a frame (`hle::profile`) |
+| `RC_GPU_MESHES=0` | the still world's meshes worked out on the CPU in each frame, as the figures are, instead of kept on the GPU (to compare) |
 | `RC_GPU_RESIDENT=0` | every Direct3D batch read back into guest memory and the frame shown from there, as before the frame stayed on the GPU (to compare) |
 | `RC_GPU_SYNC=1` | wait for the GPU at each frame's end (measuring its work with `RC_TRACE=profile`) |
 | `RC_WINDOW_SHOT=frame:file.ppm` | the window's picture as Bevy rendered it, once that frame has been shown (under `xvfb-run` too, where a screen capture shows no Vulkan window) |

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 //! The renderer on wgpu: a device of its own, one WGSL shader for every draw.
 
-use super::{Command, Draw, Texture, Vertex};
+use super::{Command, Draw, Mesh, MeshVertex, Texture, Vertex};
 
 #[path = "resident.rs"]
 mod resident;
@@ -21,6 +21,12 @@ struct Uniforms {
     /// Target pixels per screen pixel (x, y), and how much larger texture 0 is
     /// (`Draw::enlarged`, 0 when it is not).
     snap: [f32; 4],
+    /// A mesh's `Eye` (0 for other draws): the matrix, the depth, where it is and the farthest
+    /// depth, the viewport.
+    matrix: [f32; 16],
+    depth: [f32; 4],
+    eye: [f32; 4],
+    port: [f32; 4],
 }
 
 /// Direct3D 7's pixel pipeline. What a draw's state decides is a constant of its pipeline
@@ -65,6 +71,10 @@ struct U {
     view: vec4<f32>,
     alpha: vec4<f32>,
     snap: vec4<f32>,
+    matrix: mat4x4<f32>,
+    depth: vec4<f32>,
+    eye: vec4<f32>,
+    port: vec4<f32>,
 };
 @group(0) @binding(0) var<uniform> u: U;
 @group(1) @binding(0) var t0: texture_2d<f32>;
@@ -110,6 +120,109 @@ fn vs(i: In) -> Out {
     o.exact = i.exact;
     o.box0 = i.box0;
     return o;
+}
+
+// A mesh that stays on the GPU (`MeshVertex`).
+struct MeshIn {
+    @location(0) at: vec3<f32>,
+    @location(1) next: vec3<f32>,
+    @location(2) last: vec3<f32>,
+    @location(3) diffuse: vec4<f32>,
+    @location(4) uv0: vec2<f32>,
+    @location(5) uv1: vec2<f32>,
+    @location(6) box0: vec4<f32>,
+    @location(7) back: f32,
+};
+
+// A point of the world in the target's clip space (pixel centres as above); what is farther than
+// the farthest is drawn at it.
+fn placed(at: vec3<f32>) -> vec4<f32> {
+    let c = u.matrix * vec4<f32>(at, 1.0);
+    let x = c.x * u.port.z / u.view.x + c.w * ((2.0 * u.port.x + u.port.z + 1.0) / u.view.x - 1.0);
+    let y = c.y * u.port.w / u.view.y - c.w * ((2.0 * u.port.y + u.port.w + 1.0) / u.view.y - 1.0);
+    var z = c.z * u.eye.w;
+    if (c.w > 0.0) { z = min(z, c.w); }
+    return vec4<f32>(x, y, z, c.w);
+}
+
+// How much the triangle's layer puts it back, by the side it is seen from.
+fn pushed(i: MeshIn) -> f32 {
+    let n = cross(i.next - i.at, i.last - i.at);
+    return i.back * sign(dot(n, u.eye.xyz - i.at));
+}
+
+fn mesh_out(i: MeshIn, clip: vec4<f32>) -> Out {
+    var o: Out;
+    o.clip = clip;
+    o.diffuse = i.diffuse;
+    o.specular = vec4<f32>(0.0, 0.0, 0.0, 1.0);
+    o.uv0 = i.uv0;
+    o.uv1 = i.uv1;
+    o.eye = dot(u.depth, vec4<f32>(i.at, 1.0));
+    o.exact = 0.0;
+    o.box0 = i.box0;
+    return o;
+}
+
+@vertex
+fn vs_mesh(i: MeshIn) -> Out {
+    var c = placed(i.at);
+    if (c.w > 0.0 && c.z >= 0.0) { c.z = clamp(c.z + pushed(i) * c.w, 0.0, c.w); }
+    return mesh_out(i, c);
+}
+
+// The normal of the edge between two corners on the screen that faces away from the third.
+fn outward(a: vec2<f32>, b: vec2<f32>, other: vec2<f32>) -> vec2<f32> {
+    let e = normalize(b - a);
+    let n = vec2<f32>(e.y, -e.x);
+    return select(n, -n, dot(n, other - a) > 0.0);
+}
+
+fn cross2(a: vec2<f32>, b: vec2<f32>) -> f32 { return a.x * b.y - a.y * b.x; }
+
+// A mesh's rims: as `add_rims` makes them, but none for a triangle the near plane cuts.
+@vertex
+fn vs_mesh_rim(i: MeshIn) -> Out {
+    const D: f32 = 0.5;
+    let a = placed(i.at);
+    let b = placed(i.next);
+    let c = placed(i.last);
+    // (Beyond the farthest: not drawn.)
+    let none = mesh_out(i, vec4<f32>(0.0, 0.0, 2.0, 1.0));
+    if (min(a.w, min(b.w, c.w)) <= 0.0 || min(a.z, min(b.z, c.z)) < 0.0) { return none; }
+    let half_size = vec2<f32>(0.5, -0.5) * u.view.xy;
+    let pa = a.xy / a.w * half_size;
+    let pb = b.xy / b.w * half_size;
+    let pc = c.xy / c.w * half_size;
+    let area = cross2(pb - pa, pc - pa);
+    if (abs(area) < 1e-3) { return none; }
+    // Where the two edges at this corner meet when moved out, at most two rim widths away.
+    let n1 = outward(pa, pb, pc);
+    let n2 = outward(pc, pa, pb);
+    let along = dot(n1, n2);
+    var o = vec2<f32>(0.0);
+    if (along > -0.99) { o = (n1 + n2) * D / (1.0 + along); }
+    let far = length(o);
+    if (far > 2.0 * D || far == 0.0) {
+        let dir = normalize(pa - pb) + normalize(pa - pc);
+        let l = length(dir);
+        o = select(vec2<f32>(0.0), dir / max(l, 1e-6) * 2.0 * D, l >= 1e-6);
+    }
+    var q = pa + o;
+    // Its depth there along the triangle's plane.
+    let la = cross2(pb - q, pc - q) / area;
+    let lb = cross2(pc - q, pa - q) / area;
+    let w = vec3<f32>(la, lb, 1.0 - la - lb);
+    let rhws = vec3<f32>(1.0 / a.w, 1.0 / b.w, 1.0 / c.w);
+    var rhw = dot(w, rhws);
+    var z = dot(w, vec3<f32>(a.z, b.z, c.z) * rhws);
+    if (!(rhw > 0.5 * min(rhws.x, min(rhws.y, rhws.z)))) {
+        q = pa;
+        rhw = rhws.x;
+        z = a.z * rhws.x;
+    }
+    let depth = clamp(z + pushed(i), 0.0, 1.0);
+    return mesh_out(i, vec4<f32>(q / half_size, depth, 1.0) / rhw);
 }
 
 fn arg(a: u32, diffuse: vec4<f32>, current: vec4<f32>, tex: vec4<f32>, spec: vec4<f32>) -> vec4<f32> {
@@ -311,6 +424,7 @@ type PipelineKey = (
     bool,
     bool,
     Special,
+    bool,
 );
 
 /// What of a draw's state the shader is compiled for (the `override`s of `SHADER`); what makes
@@ -349,7 +463,11 @@ impl Special {
                 .map_or(0, |(_, table)| if table.is_some() { 2 } else { 1 }),
             exact: sampled && d.pixel_exact && scaled,
             enlarged: sampled && d.pixel_exact && d.enlarged > 1,
-            boxed: sampled && d.vertices.iter().any(|v| !free(&v.box0)),
+            boxed: sampled
+                && match &d.mesh {
+                    Some((mesh, _)) => mesh.boxed,
+                    None => d.vertices.iter().any(|v| !free(&v.box0)),
+                },
         }
     }
 
@@ -500,6 +618,10 @@ pub struct Renderer {
     ubytes: Vec<u8>,
     vbytes: Vec<u8>,
     seen: Vec<Vertex>,
+    /// The meshes that stay on the GPU, and which of their vertices the batch draws.
+    meshes: Meshes,
+    index_buffer: Option<wgpu::Buffer>,
+    indices: Vec<u32>,
     /// The buffers those two are written into on their way to the GPU's, used again once the GPU is
     /// done with them, and their size (`Queue::write_buffer` makes and drops one at each call).
     belt: Option<(wgpu::util::StagingBelt, u64)>,
@@ -670,6 +792,9 @@ impl Renderer {
             ubytes: Vec::new(),
             vbytes: Vec::new(),
             seen: Vec::new(),
+            meshes: Meshes::default(),
+            index_buffer: None,
+            indices: Vec::new(),
             belt: None,
             binds: HashMap::new(),
             samplers: HashMap::new(),
@@ -678,7 +803,7 @@ impl Renderer {
             frame: 0,
         };
         for s in Special::usual() {
-            r.pipeline((None, Some((4, true)), 1, false, false, s));
+            r.pipeline((None, Some((4, true)), 1, false, false, s, false));
         }
         r
     }
@@ -688,6 +813,12 @@ impl Renderer {
         self.pipelines.entry(key).or_insert_with(|| {
             let constants = key.5.constants();
             let attrs = wgpu::vertex_attr_array![0 => Float32x4, 1 => Float32x4, 2 => Float32x4, 3 => Float32x2, 4 => Float32x2, 5 => Float32, 6 => Float32, 7 => Float32x4];
+            let of_mesh = wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x3, 3 => Unorm8x4, 4 => Float32x2, 5 => Float32x2, 6 => Float32x4, 7 => Float32];
+            let (entry, stride, attributes) = match (key.6, key.3) {
+                (false, _) => ("vs", std::mem::size_of::<Vertex>(), &attrs),
+                (true, false) => ("vs_mesh", std::mem::size_of::<MeshVertex>(), &of_mesh),
+                (true, true) => ("vs_mesh_rim", std::mem::size_of::<MeshVertex>(), &of_mesh),
+            };
             let blend = key.0.map(|(s, d)| wgpu::BlendState {
                 color: wgpu::BlendComponent {
                     src_factor: blend_factor(s),
@@ -709,12 +840,12 @@ impl Renderer {
                 layout: Some(layout),
                 vertex: wgpu::VertexState {
                     module: shader,
-                    entry_point: Some("vs"),
+                    entry_point: Some(entry),
                     compilation_options: Default::default(),
                     buffers: &[Some(wgpu::VertexBufferLayout {
-                        array_stride: std::mem::size_of::<Vertex>() as u64,
+                        array_stride: stride as u64,
                         step_mode: wgpu::VertexStepMode::Vertex,
-                        attributes: &attrs,
+                        attributes,
                     })],
                 },
                 primitive: wgpu::PrimitiveState::default(),
@@ -1132,8 +1263,13 @@ impl Renderer {
         // (Kept between frames, as the vertices: they are megabytes.)
         let mut ubytes = std::mem::take(&mut self.ubytes);
         let mut vbytes = std::mem::take(&mut self.vbytes);
+        let mut indices = std::mem::take(&mut self.indices);
         ubytes.clear();
         vbytes.clear();
+        indices.clear();
+        let meshes = draws.iter().filter_map(|d| Some(&*d.mesh.as_ref()?.0));
+        self.meshes
+            .place(&self.device, &self.queue, meshes, self.frame);
         // Draws one after the other in the same state are one draw to the GPU: the game draws its
         // world a few triangles at a time, two thirds of the draws as the one before.
         let mut runs: Vec<Run> = Vec::new();
@@ -1166,7 +1302,15 @@ impl Renderer {
                         0.0
                     },
                 ],
+                ..bytemuck::Zeroable::zeroed()
             };
+            if let Some((_, eye)) = &d.mesh {
+                u.matrix = eye.matrix;
+                u.depth = eye.depth;
+                let [x, y, z] = eye.at;
+                u.eye = [x, y, z, eye.far];
+                u.port = eye.port;
+            }
             if let Some((_, Some((s, e)))) = d.fog {
                 (u.view[2], u.view[3]) = (s, e);
             }
@@ -1200,10 +1344,24 @@ impl Renderer {
                     uniforms: ((ubytes.len() - 1) / 256 * 256) as u32,
                     own: 0..0,
                     rim: 0..0,
+                    mesh: d.mesh.is_some(),
                 }),
             }
         }
         for r in &mut runs {
+            if r.mesh {
+                let start = indices.len() as u32;
+                for d in &draws[r.draws.clone()] {
+                    if let Some((mesh, _)) = &d.mesh {
+                        indices.extend(self.meshes.vertices(mesh));
+                    }
+                }
+                r.own = start..indices.len() as u32;
+                if has_rims(draws[r.draws.start]) {
+                    r.rim = r.own.clone();
+                }
+                continue;
+            }
             let here = |v: &Vec<u8>| (v.len() / std::mem::size_of::<Vertex>()) as u32;
             let start = here(&vbytes);
             for d in &draws[r.draws.clone()] {
@@ -1275,6 +1433,19 @@ impl Renderer {
                 mapped_at_creation: false,
             }));
         }
+        if let Some(size) = grow(
+            self.index_buffer.as_ref().map(wgpu::Buffer::size),
+            4 * indices.len(),
+        ) {
+            self.index_buffer = Some(self.device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("indices"),
+                size,
+                usage: wgpu::BufferUsages::INDEX | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            }));
+        }
+        let ibuf = self.index_buffer.clone().expect("made above");
+        let ibytes: &[u8] = bytemuck::cast_slice(&indices);
         let (ubuf, ubind) = self.uniform_buffer.clone().expect("made above");
         let vbuf = self.vertex_buffer.clone().expect("made above");
         let mut enc = self
@@ -1283,14 +1454,14 @@ impl Renderer {
                 label: Some("frame"),
             });
         // Written into a buffer of the belt, copied from there before the draws.
-        let need = (ubytes.len() + vbytes.len() + 256) as u64;
+        let need = (ubytes.len() + vbytes.len() + ibytes.len() + 256) as u64;
         if self.belt.as_ref().is_none_or(|b| b.1 < need) {
             let size = need.next_power_of_two().max(1 << 18);
             let belt = wgpu::util::StagingBelt::new(self.device.clone(), size);
             self.belt = Some((belt, size));
         }
         let belt = &mut self.belt.as_mut().expect("made above").0;
-        for (buffer, bytes) in [(&ubuf, &ubytes), (&vbuf, &vbytes)] {
+        for (buffer, bytes) in [(&ubuf, &ubytes[..]), (&vbuf, &vbytes[..]), (&ibuf, ibytes)] {
             if let Some(size) = wgpu::BufferSize::new(bytes.len() as u64) {
                 belt.write_buffer(&mut enc, buffer, 0, size)
                     .copy_from_slice(bytes);
@@ -1299,14 +1470,23 @@ impl Renderer {
         belt.finish_and_recall_on_submit(&enc);
         self.ubytes = ubytes;
         self.vbytes = vbytes;
+        self.indices = indices;
         // Per run: its pipeline and texture bind group (made before the pass borrows them).
         let mut per_run = Vec::new();
         for r in &runs {
             let d = draws[r.draws.start];
-            let key: PipelineKey = (d.blend, d.depth, samples, false, d.target_alpha, r.special);
+            let key: PipelineKey = (
+                d.blend,
+                d.depth,
+                samples,
+                false,
+                d.target_alpha,
+                r.special,
+                r.mesh,
+            );
             self.pipeline(key);
             if !r.rim.is_empty() {
-                self.pipeline((key.0, key.1, key.2, true, key.4, key.5));
+                self.pipeline((key.0, key.1, key.2, true, key.4, key.5, key.6));
             }
             let bkey: BindKey = [0, 1].map(|i| match &d.textures[i] {
                 Some(t) => (
@@ -1452,7 +1632,8 @@ impl Renderer {
                     pass.draw(0..3, 0..1);
                 }
                 first = false;
-                pass.set_vertex_buffer(0, vbuf.slice(..));
+                pass.set_index_buffer(ibuf.slice(..), wgpu::IndexFormat::Uint32);
+                let mut of_meshes = None;
                 drawn += n;
                 // Only what changes from one draw to the next is set.
                 let (mut pipeline, mut uniforms, mut textures) = (None, None, None);
@@ -1464,7 +1645,11 @@ impl Renderer {
                     if textures.replace(bind) != Some(bind) {
                         pass.set_bind_group(1, bind, &[]);
                     }
-                    let rims = (key.0, key.1, key.2, true, key.4, key.5);
+                    if of_meshes.replace(r.mesh) != Some(r.mesh) {
+                        let meshes = self.meshes.buffer.as_ref().filter(|_| r.mesh);
+                        pass.set_vertex_buffer(0, meshes.unwrap_or(&vbuf).slice(..));
+                    }
+                    let rims = (key.0, key.1, key.2, true, key.4, key.5, key.6);
                     for (key, range) in [(*key, &r.own), (rims, &r.rim)] {
                         if range.is_empty() {
                             continue;
@@ -1472,7 +1657,11 @@ impl Renderer {
                         if pipeline.replace(key) != Some(key) {
                             pass.set_pipeline(&self.pipelines[&key]);
                         }
-                        pass.draw(range.clone(), 0..1);
+                        if r.mesh {
+                            pass.draw_indexed(range.clone(), 0, 0..1);
+                        } else {
+                            pass.draw(range.clone(), 0..1);
+                        }
                     }
                     k += 1;
                 }
@@ -1570,6 +1759,99 @@ impl Renderer {
     }
 }
 
+/// The meshes on the GPU, in one buffer: which of its vertices are whose, and the frame each was last
+/// drawn in.
+#[derive(Default)]
+struct Meshes {
+    buffer: Option<wgpu::Buffer>,
+    held: HashMap<u64, (std::ops::Range<u32>, u64)>,
+    /// How many vertices are in it.
+    used: u32,
+}
+
+impl Meshes {
+    const VERTEX: u64 = std::mem::size_of::<MeshVertex>() as u64;
+    /// Room for so many at first.
+    const LEAST: u32 = 1 << 16;
+    /// When there is no room those not drawn for so many frames go.
+    const LATELY: u64 = 600;
+
+    /// Sees to it that `meshes`, drawn in `frame`, are there.
+    fn place<'a>(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        meshes: impl Iterator<Item = &'a Mesh>,
+        frame: u64,
+    ) {
+        let mut new: Vec<MeshVertex> = Vec::new();
+        for m in meshes {
+            let start = self.used + new.len() as u32;
+            let held = self.held.entry(m.id).or_insert_with(|| {
+                new.extend_from_slice(&m.vertices);
+                (start..start + m.vertices.len() as u32, frame)
+            });
+            held.1 = frame;
+        }
+        if new.is_empty() {
+            return;
+        }
+        let all = self.used + new.len() as u32;
+        let room = self.buffer.as_ref().map_or(0, |b| b.size() / Self::VERTEX);
+        if u64::from(all) > room {
+            self.make_room(device, queue, new.len() as u32, frame);
+        }
+        if let Some(buffer) = &self.buffer {
+            let at = u64::from(self.used) * Self::VERTEX;
+            queue.write_buffer(buffer, at, bytemuck::cast_slice(&new));
+        }
+        self.used += new.len() as u32;
+    }
+
+    /// Another buffer, with those of this one drawn lately and room for `new` vertices more: the
+    /// meshes that are `held` already but not in the buffer yet are to come there.
+    fn make_room(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, new: u32, frame: u64) {
+        let used = self.used;
+        self.held
+            .retain(|_, (at, last)| at.start >= used || *last + Self::LATELY >= frame);
+        let there = self.held.values().filter(|(at, _)| at.start < used);
+        let kept: u32 = there.map(|(at, _)| at.len() as u32).sum();
+        let room = (2 * (kept + new)).max(Self::LEAST).next_power_of_two();
+        let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("meshes"),
+            size: u64::from(room) * Self::VERTEX,
+            usage: wgpu::BufferUsages::VERTEX
+                | wgpu::BufferUsages::COPY_DST
+                | wgpu::BufferUsages::COPY_SRC,
+            mapped_at_creation: false,
+        });
+        let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        let mut to = 0;
+        for (at, _) in self.held.values_mut() {
+            if at.start >= used {
+                // (After those kept, as they are after those there now.)
+                *at = at.start - used + kept..at.end - used + kept;
+                continue;
+            }
+            let n = at.len() as u32;
+            if let Some(old) = &self.buffer {
+                let bytes = |v: u32| u64::from(v) * Self::VERTEX;
+                enc.copy_buffer_to_buffer(old, bytes(at.start), &buffer, bytes(to), bytes(n));
+            }
+            *at = to..to + n;
+            to += n;
+        }
+        crate::gpu::gate::submit(|| queue.submit([enc.finish()]));
+        self.buffer = Some(buffer);
+        self.used = kept;
+    }
+
+    /// Which vertices are `mesh`'s.
+    fn vertices(&self, mesh: &Mesh) -> std::ops::Range<u32> {
+        self.held.get(&mesh.id).map_or(0..0, |h| h.0.clone())
+    }
+}
+
 /// Draws one after the other that are one to the GPU: which, their uniforms' offset, their
 /// vertices and those of their rims.
 struct Run {
@@ -1580,6 +1862,8 @@ struct Run {
     uniforms: u32,
     own: std::ops::Range<u32>,
     rim: std::ops::Range<u32>,
+    /// Of meshes: those are indices.
+    mesh: bool,
 }
 
 /// Whether any of a triangle can be on a screen of `view` pixels (its rim, at most a pixel
@@ -1610,8 +1894,12 @@ fn mips_of(d: &Draw, anisotropic: bool) -> u8 {
 /// texel for pixel, nor triangles that show a piece of a page of pieces (`Vertex::box0`): in a
 /// smaller picture of the page the piece's neighbours run into it.
 fn has_mips(d: &Draw) -> bool {
-    let whole = |b: [f32; 4]| b == super::NO_BOX || (b[2] - b[0] > 0.97 && b[3] - b[1] > 0.97);
-    d.depth.is_some() && !d.pixel_exact && d.vertices.iter().step_by(3).all(|v| whole(v.box0))
+    let whole = super::whole;
+    let all = || match &d.mesh {
+        Some((mesh, _)) => mesh.whole,
+        None => d.vertices.iter().step_by(3).all(|v| whole(v.box0)),
+    };
+    d.depth.is_some() && !d.pixel_exact && all()
 }
 
 /// The smaller pictures of a texture, each half as large as the one before (`super::average`), down
@@ -1647,7 +1935,8 @@ fn has_rims(d: &Draw) -> bool {
 /// `b`'s triangles then come before `a`'s rims.
 fn joins(a: &Draw, b: &Draw) -> bool {
     let texture = |t: &Option<Texture>| t.as_ref().map(|t| (t.key, t.bilinear, t.clamp));
-    a.blend == b.blend
+    a.mesh.is_some() == b.mesh.is_some()
+        && a.blend == b.blend
         && a.depth == b.depth
         && a.target_alpha == b.target_alpha
         && (!has_rims(a) || a.depth.is_some_and(|(test, _)| matches!(test, 2 | 4)))

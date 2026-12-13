@@ -92,6 +92,7 @@ implementation: one, `d3dxof!DirectXFileCreate` (no run has reached it).
 | `mfcdelay`, `shell`, `small`, `dmusic`, `codepage` | MFC's late-loaded functions; shell32 and shlwapi; small modules (the gamma ramp, ole32); the DirectX version check's DirectMusic; Windows-1252 |
 | `profile` | the frame profiler (`RC_TRACE=profile`) |
 | `layers` | surfaces of the still world (almost) on one another: which is in front, decided once, so they do not flicker |
+| `still` (in `raster`) | the still world's meshes, lit and put into the world once and kept on the GPU (`rc_platform::gpu::Mesh`) |
 | `enlarging`, `upscale`, `kept` | smooth textures: made in the background, the scaler, and what keeps them (and the decoded ones) within a limit of bytes |
 | `mss32`, `glyphs` | from TechnoMageRecomp (Miles, smooth fonts), kept shared |
 

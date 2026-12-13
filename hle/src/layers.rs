@@ -51,7 +51,7 @@ struct Face {
 
 /// The triangles' layers of a draw (`None`: all 0), farther away the higher, seen from the side
 /// the triangle's normal `(b - a) x (c - a)` points to; from the other side it is the opposite.
-type OfDraw = Option<Arc<[i8]>>;
+pub type OfDraw = Option<Arc<[i8]>>;
 
 #[derive(Default)]
 struct Layers {
@@ -66,13 +66,21 @@ struct Layers {
 
 static LAYERS: Mutex<Option<Layers>> = Mutex::new(None);
 
+/// How often all was begun anew: layers from before do not go with those since.
+static BEGUN: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+pub fn begun() -> u32 {
+    BEGUN.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 /// The layers of the triangles of draw `key` (a hash of the mesh and where it stands), seen in
-/// `frame`; `triangles` gives them in the world when they are asked for.
-pub fn of(key: u64, frame: u64, triangles: impl FnOnce() -> Vec<[Point; 3]>) -> OfDraw {
+/// `frame`, or `None` while they are not known; `triangles` gives them in the world when they are
+/// asked for.
+pub fn of(key: u64, frame: u64, triangles: impl FnOnce() -> Vec<[Point; 3]>) -> Option<OfDraw> {
     let mut all = LAYERS.lock().expect("layers");
     let all = all.get_or_insert_with(Default::default);
     if let Some(l) = all.known.get(&key) {
-        return l.clone();
+        return Some(l.clone());
     }
     // (Those of what moves: gone before they are many.)
     if all.young.len() > 20_000 {
@@ -90,12 +98,13 @@ pub fn of(key: u64, frame: u64, triangles: impl FnOnce() -> Vec<[Point; 3]>) -> 
     }
     if all.faces.len() > MANY {
         *all = Layers::default();
+        BEGUN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     }
     all.young.remove(&key);
     let layers = all.add(key, &triangles());
 
     all.known.insert(key, layers.clone());
-    layers
+    Some(layers)
 }
 
 impl Layers {
@@ -313,8 +322,8 @@ mod tests {
         // Standing still: looked at, once.
         for frame in 50..55 {
             let still = || top([0.0, 0.0], [1.0, 1.0], 77.0, 0.0);
-            assert!(of(1009, frame, still).is_none());
+            assert!(of(1009, frame, still).flatten().is_none());
         }
-        assert!(of(1009, 60, || panic!("known")).is_none());
+        assert_eq!(of(1009, 60, || panic!("known")), Some(None));
     }
 }
