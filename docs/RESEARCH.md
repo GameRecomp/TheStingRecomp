@@ -221,7 +221,8 @@ inventory, accomplices) was loaded, seen and saved again with the same values.
 - `OPTS` (9): a model's properties. Name, type (0 item, 1 loot, 2 tool, 3 "Immobilie", 4 to 6 characters, 7 door,
   8 window, 9 car), the chapter from which it is there, whether it can be clicked and when it is processed; for things
   one can carry weight and value; for tools what they are good for, on which material and how loud there.
-- `OBJ ` (1): number (12345678 is the player), type, place, heading, hidden (2), not there before a later chapter (4),
+- `OBJ ` (1): number (12345678 is the getaway car, wherever an object is named: the game puts it into the
+  world when it is needed), type, place, heading, hidden (2), not there before a later chapter (4),
   taken away (8), whether its tasks are processed, its scripts' eight flags; the lists of tasks it has left for another,
   then the current one: since when, the places of the current and the default task, the action, its target and
   actor, the thing used. Then its state:
@@ -231,8 +232,27 @@ inventory, accomplices) was loaded, seen and saved again with the same values.
   criminal record and coolness. Two words are always 0.
 - `CAM ` (1): where the camera is, what it looks at, its direction, its offset and the zoom.
 
-The plans of burglaries are no part of the file: `gameNNN_plans\` beside it is a copy of `CurrentPlans\`, files in
-a form of their own (chunks `BURG`, `HEAD`, `TALI`, `TASK`), which stay as they are.
+What was done to an object is a number, the action code: 0 use it, 1 talk to it, 2 look at it, 3 phone, 4 crack it,
+5 sell it, 6 use a thing on it, 7 a dialog's event. A thing's weight is in units of 100 kg.
+
+### Plans
+
+`CurrentPlans\planNNN.pln`, copied to `gameNNN_plans\` when the game is saved and back when it is loaded; about 65 KB,
+nearly all of it the picture. Chunks as in a saved game: `BURG` (empty), `INFO` as there, `HEAD`, `EOF `. Two plans
+recorded in the game come back to the byte, and one was carried out from its JSON.
+
+- `HEAD` (2): which burglary (from 1), the plan's length in milliseconds, the car's model, the people: number, whether the
+  planning menu has chosen this one, the share of the loot, three tools (number in the inventory, model), then a `TALI`.
+- `TALI` (0) is the form of all the objects' lists of tasks: `TASK`s, `DPND`s, then `END ` (empty).
+- `TASK` (0): when it begins (milliseconds), its kind, default, critical, parameters. There are 86 kinds (the program's own
+  list names them and their parameters: `names::ACTIONS`); recorded are only 54 "DoNothing", 53 "StopWalking",
+  57 "WalkTo" (finish, until when, where to) and 55 "WalkAndDo" (finish, until when, the object, what is done to it).
+- The 16 kinds of parameter: surface, position, radius, object, flag, name of an action, action code, number, time, thing,
+  current action code, sound, recorded action code, recorded object, camera, text (`plan::Parameter`). A recorded one
+  names the object by its number and the thing by its place in the people's bags: person × 256 + place, + 64 for loot.
+- `DPND` (3): what makes an object leave the list for another one (which it contains): something done to it, a timer (with a
+  tolerance, once or again), states of it (open, locked, broken, active, alarm), its scripts' flags, the chapter; and
+  during which of the list's tasks. No recorded plan has one; whether any can is **(open)**.
 
 ## Platforms
 

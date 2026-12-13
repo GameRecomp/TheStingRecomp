@@ -4,7 +4,7 @@
 
 use thesting_save::{
     json, picture, Abilities, Camera, Condition, Dialog, Game, Item, Kind, Object, Options, Save,
-    Task, Tool, PLAYER,
+    Task, Tool, CAR,
 };
 
 /// Another number each time, so that no two values can be mixed up.
@@ -37,7 +37,7 @@ impl Numbers {
             default: self.int(),
             action: self.int(),
             target: self.word(),
-            actor: PLAYER,
+            actor: CAR,
             item: (self.int(), self.word()),
         }
     }
@@ -201,7 +201,7 @@ fn every_value_comes_back() {
         "\"name\": \"Börse\"",
         "\"saved_at\": \"2026-12-13 17:00\"",
         "\"clock\": \"17:46:40.123\"",
-        "\"actor\": \"player\"",
+        "\"actor\": \"getaway_car\"",
         "\"switches_on\": [2, 3, -4]",
         "\"makes_lasting\": \"6,7\"",
         "\"gas_station\"",

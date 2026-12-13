@@ -7,8 +7,8 @@
 //! objects come from the running game and are for the reader only: the number counts.
 
 use crate::{
-    charset, names, picture, Abilities, Camera, Condition, Dialog, Error, Game, Item, Kind, Object,
-    Options, Save, Task, Tool, PLAYER,
+    charset, names, picture, title_parts, Abilities, Camera, Condition, Dialog, Error, Game, Item,
+    Kind, Object, Options, Save, Task, Tool, CAR,
 };
 use serde_json::{Map, Value as Json};
 
@@ -18,7 +18,7 @@ pub const VERSION: i64 = 1;
 // --- Writing --------------------------------------------------------------------------------------
 
 /// JSON about to be written, its names in the order they were given.
-enum J {
+pub(crate) enum J {
     Plain(String),
     List(Vec<J>),
     Map(Vec<(&'static str, J)>),
@@ -26,7 +26,7 @@ enum J {
 
 impl J {
     /// On one line.
-    fn flat(&self, out: &mut String) {
+    pub(crate) fn flat(&self, out: &mut String) {
         let mut sep = "";
         match self {
             J::Plain(s) => out.push_str(s),
@@ -53,7 +53,7 @@ impl J {
     }
 
     /// Opened for `levels` more levels, then on one line.
-    fn open(&self, levels: usize, indent: usize, out: &mut String) {
+    pub(crate) fn open(&self, levels: usize, indent: usize, out: &mut String) {
         let line = |out: &mut String, n: usize, first: bool| {
             out.push_str(if first { "\n" } else { ",\n" });
             out.push_str(&"  ".repeat(n));
@@ -87,16 +87,16 @@ impl J {
     }
 }
 
-fn string(s: &str) -> J {
+pub(crate) fn string(s: &str) -> J {
     J::Plain(Json::from(s).to_string())
 }
 
-fn int(n: impl Into<i64>) -> J {
+pub(crate) fn int(n: impl Into<i64>) -> J {
     J::Plain(n.into().to_string())
 }
 
 /// As short as it can be and still be this number; what is no number as its bits.
-fn float(f: f32) -> J {
+pub(crate) fn float(f: f32) -> J {
     if f.is_finite() {
         let s = format!("{f:?}");
         J::Plain(s)
@@ -105,34 +105,34 @@ fn float(f: f32) -> J {
     }
 }
 
-fn floats(f: &[f32]) -> J {
+pub(crate) fn floats(f: &[f32]) -> J {
     J::List(f.iter().map(|&f| float(f)).collect())
 }
 
 /// What is written of a map: only what is not as usual.
 #[derive(Default)]
-struct M(Vec<(&'static str, J)>);
+pub(crate) struct M(pub(crate) Vec<(&'static str, J)>);
 
 impl M {
-    fn put(&mut self, name: &'static str, v: J) {
+    pub(crate) fn put(&mut self, name: &'static str, v: J) {
         self.0.push((name, v));
     }
-    fn yes(&mut self, name: &'static str, b: bool) {
+    pub(crate) fn yes(&mut self, name: &'static str, b: bool) {
         if b {
             self.put(name, J::Plain("true".into()));
         }
     }
-    fn int(&mut self, name: &'static str, n: i32, usual: i32) {
+    pub(crate) fn int(&mut self, name: &'static str, n: i32, usual: i32) {
         if n != usual {
             self.put(name, int(n));
         }
     }
-    fn float(&mut self, name: &'static str, f: f32, usual: f32) {
+    pub(crate) fn float(&mut self, name: &'static str, f: f32, usual: f32) {
         if f.to_bits() != usual.to_bits() {
             self.put(name, float(f));
         }
     }
-    fn list(&mut self, name: &'static str, l: Vec<J>) {
+    pub(crate) fn list(&mut self, name: &'static str, l: Vec<J>) {
         if !l.is_empty() {
             self.put(name, J::List(l));
         }
@@ -140,24 +140,52 @@ impl M {
 }
 
 /// Writes one saved game.
-struct Writer<'a> {
-    code_page: u16,
-    name: &'a dyn Fn(u32) -> Option<String>,
+pub(crate) struct Writer<'a> {
+    pub(crate) code_page: u16,
+    pub(crate) name: &'a dyn Fn(u32) -> Option<String>,
 }
 
 impl Writer<'_> {
-    fn text(&self, t: &[u8]) -> J {
+    /// What a file begins with: its form, its name, the picture.
+    pub(crate) fn head(&self, format: &str, title: &[u8], picture: Option<&[u8]>) -> M {
+        let mut m = M::default();
+        m.put("format", string(format));
+        m.put("version", int(VERSION));
+        m.put("code_page", int(self.code_page));
+        let (name, at) = title_parts(title);
+        let at = at.map(|t| charset::decode(t, self.code_page));
+        match at.and_then(|t| names::saved_at(&t)) {
+            Some(at) => {
+                m.put("name", self.text(name));
+                m.put("saved_at", string(&at));
+            }
+            None => m.put("title", self.text(title)),
+        }
+        if let Some(p) = picture {
+            m.put(
+                "picture",
+                J::Map(vec![
+                    ("width", int(picture::SIDE as i64)),
+                    ("height", int(picture::SIDE as i64)),
+                    ("png_base64", string(&picture::base64(&picture::to_png(p)))),
+                ]),
+            );
+        }
+        m
+    }
+
+    pub(crate) fn text(&self, t: &[u8]) -> J {
         string(&charset::decode(t, self.code_page))
     }
 
-    fn put_text(&self, m: &mut M, name: &'static str, t: &[u8]) {
+    pub(crate) fn put_text(&self, m: &mut M, name: &'static str, t: &[u8]) {
         if !t.is_empty() {
             m.put(name, self.text(t));
         }
     }
 
     /// A list of dialogs (`2 , 3 , 4`): its numbers, or the text if it is written otherwise.
-    fn numbers(&self, m: &mut M, name: &'static str, t: &[u8]) {
+    pub(crate) fn numbers(&self, m: &mut M, name: &'static str, t: &[u8]) {
         if t.is_empty() {
             return;
         }
@@ -173,10 +201,10 @@ impl Writer<'_> {
         );
     }
 
-    /// An object: the player, or its number, with its name if it is known.
-    fn who(&self, number: u32) -> J {
-        if number == PLAYER {
-            return string("player");
+    /// An object: the getaway car, or its number, with its name if it is known.
+    pub(crate) fn who(&self, number: u32) -> J {
+        if number == CAR {
+            return string("getaway_car");
         }
         match (self.name)(number) {
             Some(name) => J::Map(vec![("number", int(number)), ("name", string(&name))]),
@@ -184,7 +212,7 @@ impl Writer<'_> {
         }
     }
 
-    fn dialogs(&self, m: &mut M, all: &[Dialog]) {
+    pub(crate) fn dialogs(&self, m: &mut M, all: &[Dialog]) {
         let one = |(i, d): (usize, &Dialog)| {
             let mut m = M::default();
             m.put("number", int(i as i64 + 1));
@@ -204,7 +232,7 @@ impl Writer<'_> {
         m.list("dialogs", all.iter().enumerate().map(one).collect());
     }
 
-    fn condition(&self, m: &mut M, c: &Condition) {
+    pub(crate) fn condition(&self, m: &mut M, c: &Condition) {
         match c {
             Condition::Nothing(_) => {}
             Condition::Tool(left) => m.put("condition", float(*left)),
@@ -246,18 +274,20 @@ impl Writer<'_> {
         }
     }
 
-    fn time(&self, m: &mut M, name: &'static str, ms: i32) {
+    pub(crate) fn time(&self, m: &mut M, name: &'static str, ms: i32) {
         if ms != 0 {
             m.put(name, clock(ms));
         }
     }
 
-    fn task(&self, t: &Task) -> M {
+    pub(crate) fn task(&self, t: &Task) -> M {
         let mut m = M::default();
         self.time(&mut m, "since", t.since);
         m.int("current", t.current, 0);
         m.int("default", t.default, -1);
-        m.int("action", t.action, -1);
+        if t.action != -1 {
+            m.put("action", code(t.action));
+        }
         for (name, n) in [("target", t.target), ("actor", t.actor)] {
             if n != 0 {
                 m.put(name, self.who(n));
@@ -270,7 +300,7 @@ impl Writer<'_> {
         m
     }
 
-    fn object(&self, o: &Object) -> J {
+    pub(crate) fn object(&self, o: &Object) -> J {
         let mut m = M::default();
         m.put("number", int(o.number));
         if let Some(name) = (self.name)(o.number) {
@@ -299,7 +329,7 @@ impl Writer<'_> {
         J::Map(m.0)
     }
 
-    fn item(&self, i: &Item) -> J {
+    pub(crate) fn item(&self, i: &Item) -> J {
         let mut m = M::default();
         m.put("number", int(i.number));
         m.put("model", int(i.model));
@@ -346,7 +376,7 @@ impl Writer<'_> {
         J::Map(m.0)
     }
 
-    fn game(&self, g: &Game) -> J {
+    pub(crate) fn game(&self, g: &Game) -> J {
         let mut m = M::default();
         m.put("clock", clock(g.clock));
         m.put("money", int(g.money));
@@ -373,7 +403,20 @@ fn joined(l: &[i32]) -> String {
     l.join(" , ")
 }
 
-fn clock(ms: i32) -> J {
+/// What was done to an object, by its name.
+pub(crate) fn code(n: i32) -> J {
+    let name = usize::try_from(n).ok().and_then(|n| names::CODES.get(n));
+    name.map_or_else(|| int(n), |s| string(s))
+}
+
+pub(crate) fn from_code(v: &Json) -> Option<i32> {
+    match v.as_str() {
+        Some(s) => Some(names::CODES.iter().position(|&n| n == s)? as i32),
+        None => whole(v),
+    }
+}
+
+pub(crate) fn clock(ms: i32) -> J {
     names::clock(ms).map_or_else(|| int(ms), |s| string(&s))
 }
 
@@ -381,29 +424,7 @@ fn clock(ms: i32) -> J {
 /// known.
 pub fn export(s: &Save, code_page: u16, name: &dyn Fn(u32) -> Option<String>) -> String {
     let w = Writer { code_page, name };
-    let mut m = M::default();
-    m.put("format", string(FORMAT));
-    m.put("version", int(VERSION));
-    m.put("code_page", int(code_page));
-    let (title, at) = s.title_parts();
-    let at = at.map(|t| charset::decode(t, code_page));
-    match at.and_then(|t| names::saved_at(&t)) {
-        Some(at) => {
-            m.put("name", w.text(title));
-            m.put("saved_at", string(&at));
-        }
-        None => m.put("title", w.text(&s.title)),
-    }
-    if let Some(p) = &s.picture {
-        m.put(
-            "picture",
-            J::Map(vec![
-                ("width", int(picture::SIDE as i64)),
-                ("height", int(picture::SIDE as i64)),
-                ("png_base64", string(&picture::base64(&picture::to_png(p)))),
-            ]),
-        );
-    }
+    let mut m = w.head(FORMAT, &s.title, s.picture.as_deref());
     m.put("game", w.game(&s.game));
     let c = &s.camera;
     m.put(
@@ -429,20 +450,20 @@ pub fn export(s: &Save, code_page: u16, name: &dyn Fn(u32) -> Option<String>) ->
 // --- Reading --------------------------------------------------------------------------------------
 
 /// A map of the file, where it is in it, and which of its names were asked for.
-struct Doc<'a> {
+pub(crate) struct Doc<'a> {
     map: &'a Map<String, Json>,
-    path: String,
+    pub(crate) path: String,
     asked: Vec<&'static str>,
 }
 
 /// What is the same in the whole file.
-struct Reader {
+pub(crate) struct Reader {
     code_page: u16,
     /// Names that mean nothing.
-    unknown: Vec<String>,
+    pub(crate) unknown: Vec<String>,
 }
 
-fn wrong(path: &str, what: &str, v: &Json) -> Error {
+pub(crate) fn wrong(path: &str, what: &str, v: &Json) -> Error {
     let mut v = v.to_string();
     if v.chars().count() > 60 {
         v = v.chars().take(60).chain("…".chars()).collect();
@@ -451,7 +472,7 @@ fn wrong(path: &str, what: &str, v: &Json) -> Error {
 }
 
 impl<'a> Doc<'a> {
-    fn new(v: &'a Json, path: String) -> Result<Doc<'a>, Error> {
+    pub(crate) fn new(v: &'a Json, path: String) -> Result<Doc<'a>, Error> {
         let map = v.as_object().ok_or_else(|| wrong(&path, "{…}", v))?;
         Ok(Doc {
             map,
@@ -459,19 +480,19 @@ impl<'a> Doc<'a> {
             asked: Vec::new(),
         })
     }
-    fn at(&self, name: &str) -> String {
+    pub(crate) fn at(&self, name: &str) -> String {
         if self.path.is_empty() {
             name.into()
         } else {
             format!("{}.{name}", self.path)
         }
     }
-    fn get(&mut self, name: &'static str) -> Option<&'a Json> {
+    pub(crate) fn get(&mut self, name: &'static str) -> Option<&'a Json> {
         self.asked.push(name);
         self.map.get(name).filter(|v| !v.is_null())
     }
     /// The value `name` as `read` takes it, `usual` if it is left out.
-    fn value<T>(
+    pub(crate) fn value<T>(
         &mut self,
         name: &'static str,
         usual: T,
@@ -483,45 +504,52 @@ impl<'a> Doc<'a> {
             Some(v) => read(v).ok_or_else(|| wrong(&self.at(name), what, v)),
         }
     }
-    fn yes(&mut self, name: &'static str) -> Result<bool, Error> {
+    pub(crate) fn yes(&mut self, name: &'static str) -> Result<bool, Error> {
         self.value(name, false, "true or false", Json::as_bool)
     }
-    fn int(&mut self, name: &'static str, usual: i32) -> Result<i32, Error> {
+    pub(crate) fn int(&mut self, name: &'static str, usual: i32) -> Result<i32, Error> {
         self.value(name, usual, "a whole number", whole)
     }
-    fn word(&mut self, name: &'static str) -> Result<u32, Error> {
+    pub(crate) fn word(&mut self, name: &'static str) -> Result<u32, Error> {
         self.value(name, 0, "a number from 0 on", number)
     }
-    fn float(&mut self, name: &'static str, usual: f32) -> Result<f32, Error> {
+    pub(crate) fn float(&mut self, name: &'static str, usual: f32) -> Result<f32, Error> {
         self.value(name, usual, "a number", real)
     }
-    fn three(&mut self, name: &'static str) -> Result<[f32; 3], Error> {
+    pub(crate) fn three(&mut self, name: &'static str) -> Result<[f32; 3], Error> {
         self.value(name, [0.0; 3], "three numbers", |v| {
             let l = v.as_array()?;
             let l: Option<Vec<f32>> = l.iter().map(real).collect();
             l?.try_into().ok()
         })
     }
-    fn clock(&mut self, name: &'static str) -> Result<i32, Error> {
-        self.value(name, 0, "a time like 17:49:25.120", |v| {
-            v.as_str().map_or_else(|| whole(v), names::from_clock)
-        })
+    pub(crate) fn clock(&mut self, name: &'static str) -> Result<i32, Error> {
+        self.value(name, 0, "a time like 17:49:25.120", time)
     }
-    fn who(&mut self, name: &'static str) -> Result<u32, Error> {
+    /// A list of flags by their numbers, from 1 on.
+    pub(crate) fn bits(&mut self, name: &'static str) -> Result<u32, Error> {
+        let mut bits = 0;
+        for (at, v) in self.list(name)? {
+            let n = number(v).filter(|n| (1..=32).contains(n));
+            bits |= 1 << (n.ok_or_else(|| wrong(&at, "a flag from 1 to 32", v))? - 1);
+        }
+        Ok(bits)
+    }
+    pub(crate) fn who(&mut self, name: &'static str) -> Result<u32, Error> {
         self.value(name, 0, "an object's number", who)
     }
-    fn list(&mut self, name: &'static str) -> Result<Vec<(String, &'a Json)>, Error> {
+    pub(crate) fn list(&mut self, name: &'static str) -> Result<Vec<(String, &'a Json)>, Error> {
         let at = self.at(name);
         let l = self.value(name, None, "[…]", |v| v.as_array().map(Some))?;
         let l = l.into_iter().flatten().enumerate();
         Ok(l.map(|(i, v)| (format!("{at}[{i}]"), v)).collect())
     }
-    fn map(&mut self, name: &'static str) -> Result<Option<Doc<'a>>, Error> {
+    pub(crate) fn map(&mut self, name: &'static str) -> Result<Option<Doc<'a>>, Error> {
         let at = self.at(name);
         self.get(name).map(|v| Doc::new(v, at)).transpose()
     }
     /// All of it is read.
-    fn done(self, r: &mut Reader) {
+    pub(crate) fn done(self, r: &mut Reader) {
         for name in self.map.keys() {
             if !self.asked.contains(&name.as_str()) {
                 r.unknown.push(self.at(name));
@@ -530,15 +558,20 @@ impl<'a> Doc<'a> {
     }
 }
 
-fn whole(v: &Json) -> Option<i32> {
+pub(crate) fn whole(v: &Json) -> Option<i32> {
     v.as_i64()?.try_into().ok()
 }
 
-fn number(v: &Json) -> Option<u32> {
+/// A time of day, or milliseconds.
+pub(crate) fn time(v: &Json) -> Option<i32> {
+    v.as_str().map_or_else(|| whole(v), names::from_clock)
+}
+
+pub(crate) fn number(v: &Json) -> Option<u32> {
     v.as_u64()?.try_into().ok()
 }
 
-fn real(v: &Json) -> Option<f32> {
+pub(crate) fn real(v: &Json) -> Option<f32> {
     if let Some(bits) = v.as_str().and_then(|s| s.strip_prefix("0x")) {
         return u32::from_str_radix(bits, 16).ok().map(f32::from_bits);
     }
@@ -546,16 +579,63 @@ fn real(v: &Json) -> Option<f32> {
     f.is_finite().then_some(f)
 }
 
-fn who(v: &Json) -> Option<u32> {
+pub(crate) fn who(v: &Json) -> Option<u32> {
     match v {
-        Json::String(s) if s == "player" => Some(PLAYER),
+        // (The first version of this form took it for the player.)
+        Json::String(s) if s == "getaway_car" || s == "player" => Some(CAR),
         Json::Object(m) => number(m.get("number")?),
         _ => number(v),
     }
 }
 
 impl Reader {
-    fn encode(&self, at: String, s: &str) -> Result<Vec<u8>, Error> {
+    /// What a file begins with ([`Writer::head`]): its name and picture.
+    #[allow(clippy::type_complexity)]
+    pub(crate) fn head(
+        d: &mut Doc<'_>,
+        format: &str,
+    ) -> Result<(Reader, Vec<u8>, Option<Vec<u8>>), Error> {
+        if d.get("format").and_then(Json::as_str) != Some(format) {
+            return Err(format!("not of The Sting! (format: {format:?})"));
+        }
+        match d.get("version").and_then(Json::as_i64) {
+            Some(VERSION) => {}
+            n => return Err(format!("version {n:?} of the form, not {VERSION}")),
+        }
+        let code_page = d.int("code_page", 1252)?;
+        let mut r = Reader {
+            code_page: u16::try_from(code_page)
+                .ok()
+                .filter(|p| matches!(p, 1250..=1252))
+                .ok_or("code_page: 1250, 1251 or 1252 wanted")?,
+            unknown: Vec::new(),
+        };
+        let mut title = r.text(d, "title")?;
+        let name = r.text(d, "name")?;
+        let at = d.value("saved_at", None, "a time like 2026-11-29 06:18", |v| {
+            names::from_saved_at(v.as_str()?).map(Some)
+        })?;
+        if title.is_empty() {
+            title = name;
+            if let Some(at) = at {
+                title.push(b'\n');
+                title.extend(at.into_bytes());
+            }
+        }
+        let mut picture = None;
+        if let Some(mut p) = d.map("picture")? {
+            // Its size is the PNG's.
+            p.get("width");
+            p.get("height");
+            let png = p.value("png_base64", "", "a PNG in base64", Json::as_str)?;
+            let png = picture::from_base64(png).and_then(|b| picture::from_png(&b));
+            picture = Some(png.map_err(|e| format!("picture: {e}"))?);
+            p.done(&mut r);
+        }
+        Ok((r, title, picture))
+    }
+
+    pub(crate) fn encode(&self, at: String, s: &str) -> Result<Vec<u8>, Error> {
         charset::encode(s, self.code_page).ok_or_else(|| {
             format!(
                 "{at}: {s:?} has letters that code page {} does not",
@@ -564,13 +644,13 @@ impl Reader {
         })
     }
 
-    fn text(&self, d: &mut Doc<'_>, name: &'static str) -> Result<Vec<u8>, Error> {
+    pub(crate) fn text(&self, d: &mut Doc<'_>, name: &'static str) -> Result<Vec<u8>, Error> {
         let s = d.value(name, "", "a text", Json::as_str)?;
         self.encode(d.at(name), s)
     }
 
     /// The numbers of dialogs, as the game's text.
-    fn numbers(&self, d: &mut Doc<'_>, name: &'static str) -> Result<Vec<u8>, Error> {
+    pub(crate) fn numbers(&self, d: &mut Doc<'_>, name: &'static str) -> Result<Vec<u8>, Error> {
         let s = d.value(name, String::new(), "a list of numbers", |v| match v {
             Json::String(s) => Some(s.clone()),
             _ => {
@@ -581,7 +661,7 @@ impl Reader {
         self.encode(d.at(name), &s)
     }
 
-    fn dialogs(&mut self, d: &mut Doc<'_>) -> Result<Vec<Dialog>, Error> {
+    pub(crate) fn dialogs(&mut self, d: &mut Doc<'_>) -> Result<Vec<Dialog>, Error> {
         let mut out = Vec::new();
         for (at, v) in d.list("dialogs")? {
             let mut d = Doc::new(v, at)?;
@@ -608,14 +688,14 @@ impl Reader {
         Ok(out)
     }
 
-    fn kind(d: &mut Doc<'_>) -> Result<Kind, Error> {
+    pub(crate) fn kind(d: &mut Doc<'_>) -> Result<Kind, Error> {
         let kind = d.value("type", None, "a type of object", |v| {
             Kind::from_name(v.as_str()?).map(Some)
         })?;
         kind.ok_or_else(|| format!("{}: has no type", d.path))
     }
 
-    fn condition(&mut self, d: &mut Doc<'_>, kind: Kind) -> Result<Condition, Error> {
+    pub(crate) fn condition(&mut self, d: &mut Doc<'_>, kind: Kind) -> Result<Condition, Error> {
         Ok(match kind {
             Kind::Item | Kind::Loot | Kind::Car => Condition::Nothing(kind),
             Kind::Tool => Condition::Tool(d.float("condition", 0.0)?),
@@ -652,27 +732,23 @@ impl Reader {
         })
     }
 
-    fn task(d: &mut Doc<'_>) -> Result<Task, Error> {
+    pub(crate) fn task(d: &mut Doc<'_>) -> Result<Task, Error> {
         Ok(Task {
             since: d.clock("since")?,
             current: d.int("current", 0)?,
             default: d.int("default", -1)?,
-            action: d.int("action", -1)?,
+            action: d.value("action", -1, "what was done", from_code)?,
             target: d.who("target")?,
             actor: d.who("actor")?,
             item: (d.int("item", 0)?, d.word("item_model")?),
         })
     }
 
-    fn object(&mut self, v: &Json, at: String) -> Result<Object, Error> {
+    pub(crate) fn object(&mut self, v: &Json, at: String) -> Result<Object, Error> {
         let mut d = Doc::new(v, at)?;
         d.get("name");
         let kind = Self::kind(&mut d)?;
-        let mut flags = 0;
-        for (at, v) in d.list("flags")? {
-            let n = number(v).filter(|n| (1..=32).contains(n));
-            flags |= 1 << (n.ok_or_else(|| wrong(&at, "a flag from 1 to 32", v))? - 1);
-        }
+        let flags = d.bits("flags")?;
         let mut task = Task::default();
         if let Some(mut t) = d.map("task")? {
             task = Self::task(&mut t)?;
@@ -704,7 +780,11 @@ impl Reader {
         Ok(o)
     }
 
-    fn materials(&mut self, d: &mut Doc<'_>, name: &'static str) -> Result<[f32; 4], Error> {
+    pub(crate) fn materials(
+        &mut self,
+        d: &mut Doc<'_>,
+        name: &'static str,
+    ) -> Result<[f32; 4], Error> {
         let mut all = [0.0; 4];
         if let Some(mut d) = d.map(name)? {
             for (f, material) in all.iter_mut().zip(names::MATERIALS) {
@@ -715,7 +795,7 @@ impl Reader {
         Ok(all)
     }
 
-    fn item(&mut self, v: &Json, at: String) -> Result<Item, Error> {
+    pub(crate) fn item(&mut self, v: &Json, at: String) -> Result<Item, Error> {
         let mut d = Doc::new(v, at)?;
         let kind = Self::kind(&mut d)?;
         if !matches!(kind, Kind::Item | Kind::Loot | Kind::Tool) {
@@ -767,7 +847,7 @@ impl Reader {
         Ok(i)
     }
 
-    fn game(&mut self, mut d: Doc<'_>) -> Result<Game, Error> {
+    pub(crate) fn game(&mut self, mut d: Doc<'_>) -> Result<Game, Error> {
         let mut g = Game {
             clock: d.clock("clock")?,
             money: d.int("money", 0)?,
@@ -796,43 +876,7 @@ impl Reader {
 pub fn import(text: &str) -> Result<(Save, Vec<String>), Error> {
     let v: Json = serde_json::from_str(text).map_err(|e| e.to_string())?;
     let mut d = Doc::new(&v, String::new())?;
-    if d.get("format").and_then(Json::as_str) != Some(FORMAT) {
-        return Err(format!("no saved game of The Sting! (format: {FORMAT:?})"));
-    }
-    match d.get("version").and_then(Json::as_i64) {
-        Some(VERSION) => {}
-        n => return Err(format!("version {n:?} of the form, not {VERSION}")),
-    }
-    let code_page = d.int("code_page", 1252)?;
-    let mut r = Reader {
-        code_page: u16::try_from(code_page)
-            .ok()
-            .filter(|p| matches!(p, 1250..=1252))
-            .ok_or("code_page: 1250, 1251 or 1252 wanted")?,
-        unknown: Vec::new(),
-    };
-    let mut title = r.text(&mut d, "title")?;
-    let name = r.text(&mut d, "name")?;
-    let at = d.value("saved_at", None, "a time like 2026-11-29 06:18", |v| {
-        names::from_saved_at(v.as_str()?).map(Some)
-    })?;
-    if title.is_empty() {
-        title = name;
-        if let Some(at) = at {
-            title.push(b'\n');
-            title.extend(at.into_bytes());
-        }
-    }
-    let mut picture = None;
-    if let Some(mut p) = d.map("picture")? {
-        // Its size is the PNG's.
-        p.get("width");
-        p.get("height");
-        let png = p.value("png_base64", "", "a PNG in base64", Json::as_str)?;
-        let png = picture::from_base64(png).and_then(|b| picture::from_png(&b));
-        picture = Some(png.map_err(|e| format!("picture: {e}"))?);
-        p.done(&mut r);
-    }
+    let (mut r, title, picture) = Reader::head(&mut d, FORMAT)?;
     let game = d.map("game")?.ok_or("no player's state (game)")?;
     let game = r.game(game)?;
     let mut camera = Camera::default();

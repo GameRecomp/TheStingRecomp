@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: MIT
 [package]
 name = "thesting-save"
-description = "The Sting!'s saved games: every value named, as JSON and back (the stsave command)"
+description = "The Sting!'s saved games and plans: every value named, as JSON and back (the stsave command)"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

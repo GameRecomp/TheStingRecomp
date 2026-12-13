@@ -8,6 +8,8 @@
 //! an `OBJ ` each of the world's objects that can change, `CAM ` the camera. All five builds
 //! write the same form. How each value was found: docs/RESEARCH.md, "Saved games".
 //!
+//! The plans of burglaries ([`plan`]) are files of the same kind beside it.
+//!
 //! [`Save::from_bytes`] takes nothing it does not know: a file with anything else in it is an
 //! error, never a loss.
 
@@ -15,6 +17,7 @@ pub mod charset;
 pub mod json;
 pub mod names;
 pub mod picture;
+pub mod plan;
 
 /// The versions of the chunks' forms.
 const INFO: u32 = 1;
@@ -24,8 +27,9 @@ const CAMERA: u32 = 1;
 const CONDITION: u32 = 6;
 const OPTIONS: u32 = 9;
 
-/// The player character in a reference to an object (others: their number in the world, 0 none).
-pub const PLAYER: u32 = 12_345_678;
+/// The getaway car in a reference to an object: it is put into the world when it is needed (others:
+/// their number in the world, 0 none).
+pub const CAR: u32 = 12_345_678;
 
 /// The burglaries there are.
 pub const BURGLARIES: usize = 18;
@@ -119,6 +123,7 @@ pub struct Options {
     pub clickable: bool,
     pub process_when_visible: bool,
     pub process_always: bool,
+    /// In units of 100 kg.
     pub weight: f32,
     /// Loot's and tools' price.
     pub value: f32,
@@ -509,6 +514,24 @@ impl<'a> In<'a> {
         Ok(o)
     }
 
+    /// The `INFO` chunk: the name, and the picture if there is one.
+    fn info(&mut self) -> Result<(Vec<u8>, Option<Vec<u8>>), Error> {
+        let mut c = self.chunk(b"INFO", "its name and picture")?;
+        c.is(INFO, "version")?;
+        let title = c.text()?;
+        let picture = if c.data.len() - c.at == 4 {
+            c.is(0, "a picture")?;
+            None
+        } else {
+            if c.bytes(4)? != b"PREV" {
+                return Err("its picture: not marked as one".into());
+            }
+            Some(c.bytes(picture::LEN)?.to_vec())
+        };
+        c.end()?;
+        Ok((title, picture))
+    }
+
     fn game(&mut self) -> Result<Game, Error> {
         self.is(HEAD, "version")?;
         let mut g = Game {
@@ -559,19 +582,7 @@ impl Save {
             what: "the saved game",
         };
         f.chunk(b"GAME", "its begin")?.end()?;
-        let mut c = f.chunk(b"INFO", "its name and picture")?;
-        c.is(INFO, "version")?;
-        let title = c.text()?;
-        let picture = if c.data.len() - c.at == 4 {
-            c.is(0, "a picture")?;
-            None
-        } else {
-            if c.bytes(4)? != b"PREV" {
-                return Err("its picture: not marked as one".into());
-            }
-            Some(c.bytes(picture::LEN)?.to_vec())
-        };
-        c.end()?;
+        let (title, picture) = f.info()?;
         let game = f.chunk(b"HEAD", "the player's state")?.game()?;
         let mut objects = Vec::new();
         while f.data[f.at..].starts_with(b"OBJ ") {
@@ -596,14 +607,6 @@ impl Save {
             objects,
             camera,
         })
-    }
-
-    /// The name, and when it was saved as the game writes it: `(29/11/2026  06:18)`.
-    pub fn title_parts(&self) -> (&[u8], Option<&[u8]>) {
-        match self.title.iter().rposition(|&b| b == b'\n') {
-            Some(i) => (&self.title[..i], Some(&self.title[i + 1..])),
-            None => (&self.title, None),
-        }
     }
 }
 
@@ -641,6 +644,20 @@ impl Out {
         fill(self);
         let n = (self.0.len() - at - 4) as u32;
         self.0[at..at + 4].copy_from_slice(&n.to_be_bytes());
+    }
+
+    fn info(&mut self, title: &[u8], picture: Option<&[u8]>) {
+        self.chunk(b"INFO", |o| {
+            o.word(INFO);
+            o.text(title);
+            match picture {
+                Some(p) => {
+                    o.0.extend_from_slice(b"PREV");
+                    o.0.extend_from_slice(p);
+                }
+                None => o.word(0),
+            }
+        });
     }
 
     fn dialogs(&mut self, all: &[Dialog]) {
@@ -746,17 +763,7 @@ impl Save {
     pub fn to_bytes(&self) -> Vec<u8> {
         let mut f = Out(Vec::with_capacity(0x10_0000));
         f.chunk(b"GAME", |_| {});
-        f.chunk(b"INFO", |o| {
-            o.word(INFO);
-            o.text(&self.title);
-            match &self.picture {
-                Some(p) => {
-                    o.0.extend_from_slice(b"PREV");
-                    o.0.extend_from_slice(p);
-                }
-                None => o.word(0),
-            }
-        });
+        f.info(&self.title, self.picture.as_deref());
         f.chunk(b"HEAD", |o| {
             let g = &self.game;
             o.word(HEAD);
@@ -812,5 +819,58 @@ impl Save {
         });
         f.chunk(b"EOF ", |_| {});
         f.0
+    }
+}
+
+/// The name, and when it was saved as the game writes it: `(29/11/2026  06:18)`.
+pub fn title_parts(title: &[u8]) -> (&[u8], Option<&[u8]>) {
+    match title.iter().rposition(|&b| b == b'\n') {
+        Some(i) => (&title[..i], Some(&title[i + 1..])),
+        None => (title, None),
+    }
+}
+
+/// Either of the two kinds of file, for whoever does not care which.
+#[derive(Debug, Clone, PartialEq)]
+pub enum File {
+    Save(Save),
+    Plan(plan::Plan),
+}
+
+impl File {
+    /// Whether `data` begins as one of the original's files.
+    pub fn is_original(data: &[u8]) -> bool {
+        data.starts_with(b"GAME") || data.starts_with(b"BURG")
+    }
+    /// The original's file.
+    pub fn from_bytes(data: &[u8]) -> Result<File, Error> {
+        if data.starts_with(b"BURG") {
+            plan::Plan::from_bytes(data).map(File::Plan)
+        } else {
+            Save::from_bytes(data).map(File::Save)
+        }
+    }
+    pub fn to_bytes(&self) -> Vec<u8> {
+        match self {
+            File::Save(s) => s.to_bytes(),
+            File::Plan(p) => p.to_bytes(),
+        }
+    }
+    /// As JSON ([`json::export`]).
+    pub fn export(&self, code_page: u16, name: &dyn Fn(u32) -> Option<String>) -> String {
+        match self {
+            File::Save(s) => json::export(s, code_page, name),
+            File::Plan(p) => plan::export(p, code_page, name),
+        }
+    }
+    /// From JSON, and the names in it that mean nothing.
+    pub fn import(text: &str) -> Result<(File, Vec<String>), Error> {
+        // (Which it is says its first value; a file that says nothing is told of as a save.)
+        let quoted = format!("\"{}\"", plan::FORMAT);
+        if text.contains(&quoted) && !text.contains(&format!("\"{}\"", json::FORMAT)) {
+            plan::import(text).map(|(p, unknown)| (File::Plan(p), unknown))
+        } else {
+            json::import(text).map(|(s, unknown)| (File::Save(s), unknown))
+        }
     }
 }

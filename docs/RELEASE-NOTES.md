@@ -37,8 +37,9 @@ On the game's own options pages, in its seven languages:
 - **Information**: the program's version, build and commit, the system, the game's version (no longer in the corner of
   the menu), the picture's size.
 
-**Saved games are JSON** (`Savegame/gameNNN.json`): everything the game keeps, under readable names, the picture as a PNG
-in base64. Saved games of the original (`.gam`) are read as before; saved again, the JSON takes their place.
+**Saved games and plans are JSON** (`Savegame/gameNNN.json`, `CurrentPlans/planNNN.json`): everything the game keeps, under
+readable names, the picture as a PNG in base64; in a plan who does what when, with which tool. Files of the original
+(`.gam`, `.pln`) are read as before; saved again, the JSON takes their place.
 
 Also: a hardware cursor, smoothed and as large as it should be, the window kept as it was left (size, maximized, full
 screen), a click ends a video, and figures have their shadows at their feet, not all over the street.

@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: MIT
-//! The saved games as JSON (`Savegame/gameNNN.json`, the form: `thesting_save::json`). The game
-//! goes on reading, listing and writing its `Savegame\gameNNN.gam`; the file system hands it the
-//! bytes it knows and takes them (`vfs::Keeper`). A saved game in the original's form is read as
-//! ever; saved again, the JSON takes its place.
+//! The saved games and the plans of burglaries as JSON (`Savegame/gameNNN.json`,
+//! `Savegame/CurrentPlans/planNNN.json` and `Savegame/gameNNN_plans/planNNN.json`, the forms:
+//! `thesting_save`). The game goes on reading, listing, copying and writing its `.gam` and `.pln`;
+//! the file system hands it the bytes it knows and takes them (`vfs::Keeper`). A file in the
+//! original's form is read as ever; written again, the JSON takes its place.
 
 use rc_runtime::{host, vfs};
 use std::path::{Path, PathBuf};
-use thesting_save::{charset, json, Save};
+use thesting_save::{charset, File};
 
 struct Saves;
 
@@ -14,18 +15,38 @@ pub fn register() {
     vfs::set_keeper(&Saves);
 }
 
-/// Whether `name` is `game`, digits and `ending`.
-fn is_game(name: &str, ending: &str) -> bool {
+/// The original's ending of what the game keeps in this folder: its saved games, the plans.
+fn ending(folder: &str) -> Option<&'static str> {
+    let folder = folder.to_ascii_lowercase();
+    let mut parts = folder.trim_end_matches('\\').rsplit('\\');
+    let (last, above) = (parts.next()?, parts.next()?);
+    if last == "savegame" {
+        return Some(".gam");
+    }
+    let plans = last == "currentplans" || last.strip_suffix("_plans").is_some_and(is_game);
+    (above == "savegame" && plans).then_some(".pln")
+}
+
+/// `name` without `ending` (whatever its case).
+fn stem<'a>(name: &'a str, ending: &str) -> Option<&'a str> {
+    let at = name.len().checked_sub(ending.len())?;
+    let there = name.get(at..)?.eq_ignore_ascii_case(ending);
+    there.then(|| &name[..at])
+}
+
+fn numbered(name: &str, what: &str) -> bool {
     let name = name.to_ascii_lowercase();
-    let number = name
-        .strip_prefix("game")
-        .and_then(|n| n.strip_suffix(ending));
+    let number = name.strip_prefix(what);
     number.is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
 }
 
-fn in_saves(folder: &str) -> bool {
-    let name = folder.trim_end_matches('\\').rsplit('\\').next();
-    name.is_some_and(|n| n.eq_ignore_ascii_case("Savegame"))
+fn is_game(name: &str) -> bool {
+    numbered(name, "game")
+}
+
+/// Whether the game calls a file of this kind so (without its ending).
+fn is_ours(stem: &str, ending: &str) -> bool {
+    numbered(stem, if ending == ".gam" { "game" } else { "plan" })
 }
 
 /// The JSON's path beside the original's.
@@ -33,14 +54,14 @@ fn json_path(path: &str) -> String {
     format!("{}.json", &path[..path.len() - 4])
 }
 
-/// The saved game in the JSON file `p`, the names in it that mean nothing told in the log.
-fn read_json(p: &Path) -> Result<Save, String> {
+/// What the JSON file `p` holds, the names in it that mean nothing told in the log.
+fn read_json(p: &Path) -> Result<File, String> {
     let text = host::read_to_string(p).ok_or("cannot be read")?;
-    let (save, unknown) = json::import(&text)?;
+    let (file, unknown) = File::import(&text)?;
     for name in unknown {
         rc_runtime::log!("[saves] {}: {name}: no such name, left out", p.display());
     }
-    Ok(save)
+    Ok(file)
 }
 
 /// The code page of the release's texts.
@@ -54,8 +75,10 @@ fn code_page() -> u16 {
 
 impl vfs::Keeper for Saves {
     fn keeps(&self, path: &str) -> bool {
-        path.rsplit_once('\\')
-            .is_some_and(|(folder, name)| in_saves(folder) && is_game(name, ".gam"))
+        let Some((folder, name)) = path.rsplit_once('\\') else {
+            return false;
+        };
+        ending(folder).is_some_and(|e| stem(name, e).is_some_and(|s| is_ours(s, e)))
     }
 
     fn file(&self, path: &str) -> Option<PathBuf> {
@@ -63,11 +86,11 @@ impl vfs::Keeper for Saves {
     }
 
     fn listed(&self, folder: &str, name: &str) -> Option<String> {
-        Some(if in_saves(folder) && is_game(name, ".json") {
-            format!("{}.gam", &name[..name.len() - 5])
-        } else {
-            name.to_string()
-        })
+        let ours = ending(folder).and_then(|e| {
+            let stem = stem(name, ".json").filter(|s| is_ours(s, e))?;
+            Some(format!("{stem}{e}"))
+        });
+        Some(ours.unwrap_or_else(|| name.to_string()))
     }
 
     fn read(&self, path: &str) -> Option<Vec<u8>> {
@@ -133,11 +156,11 @@ fn write(path: &str, data: &[u8]) -> Result<(), String> {
     if host::is_file(&target) && read_json(&target).is_err() {
         host::rename(&target, &target.with_extension("unreadable.json"));
     }
-    let save = match Save::from_bytes(data) {
+    let file = match File::from_bytes(data) {
         // (What comes back must be what the game wrote, to the byte.)
-        Ok(s) if s.to_bytes() == data => s,
+        Ok(f) if f.to_bytes() == data => f,
         other => {
-            // Something in it we do not know: better the original's form than a lost game.
+            // Something in it we do not know: better the original's form than a lost file.
             put(&original, data)?;
             host::remove_file(&target);
             let why = other.err().unwrap_or_else(|| "not the same again".into());
@@ -146,7 +169,7 @@ fn write(path: &str, data: &[u8]) -> Result<(), String> {
     };
     let page = code_page();
     let name = |n: u32| Some(charset::decode(&crate::patches::object_name(n)?, page));
-    let text = json::export(&save, page, &name);
+    let text = file.export(page, &name);
     put(&target, text.as_bytes())?;
     if host::is_file(&original) {
         host::remove_file(&original);
@@ -164,7 +187,7 @@ mod tests {
             "{{\"format\": \"thesting-save\", \"version\": 1, \"name\": \"Börse\",
             \"saved_at\": \"2026-12-13 17:00\", \"game\": {{\"money\": {money}}}}}"
         );
-        json::import(&text).unwrap().0.to_bytes()
+        File::import(&text).unwrap().0.to_bytes()
     }
 
     /// The game writes, lists and reads its file; on the host there is the JSON.
@@ -223,6 +246,19 @@ mod tests {
         );
         assert!(vfs::remove("Savegame\\game002.gam"));
         assert!(!saves.join("game002.json").exists());
+
+        // The plans beside it are of the same kind.
+        let plan = "{\"format\": \"thesting-plan\", \"version\": 1, \"burglary\": \"bank\"}";
+        let plan = File::import(plan).unwrap().0.to_bytes();
+        let current = vfs::absolute("Savegame\\CurrentPlans\\plan000.pln");
+        assert!(Saves.keeps(&current));
+        assert!(!Saves.keeps(&vfs::absolute("Savegame\\plan000.pln")));
+        Saves.write(&current, &plan);
+        assert!(vfs::copy(&current, "Savegame\\game001_plans\\plan000.pln"));
+        let copied = saves.join("game001_plans/plan000.json");
+        assert!(std::fs::read_to_string(copied).unwrap().contains("bank"));
+        let all = vfs::list("Savegame\\game001_plans").unwrap();
+        assert_eq!(all[0].1, "plan000.pln");
 
         // What we do not know stays in the original's form, and that counts.
         let mut strange = game(5);
