@@ -54,12 +54,14 @@ pub fn scene(m: Mem) {
         .filter(|_| list != 0)
         .map(|i| [0, 4, 8, 12].map(|k| m.ld32(list + 16 * i + k) as i32));
     let (rects, covered) = interface(rects, (w as i32, h as i32));
+    let carrying = m.ld32(b.carried) != 0;
     let window = b.windows.iter().any(|&a| m.ld32(a) != 0);
     let playing = rc_hle::amstream::playing();
     let x0 = margin as f32;
     let (w, h) = (w as f32, h as f32);
     gestures::set_scene(Scene {
         size: (w + 2.0 * x0, h),
+        carrying,
         menu: covered > 0 || window || playing,
         // (One over it, the list of saved games, say, does go with Escape.)
         leave: (FIRST_PAGE.swap(false, Ordering::Relaxed) && covered == 1 && !playing)
@@ -77,6 +79,35 @@ pub fn scene(m: Mem) {
             .map(|(x, y, w, h)| [x as f32 + x0, y as f32, w as f32, h as f32])
             .collect(),
     });
+}
+
+/// The object the game lights up under the mouse is drawn (or none is): while two fingers are on
+/// the world everything that can be clicked is lit up, so one sees what there is. The game has a
+/// list of what is on the screen, by which it finds what the mouse is on.
+pub fn light_up(c: &mut Cpu) {
+    if !gestures::several() {
+        return;
+    }
+    let (m, b) = (c.mem(), build());
+    let (list, n) = (m.ld32(b.visible), m.ld32(b.visible + 4).min(4096));
+    let (own, lit) = (m.ld32(b.own), m.ld32(b.hovered));
+    let there = |p: u32| (p != 0).then_some(p);
+    let clickable = |object: u32| {
+        let model = there(m.ld32(object + 0x7c))?;
+        let options = there(m.ld32(model + 0x5c))?;
+        (m.ld32(object + 0x2c) == 2 && m.ld8(options + 0x18) != 0).then_some(object)
+    };
+    let mut all: Vec<u32> = (0..n)
+        .filter(|_| list != 0)
+        .filter_map(|i| there(m.ld32(list + 20 * i + 8)))
+        .filter(|&o| o != own && o != lit)
+        .filter_map(clickable)
+        .collect();
+    all.sort_unstable();
+    all.dedup();
+    for object in all {
+        call_member(c, b.light, object, &[]);
+    }
 }
 
 #[cfg(test)]

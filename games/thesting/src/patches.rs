@@ -211,6 +211,18 @@ struct Build {
     /// the mouse is at; the globals with the mouse's place (x, then y).
     action_menu: u32,
     action_mouse: u32,
+    /// The global with the time it began to open.
+    action_since: u32,
+    /// Where a frame has drawn the object under the mouse once more, lit up, the function that does
+    /// it (`this` in ecx: the object), and the globals with that object and the player's own; with
+    /// the list of what is on the screen (20 bytes each, the object at 8), how many after it; with
+    /// the thing of the inventory the pointer carries.
+    lit: u32,
+    light: u32,
+    hovered: u32,
+    own: u32,
+    visible: u32,
+    carried: u32,
     /// The global with the list of the interface's rectangles (left, top, right, bottom in the
     /// screen's pixels), how many there are after it; the globals that are not 0 while a window is
     /// open.
@@ -253,6 +265,13 @@ const BUILDS: [Build; 5] = [
         sprite: 0x49f010,
         action_menu: 0x482db0,
         action_mouse: 0x578bb8,
+        action_since: 0x579968,
+        lit: 0x47fde7,
+        light: 0x4bd280,
+        hovered: 0x577328,
+        own: 0x579910,
+        visible: 0x5796f8,
+        carried: 0x579290,
         interface: 0x5793b0,
         windows: [0x579a40, 0x576ec8],
         typing: 0x576ece,
@@ -279,6 +298,13 @@ const BUILDS: [Build; 5] = [
         sprite: 0x4a2f20,
         action_menu: 0x4863f0,
         action_mouse: 0x57e370,
+        action_since: 0x57f158,
+        lit: 0x483355,
+        light: 0x4c13b0,
+        hovered: 0x57cad0,
+        own: 0x57f100,
+        visible: 0x57eec8,
+        carried: 0x57ea5c,
         interface: 0x57eb80,
         windows: [0x57f234, 0x57c664],
         typing: 0x57c66b,
@@ -305,6 +331,13 @@ const BUILDS: [Build; 5] = [
         sprite: 0x4a2e80,
         action_menu: 0x486390,
         action_mouse: 0x57e370,
+        action_since: 0x57f158,
+        lit: 0x4832f5,
+        light: 0x4c1310,
+        hovered: 0x57cad0,
+        own: 0x57f100,
+        visible: 0x57eec8,
+        carried: 0x57ea5c,
         interface: 0x57eb80,
         windows: [0x57f234, 0x57c664],
         typing: 0x57c66b,
@@ -331,6 +364,13 @@ const BUILDS: [Build; 5] = [
         sprite: 0x4a2f60,
         action_menu: 0x486480,
         action_mouse: 0x57e220,
+        action_since: 0x57f008,
+        lit: 0x4833e5,
+        light: 0x4c13f0,
+        hovered: 0x57c980,
+        own: 0x57efb0,
+        visible: 0x57ed78,
+        carried: 0x57e90c,
         interface: 0x57ea30,
         windows: [0x57f0e4, 0x57c514],
         typing: 0x57c51b,
@@ -357,6 +397,13 @@ const BUILDS: [Build; 5] = [
         sprite: 0x4a2fb0,
         action_menu: 0x486480,
         action_mouse: 0x57e380,
+        action_since: 0x57f168,
+        lit: 0x4833e5,
+        light: 0x4c1440,
+        hovered: 0x57cae0,
+        own: 0x57f110,
+        visible: 0x57eed8,
+        carried: 0x57ea6c,
         interface: 0x57eb90,
         windows: [0x57f244, 0x57c674],
         typing: 0x57c67b,
@@ -1360,6 +1407,7 @@ pub fn register(exe: &[u8]) {
     hook(w.make_slider, make_slider);
     hook(w.sprite, sprite);
     hook(w.action_menu, action_menu::draw);
+    on_point(w.lit, fingers::light_up);
     rc_hle::ddraw::set_overlay_fn(over_frame);
     fingers::register();
     hook(w.loading, loading);

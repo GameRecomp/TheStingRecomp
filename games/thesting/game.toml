@@ -258,7 +258,7 @@ notes = "V1.0d, linked 2001-03-18. MSVC 6 with MFC 4.2 and MSVCRT as DLLs, base 
 # Our changes (games/thesting/src/patches.rs): the video options' switches and resolutions, the pointer.
 [binary.patch]
 hooks = [0x44e440, 0x430380, 0x430260, 0x49f010, 0x48d920, 0x482db0]  # the options menu's frame (the game's other switches hidden); its boxes and sliders made (the page's lines closer together); the pointer's blit (onto the margins); the loading screen; the action menu
-points = [0x44cae8, 0x44e4dc, 0x44e77b, 0x44ecb2]  # the first switch's text; what was clicked; its box loaded; the page applied
+points = [0x44cae8, 0x44e4dc, 0x44e77b, 0x44ecb2, 0x47fde7]  # the first switch's text; what was clicked; its box loaded; the page applied; what is under the mouse lit up
 
 [[binary]]
 name = "MFC42.DLL"
@@ -313,7 +313,7 @@ notes = "The French CD's V2.0j, linked 2001-08-24, plain: the French variant's e
 # Our changes (games/thesting/src/patches.rs): the video options' switches and resolutions, the pointer.
 [binary.patch]
 hooks = [0x44f820, 0x430ca0, 0x430b80, 0x4a2f20, 0x491480, 0x4863f0]  # the options menu's frame (the game's other switches hidden); its boxes and sliders made (the page's lines closer together); the pointer's blit (onto the margins); the loading screen; the action menu
-points = [0x44ded1, 0x44f8bc, 0x44fba8, 0x4500d0]  # the first switch's text; what was clicked; its box loaded; the page applied
+points = [0x44ded1, 0x44f8bc, 0x44fba8, 0x4500d0, 0x483355]  # the first switch's text; what was clicked; its box loaded; the page applied; what is under the mouse lit up
 
 [[binary]]
 name = "Sting.exe.res"
@@ -354,7 +354,7 @@ notes = "The Hungarian CD's V2.0h, linked 2001-09-11, plain. MSVC 6, MFC 4.2, ba
 # Our changes (games/thesting/src/patches.rs): the video options' switches and resolutions, the pointer.
 [binary.patch]
 hooks = [0x44f7f0, 0x430c70, 0x430b50, 0x4a2e80, 0x491420, 0x486390]  # the options menu's frame (the game's other switches hidden); its boxes and sliders made (the page's lines closer together); the pointer's blit (onto the margins); the loading screen; the action menu
-points = [0x44dea1, 0x44f88c, 0x44fb78, 0x4500a0]  # the first switch's text; what was clicked; its box loaded; the page applied
+points = [0x44dea1, 0x44f88c, 0x44fb78, 0x4500a0, 0x4832f5]  # the first switch's text; what was clicked; its box loaded; the page applied; what is under the mouse lit up
 
 [[binary]]
 name = "ANagyBalhe!.exe"
@@ -395,7 +395,7 @@ notes = "The Polish CD's V2.0f, linked 2001-07-23, plain; copied from the CD's S
 # Our changes (games/thesting/src/patches.rs): the video options' switches and resolutions, the pointer.
 [binary.patch]
 hooks = [0x44f8a0, 0x430d20, 0x430c00, 0x4a2f60, 0x491510, 0x486480]  # the options menu's frame (the game's other switches hidden); its boxes and sliders made (the page's lines closer together); the pointer's blit (onto the margins); the loading screen; the action menu
-points = [0x44df51, 0x44f93c, 0x44fc28, 0x450150]  # the first switch's text; what was clicked; its box loaded; the page applied
+points = [0x44df51, 0x44f93c, 0x44fc28, 0x450150, 0x4833e5]  # the first switch's text; what was clicked; its box loaded; the page applied; what is under the mouse lit up
 
 [[binary]]
 name = "MFC42.DLL"
@@ -448,7 +448,7 @@ notes = "The Russian CD's V2.0k, linked 2001-08-06, plain. MSVC 6, MFC 4.2, base
 # Our changes (games/thesting/src/patches.rs): the video options' switches and resolutions, the pointer.
 [binary.patch]
 hooks = [0x44f8a0, 0x430d20, 0x430c00, 0x4a2fb0, 0x491510, 0x486480]  # the options menu's frame (the game's other switches hidden); its boxes and sliders made (the page's lines closer together); the pointer's blit (onto the margins); the loading screen; the action menu
-points = [0x44df51, 0x44f93c, 0x44fc28, 0x450150]  # the first switch's text; what was clicked; its box loaded; the page applied
+points = [0x44df51, 0x44f93c, 0x44fc28, 0x450150, 0x4833e5]  # the first switch's text; what was clicked; its box loaded; the page applied; what is under the mouse lit up
 
 [binary.discover]
 # A window procedure stored into an object (`mov [edi+0x1d8], 0x5352b0`), which discovery's

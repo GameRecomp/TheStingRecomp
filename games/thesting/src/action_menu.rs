@@ -31,12 +31,18 @@ struct Menu {
     pieces: Vec<Piece>,
     /// Where the game had its middle last.
     middle: Option<(i32, i32)>,
+    /// Where it is for the finger that holds: it stays there, also when the camera moves.
+    placed: Option<(i32, i32)>,
+    /// The finger's menu was made to open faster.
+    hurried: bool,
 }
 
 static MENU: Mutex<Menu> = Mutex::new(Menu {
     drawing: false,
     pieces: Vec::new(),
     middle: None,
+    placed: None,
+    hurried: false,
 });
 
 /// The picture to lay over the frame: its middle on the game's screen, how much larger than the
@@ -56,6 +62,32 @@ static SHOWN: Mutex<Option<Shown>> = Mutex::new(None);
 fn scale(height: u32) -> f32 {
     (height as f32 / 360.0).max(2.0)
 }
+
+/// Where the bar at the bottom begins, as a share of the screen's height.
+const BAR: f32 = 0.86;
+
+/// The middles of the three, from the menu's, and how far from one a finger still means it (the
+/// game's own 20 pixels are a mouse's).
+const MIDDLES: [(i32, i32); 3] = [(-39, 0), (0, -10), (38, 0)];
+const REACH: i32 = 34;
+
+/// A finger's place in the game's small menu, put on the one of the three it means.
+fn meant(seen: (i32, i32), middle: (i32, i32)) -> (i32, i32) {
+    let far = |&(x, y): &(i32, i32)| {
+        let (dx, dy) = (seen.0 - middle.0 - x, seen.1 - middle.1 - y);
+        dx * dx + dy * dy
+    };
+    let nearest = MIDDLES.iter().min_by_key(|m| far(m)).expect("three");
+    if far(nearest) <= REACH * REACH {
+        (middle.0 + nearest.0, middle.1 + nearest.1)
+    } else {
+        seen
+    }
+}
+
+/// The game's menu opens for 550 milliseconds and takes no choice before; for a finger, which has
+/// waited already, it opens so much sooner.
+const SOONER: u32 = 400;
 
 /// How much larger still the menu is for a finger.
 const FINGER: f32 = 1.25;
@@ -78,7 +110,8 @@ fn place(middle: (i32, i32), scale: f32, (w, h): (u32, u32), margin: i32) -> (i3
     let within = |v: i32, lo: i32, hi: i32| v.min(hi).max(lo);
     (
         within(middle.0, hw - margin, w as i32 + margin - hw),
-        within(middle.1, hh, h as i32 - hh),
+        // Above the bar: the game takes no click there.
+        within(middle.1, hh, (h as f32 * BAR) as i32 - hh),
     )
 }
 
@@ -108,22 +141,26 @@ pub fn draw(c: &mut Cpu) {
     // A finger covers what it holds: the menu goes above it, and is larger.
     let finger = rc_platform::gestures::held().map(|(_, y)| y as i32);
     let scale = scale(size.1) * if finger.is_some() { FINGER } else { 1.0 };
-    let middle = {
+    let (middle, stays) = {
         let mut menu = MENU.lock().expect("action menu");
         menu.drawing = true;
         menu.pieces.clear();
-        menu.middle
+        if finger.is_none() {
+            (menu.placed, menu.hurried) = (None, false);
+        }
+        (menu.middle, menu.placed)
+    };
+    let placed = |middle| {
+        stays.unwrap_or_else(|| place(above(middle, finger, scale, size.1), scale, size, margin))
     };
     // (It opens with one picture, the mouse matters after that: its place is known by then.)
     let at = b.action_mouse;
     let mouse = (m.ld32(at) as i32, m.ld32(at + 4) as i32);
     if let Some(middle) = middle {
-        let seen = mouse_for(
-            mouse,
-            middle,
-            place(above(middle, finger, scale, size.1), scale, size, margin),
-            scale,
-        );
+        let mut seen = mouse_for(mouse, middle, placed(middle), scale);
+        if finger.is_some() {
+            seen = meant(seen, middle);
+        }
         m.st32(at, seen.0 as u32);
         m.st32(at + 4, seen.1 as u32);
     }
@@ -133,18 +170,30 @@ pub fn draw(c: &mut Cpu) {
 
     let mut menu = MENU.lock().expect("action menu");
     menu.drawing = false;
+    // (One picture while it opens, three once it is open.)
+    let opens = menu.pieces.len() == 1;
+    rc_platform::gestures::set_busy(opens);
     if menu.pieces.is_empty() {
         menu.middle = None;
         return;
     }
+    if opens && finger.is_some() && !menu.hurried {
+        menu.hurried = true;
+        let since = m.ld32(b.action_since);
+        m.st32(b.action_since, since.wrapping_sub(SOONER));
+    }
     let Some(middle) = menu.middle else {
         return;
     };
+    let at = placed(middle);
+    if finger.is_some() {
+        menu.placed = Some(at);
+    }
     let pixels = compose(m, &menu.pieces);
     let mut key = DefaultHasher::new();
     pixels.hash(&mut key);
     *SHOWN.lock().expect("action menu") = Some(Shown {
-        middle: place(above(middle, finger, scale, size.1), scale, size, margin),
+        middle: at,
         scale,
         key: key.finish(),
         pixels: Arc::new(pixels),
@@ -308,8 +357,18 @@ mod tests {
     fn it_is_large_and_stays_on_the_screen() {
         assert_eq!((scale(480), scale(720), scale(1080)), (2.0, 2.0, 3.0));
         assert_eq!(place((60, 30), 2.0, (640, 480), 0), (122, 60));
-        assert_eq!(place((60, 450), 2.0, (640, 480), 106), (60, 420));
+        assert_eq!(place((60, 450), 2.0, (640, 480), 106), (60, 352));
         assert_eq!(place((580, 240), 2.0, (640, 480), 0), (518, 240));
+    }
+
+    #[test]
+    fn a_finger_means_the_nearest_one() {
+        let c = (300, 200);
+        assert_eq!(meant((262, 180), c), (261, 200));
+        assert_eq!(meant((310, 165), c), (300, 190));
+        assert_eq!(meant((360, 190), c), (338, 200));
+        // Where it lay when the menu came up it means none.
+        assert_eq!(meant((300, 238), c), (300, 238));
     }
 
     #[test]

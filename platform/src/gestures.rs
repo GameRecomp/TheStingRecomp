@@ -34,6 +34,8 @@ pub struct Scene {
     pub leave: Option<(f32, f32)>,
     /// Pages of text: drawn up and down they scroll, a tap is a click.
     pub pages: Vec<Rect>,
+    /// The pointer carries something: it stays where the finger left it.
+    pub carrying: bool,
 }
 
 /// The keys of [`back`].
@@ -53,6 +55,13 @@ const TOGETHER_MS: u64 = 90;
 const FRAMES: u8 = 2;
 /// How far a finger may go and still lie still, as a share of the screen's height.
 const STILL: f32 = 0.03;
+/// Two fingers are told apart sooner: a slow pinch is none that lies still.
+const PINCH: f32 = 0.01;
+const APART: f32 = 0.02;
+/// So many frames at most the button stays down for what the game still has to do ([`set_busy`]).
+const BUSY: u8 = 60;
+/// Where the pointer is while no finger touches: on nothing.
+const AWAY: i32 = -4000;
 /// The mouse's movement for a finger drawn across the screen's height: about half a turn.
 const TURN: f32 = 400.0;
 /// One notch of the wheel (120) makes the world larger by this factor.
@@ -94,6 +103,12 @@ enum State {
 enum Out {
     Input(Input),
     Frames(u8),
+    /// Waits while the game is busy, so many frames at most.
+    Ready(u8),
+    /// The finger that held is off.
+    Unheld,
+    /// The pointer away, unless it carries something or a finger is there again.
+    Away,
 }
 
 struct Gestures {
@@ -105,6 +120,10 @@ struct Gestures {
     rest: (f32, f32, f32),
     /// Where the finger holds (for a game that shows something there: beside the finger).
     held: Option<Point>,
+    /// The game shows something that is not ready for the button to go up.
+    busy: bool,
+    /// When the last finger came or went, or one of two moved.
+    now: u64,
 }
 
 fn within(r: &Rect, p: Point) -> bool {
@@ -136,12 +155,15 @@ impl Gestures {
                 keys: Vec::new(),
                 leave: None,
                 pages: Vec::new(),
+                carrying: false,
             },
             fingers: Vec::new(),
             state: State::Idle,
             out: VecDeque::new(),
             rest: (0.0, 0.0, 0.0),
             held: None,
+            busy: false,
+            now: 0,
         }
     }
 
@@ -165,6 +187,11 @@ impl Gestures {
         self.wait();
         self.button(0, true);
         self.wait();
+    }
+    /// Nothing is under the pointer any more, once the game has seen the button.
+    fn away(&mut self) {
+        self.wait();
+        self.out.push_back(Out::Away);
     }
     fn key(&mut self, (scan, vk): Key) {
         for down in [true, false] {
@@ -206,16 +233,29 @@ impl Gestures {
     /// What the gesture holds is let go.
     fn finish(&mut self) {
         match std::mem::replace(&mut self.state, State::Idle) {
-            State::Mouse => self.button(0, false),
+            State::Mouse => {
+                if let Some(at) = self.held {
+                    // What was chosen counts once the game has drawn it, and the button goes up
+                    // where it went down: on the world, whatever lies under the finger now.
+                    self.wait();
+                    self.out.push_back(Out::Ready(BUSY));
+                    self.wait();
+                    self.cursor(at);
+                }
+                self.button(0, false);
+                self.out.push_back(Out::Unheld);
+                self.away();
+            }
             State::Turn(_) => self.button(1, false),
             State::Look(_) => self.button(2, false),
+            State::Page(_, true) => self.away(),
             _ => {}
         }
-        self.held = None;
         self.rest = (0.0, 0.0, 0.0);
     }
 
     fn down(&mut self, id: u64, p: Point, now: u64) {
+        self.now = now;
         // One of a lost gesture (a system's took it) does not stay.
         self.fingers.retain(|f| f.id != id);
         self.fingers.push(Finger {
@@ -245,6 +285,9 @@ impl Gestures {
             (2, State::One(_) | State::Soon(_) | State::Turn(_)) => {
                 self.finish();
                 if let Some((d, m)) = self.two() {
+                    for f in &mut self.fingers {
+                        f.start = f.at;
+                    }
                     self.state = State::Two(d, m, now);
                 }
             }
@@ -256,7 +299,7 @@ impl Gestures {
         }
     }
 
-    fn moved(&mut self, id: u64, p: Point) {
+    fn moved(&mut self, id: u64, p: Point, now: u64) {
         let Some(i) = self.fingers.iter().position(|f| f.id == id) else {
             return;
         };
@@ -297,12 +340,21 @@ impl Gestures {
                 let Some((now_d, now_m)) = self.two() else {
                     return;
                 };
-                if (now_d - d).abs() > still {
+                let h = self.scene.size.1;
+                let (apart, along) = ((now_d - d).abs(), distance(m, now_m));
+                // The two come one after the other: of a drag side by side the first one alone
+                // looks like a pinch. So both have to have moved, or one far.
+                let moved = |f: &Finger| distance(f.start, f.at) > h * PINCH / 4.0;
+                let both = self.fingers.iter().all(moved);
+                if apart > still || both && apart > h * PINCH && apart > along {
                     self.zoom(d, now_d);
                     self.state = State::Zoom(now_d);
-                } else if distance(m, now_m) > still && !self.scene.menu {
+                } else if along > h * APART && along >= apart && !self.scene.menu {
                     self.button(1, true);
                     self.state = State::Turn(now_m);
+                } else if apart > h * PINCH / 4.0 {
+                    // On its way to a pinch, however slow: not still.
+                    self.state = State::Two(d, m, now);
                 }
             }
             State::Zoom(d) => {
@@ -326,7 +378,7 @@ impl Gestures {
             return;
         };
         if !cancelled && self.fingers[i].at != p {
-            self.moved(id, p);
+            self.moved(id, p, self.now);
         }
         let finger = self.fingers.remove(i);
         match self.state {
@@ -388,18 +440,27 @@ impl Gestures {
     fn due(&mut self, frame: bool) -> Vec<Input> {
         let mut now = Vec::new();
         if frame {
-            if let Some(Out::Frames(n)) = self.out.front_mut() {
+            if let Some(Out::Frames(n) | Out::Ready(n)) = self.out.front_mut() {
                 *n -= 1;
                 if *n == 0 {
                     self.out.pop_front();
                 }
             }
         }
-        while let Some(Out::Input(i)) = self.out.front() {
-            now.push(*i);
+        loop {
+            match self.out.front() {
+                Some(Out::Input(i)) => now.push(*i),
+                Some(Out::Ready(_)) if !self.busy => {}
+                Some(Out::Unheld) => self.held = None,
+                Some(Out::Away) => {
+                    if self.fingers.is_empty() && !self.scene.carrying {
+                        now.push(Input::Cursor { x: AWAY, y: AWAY });
+                    }
+                }
+                _ => return now,
+            }
             self.out.pop_front();
         }
-        now
     }
 }
 
@@ -427,6 +488,17 @@ pub fn held() -> Option<(f32, f32)> {
     GESTURES.lock().expect("gestures").held
 }
 
+/// Whether the game shows something the finger's button has to wait for (a menu that opens).
+pub fn set_busy(busy: bool) {
+    GESTURES.lock().expect("gestures").busy = busy;
+}
+
+/// Whether two fingers or more are on the world.
+pub fn several() -> bool {
+    let g = GESTURES.lock().expect("gestures");
+    g.fingers.len() >= 2 && !g.scene.menu && !matches!(g.state, State::Mouse)
+}
+
 /// Does `f`, then hands on what is due.
 fn with(frame: bool, f: impl FnOnce(&mut Gestures)) {
     let due = {
@@ -443,7 +515,7 @@ pub(crate) fn finger(id: u64, phase: Phase, x: f32, y: f32) {
     let now = crate::now_ms();
     with(false, |g| match phase {
         Phase::Start => g.down(id, (x, y), now),
-        Phase::Move => g.moved(id, (x, y)),
+        Phase::Move => g.moved(id, (x, y), now),
         Phase::End => g.up(id, (x, y), false, keys),
         Phase::Cancel => g.up(id, (x, y), true, keys),
     });
@@ -509,7 +581,7 @@ mod tests {
             self.note(false);
         }
         fn to(&mut self, id: u64, x: f32, y: f32) {
-            self.0.moved(id, (x, y));
+            self.0.moved(id, (x, y), 0);
             self.note(false);
         }
         fn up(&mut self, id: u64, x: f32, y: f32) {
@@ -535,7 +607,7 @@ mod tests {
         h.to(1, 104.0, 203.0);
         h.up(1, 104.0, 203.0);
         assert_eq!(h.1, ["at 100,200"], "the game sees the pointer there first");
-        assert_eq!(h.all(), "at 100,200 +0 -0");
+        assert_eq!(h.all(), "at 100,200 +0 -0 at -4000,-4000");
     }
 
     #[test]
@@ -547,9 +619,22 @@ mod tests {
         h.frames(5, 1500);
         assert_eq!(h.0.held, Some((100.0, 200.0)));
         h.to(1, 140.0, 170.0);
+        // Lifted while the menu still opens: the button waits for it.
+        h.0.busy = true;
         h.up(1, 140.0, 170.0);
+        h.frames(20, 0);
+        assert!(h.0.held.is_some() && h.1.last().unwrap() == "at 140,170");
+        h.0.busy = false;
+        h.frames(1, 0);
+        assert_eq!(
+            h.1.last().unwrap(),
+            "at 140,170",
+            "a frame with the menu open first"
+        );
+        let all = h.all();
         assert_eq!(h.0.held, None);
-        assert_eq!(h.all(), "at 100,200 +0 at 140,170 -0");
+        let want = "at 100,200 +0 at 140,170 at 100,200 -0 at -4000,-4000";
+        assert_eq!(all, want);
     }
 
     #[test]
@@ -589,6 +674,16 @@ mod tests {
         assert!(all.starts_with("+1 by ") && all.ends_with(" -1"), "{all}");
         assert!(!all.contains("wheel"), "{all}");
 
+        // Both a little, and slowly: a pinch too.
+        let mut h = Hand::new(false);
+        h.down(1, 200.0, 200.0, 0);
+        h.down(2, 300.0, 200.0, 50);
+        for x in 1..=3 {
+            h.to(1, 200.0 - x as f32, 200.0);
+            h.to(2, 300.0 + x as f32, 200.0);
+        }
+        assert!(h.all().starts_with("wheel "));
+
         let mut h = Hand::new(false);
         h.down(1, 100.0, 200.0, 0);
         h.down(2, 200.0, 200.0, 50);
@@ -605,6 +700,33 @@ mod tests {
             h.up(1, 100.0, 200.0);
             assert_eq!(h.all(), key);
         }
+    }
+
+    #[test]
+    fn a_slow_pinch_zooms() {
+        let mut h = Hand::new(false);
+        h.down(1, 100.0, 200.0, 0);
+        h.down(2, 200.0, 200.0, 10);
+        // A pixel and a half each 400 ms: no step of it is much, and it lies still for no while.
+        for i in 1..=20u64 {
+            let now = 10 + 400 * i;
+            h.0.moved(2, (200.0 + 1.5 * i as f32, 200.0), now);
+            h.0.pass(now + 399);
+            h.note(true);
+        }
+        let all = h.all();
+        assert!(all.starts_with("wheel ") && !all.contains('+'), "{all}");
+        let sum: i32 = h.1.iter().map(|s| s[6..].parse::<i32>().unwrap()).sum();
+        assert_eq!(sum, 409, "as much as the same pinch at once");
+    }
+
+    #[test]
+    fn what_the_pointer_carries_stays() {
+        let mut h = Hand::new(false);
+        h.0.scene.carrying = true;
+        h.down(1, 100.0, 200.0, 0);
+        h.up(1, 100.0, 200.0);
+        assert_eq!(h.all(), "at 100,200 +0 -0");
     }
 
     #[test]
@@ -626,7 +748,11 @@ mod tests {
             h.to(1, x + 9.0, 228.0);
             h.up(1, x + 9.0, 228.0);
             let (x, y) = (x as i32, y as i32);
-            let want = format!("at {x},{y} +0 at {},300 at {},228 -0", x + 5, x + 9);
+            let want = format!(
+                "at {x},{y} +0 at {},300 at {},228 -0 at -4000,-4000",
+                x + 5,
+                x + 9
+            );
             assert_eq!(h.all(), want);
         }
     }
@@ -646,11 +772,11 @@ mod tests {
         h.down(1, 450.0, 200.0, 0);
         h.to(1, 450.0, 152.0);
         h.up(1, 450.0, 152.0);
-        assert_eq!(h.all(), "at 450,200 wheel -120");
+        assert_eq!(h.all(), "at 450,200 wheel -120 at -4000,-4000");
         let mut h = Hand::new(false);
         h.down(1, 450.0, 200.0, 0);
         h.up(1, 450.0, 201.0);
-        assert_eq!(h.all(), "at 450,200 +0 -0");
+        assert_eq!(h.all(), "at 450,200 +0 -0 at -4000,-4000");
     }
 
     #[test]
@@ -663,6 +789,7 @@ mod tests {
         h.down(1, 100.0, 200.0, 0);
         h.frames(1, 90);
         h.0.up(1, (100.0, 200.0), true, Some(KEYS));
-        assert_eq!(h.all(), "at 100,200 +0 -0", "nothing stays held");
+        let want = "at 100,200 +0 -0 at -4000,-4000";
+        assert_eq!(h.all(), want, "nothing stays held");
     }
 }

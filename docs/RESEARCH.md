@@ -139,7 +139,12 @@ German `Clou2.exe` V1.0d (the plain 2.x builds alike):
 - **The action menu** (German: `0x482db0`): 122 × 60 pixels in every resolution, at the object, at least 60 and 30 pixels
   from the screen's edges. Eleven pictures while it opens, 50 ms each, then three pieces of one of twenty side by side (45,
   32 and 45 columns), the one chosen moving. An action is chosen while the mouse is within 20 pixels of its middle: 22,30
-  talk, 61,20 use, 99,30 look. The same in all five builds.
+  talk, 61,20 use, 99,30 look. The same in all five builds. The
+  button let go sends the action drawn as chosen last; with none (it still opens, the mouse is beside all three) the
+  player only walks there, and over the interface's rectangles nothing happens.
+- **What is on the screen**: a list (German: `[0x5796f8]`, how many at `0x5796fc`, 20 bytes each, the object at 8) by which
+  the object under the mouse is found (`0x577328`), if its properties say it can be clicked. `0x4bd280` draws an object
+  lit up, once a frame for that one. `0x579290` is the thing of the inventory the pointer carries.
 - **Saves**: `Savegame\gameNNN.gam` with a folder `gameNNN_plans\`, and `data\~TempGame.tmp`, in the install's
   folder; the runtime puts them into the user directory, the first as JSON ("Saved games" below).
 - A screenshot key writes `c:\snapshot%05d.bmp` (to map into the user directory).
