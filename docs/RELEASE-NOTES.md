@@ -41,7 +41,7 @@ On the game's own options pages, in its seven languages:
 in base64. Saved games of the original (`.gam`) are read as before; saved again, the JSON takes their place.
 
 Also: a hardware cursor, smoothed and as large as it should be, the window kept as it was left (size, maximized, full
-screen), and a click ends a video.
+screen), a click ends a video, and figures have their shadows at their feet, not all over the street.
 
 ### Known issues
 

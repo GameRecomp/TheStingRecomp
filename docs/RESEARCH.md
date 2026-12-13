@@ -163,6 +163,10 @@ German `Clou2.exe` V1.0d (the plain 2.x builds alike):
   baked light: much of the room's darkness), `MipMap`, `HighResTextures`, `PlayIntro`.
 - **Resolutions**: the video page offers every 16-bit display mode DirectDraw enumerates, by its size, and the
   interface grows with the mode (all of it but the pointer); the mode kept is set at the start.
+- **Figures' shadows**: a 16×16 picture with a white edge (`Shadow`), multiplied onto the pieces of ground around a figure
+  with the second texture coordinates, worked out for each and clamped by `D3DTSS_ADDRESS` (V1.0d: 0x4da390, 0x4da810).
+  The static shadows are light maps made beforehand for 0, 6 and 12 o'clock. Vertex buffers are made only for a device
+  with `HWTRANSFORMANDLIGHT`, up to 200,000 vertices (0x490cc0); see ORIGINAL-BUGS, 14.
 - **The camera**: the right button held turns it, the middle one held looks through the hero's eyes, the wheel moves it
   nearer and farther. The buttons and the wheel are window messages (`WM_MBUTTONDOWN`, `WM_MOUSEWHEEL`, ...), the
   turning DirectInput's movements.

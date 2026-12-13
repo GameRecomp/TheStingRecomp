@@ -18,6 +18,7 @@ use rc_runtime::imports::ret_stdcall;
 use rc_runtime::mem::Mem;
 use rc_runtime::vm;
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 const D3DERR_INVALIDCALL: u32 = 0x8876_086c;
@@ -1549,17 +1550,31 @@ fn ok3(c: &mut Cpu) {
 
 // --- IDirect3D7 ----------------------------------------------------------------------------
 
-/// D3DDEVICEDESC7 (236 bytes) of a hardware T&L device.
+/// Whether the graphics card is one that transforms and lights itself (`set_transform_light`).
+static TRANSFORM_LIGHT: AtomicBool = AtomicBool::new(true);
+
+/// A game that does worse with a card that transforms and lights (a T&L device) is told of one that
+/// does not: there is no difference here, vertices are transformed on the CPU all the same. Called
+/// before the game runs.
+pub fn set_transform_light(on: bool) {
+    TRANSFORM_LIGHT.store(on, Ordering::Relaxed);
+}
+
+/// D3DDEVICEDESC7 (236 bytes) of a hardware device.
 fn put_device_desc(m: Mem, p: u32, guid: &[u8; 16]) {
     for i in (0..236).step_by(4) {
         m.st32(p + i, 0);
     }
     // FLOATTLVERTEX, EXECUTESYSTEMMEMORY, TLVERTEXSYSTEMMEMORY, TEXTUREVIDEOMEMORY,
     // DRAWPRIMTLVERTEX, CANRENDERAFTERFLIP, TEXTURENONLOCALVIDMEM, DRAWPRIMITIVES2,
-    // DRAWPRIMITIVES2EX, HWTRANSFORMANDLIGHT, HWRASTERIZATION
+    // DRAWPRIMITIVES2EX, HWRASTERIZATION; HWTRANSFORMANDLIGHT
+    let tnl = match TRANSFORM_LIGHT.load(Ordering::Relaxed) {
+        true => 0x1_0000,
+        false => 0,
+    };
     m.st32(
         p,
-        0x1 | 0x10 | 0x40 | 0x200 | 0x400 | 0x800 | 0x1000 | 0x2000 | 0x8000 | 0x1_0000 | 0x8_0000,
+        0x1 | 0x10 | 0x40 | 0x200 | 0x400 | 0x800 | 0x1000 | 0x2000 | 0x8000 | 0x8_0000 | tnl,
     );
     for prim in [p + 4, p + 60] {
         m.st32(prim, 56);
@@ -1625,7 +1640,11 @@ fn d3d_EnumDevices(c: &mut Cpu) {
             IID_TNLHAL,
         ),
     ];
+    let tnl = TRANSFORM_LIGHT.load(Ordering::Relaxed);
     for (d, n, gd) in devices {
+        if gd == IID_TNLHAL && !tnl {
+            continue;
+        }
         m.write(desc, &d[..d.len().min(63)]);
         m.st8(desc + 63, 0);
         m.write(name, n);
@@ -1856,7 +1875,11 @@ fn read_indices(m: Mem, a: u32, n: u32) -> Vec<u16> {
 // --- IDirect3DDevice7 ----------------------------------------------------------------------
 
 fn dev_GetCaps(c: &mut Cpu) {
-    put_device_desc(c.mem(), c.arg(1), &IID_TNLHAL);
+    let device = match TRANSFORM_LIGHT.load(Ordering::Relaxed) {
+        true => &IID_TNLHAL,
+        false => &IID_HAL,
+    };
+    put_device_desc(c.mem(), c.arg(1), device);
     ret_stdcall(c, S_OK, 2);
 }
 

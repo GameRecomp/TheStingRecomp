@@ -25,6 +25,7 @@ were found.
 | 11 | Everywhere | Switching to another program can hang the game | **Yes**, the readme warns of it | not seen: the game is never told |
 | 12 | Start program | Twice its size with Windows' large fonts | **Yes**, the readme says so | the start program is not used |
 | 13 | Loading | Found here: never ends where drawing a picture takes over a tenth of a second | **Yes**, reproduced (a desktop slowed down) | **fixed** |
+| 14 | City | Found here: the street gets darker and lighter while one stands still, figures have no shadow at their feet | **Yes**, on graphics cards with hardware transform and lighting only; from the code, and seen | **fixed** |
 
 ## Found here
 
@@ -34,6 +35,13 @@ take longer than a tenth of a second, the next tenth has begun when they are don
 step, and after each of the thousands that follow. With software rendering it had not finished after 15,000 pictures and 20
 minutes; with 80 ms a picture a desktop had not after 400 pictures, where it needs 25. Computers of 2001 drew the
 screen fast enough. Now at least four times as long as the drawing took is left for loading (`patches::loading`).
+
+**14. Shadows all over the street.** A figure's shadow is a small round picture laid over the pieces of ground around it.
+For each piece the game works out where on it the shadow lies, writes that into its own copy of the piece, draws, and
+puts the old values back. On a card with hardware transform and lighting (new in 2000) the largest pieces are also kept in
+vertex buffers, and then it draws from those, where the old values still are: each piece gets a whole shadow of its own
+size, wherever the figure stands, and another for each further figure. Someone walking past out of sight made the street
+jump darker and back. The game is told of a card without it now (`d3d::set_transform_light`), which costs nothing here.
 
 ## Sources
 
