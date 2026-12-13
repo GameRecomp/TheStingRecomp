@@ -634,7 +634,7 @@ fn enlarge(
         let frame = rc_platform::frame_number();
         let mut cache = ENLARGED.lock().expect("enlarged");
         let kept = cache.get_or_insert_with(|| crate::kept::Kept::new(TEXTURE_MEMORY));
-        for done in crate::enlarging::take_done() {
+        for done in crate::enlarging::take_done(frame) {
             let d = Decoded {
                 w: done.w,
                 h: done.h,
@@ -1460,7 +1460,11 @@ pub fn gpu_draw(
                 // page may hold other pictures too (the pointer's glow shares one with a font),
                 // which showed the letters under them.
                 let tied = (fonts && !adds).then(|| crate::glyphs::tied(tex)).flatten();
-                let smooth = rc_platform::render::smooth_textures();
+                // Not what is laid over with coordinates of its own (the second set): light maps and
+                // shadows, soft already, on which the scaler finds edges that are none and
+                // leaves stripes. They are most of a city's textures, too.
+                let laid_over = tss(st, s, TSS_TEXCOORDINDEX) & 1 == 1;
+                let smooth = rc_platform::render::smooth_textures() && !laid_over;
                 let (d, variant) = enlarge(m, (obj, version), &info, key, smooth, tied)
                     .unwrap_or_else(|| (decoded(m, obj, version, &info, key), 0));
                 if s == 0 && variant != 0 {
@@ -1477,7 +1481,11 @@ pub fn gpu_draw(
                         .iter()
                         .any(|t| texel_for_pixel(t, info.width as f32, info.height as f32));
                 *slot = Some(gpu::Texture {
-                    key: (obj, version, u32::from(key.is_some()) | variant),
+                    // Of one colour (hundreds of a city's light maps) one for all.
+                    key: match d.texels[..] {
+                        [colour] => (u32::MAX, u32::from_le_bytes(colour), 0),
+                        _ => (obj, version, u32::from(key.is_some()) | variant),
+                    },
                     width: d.w,
                     height: d.h,
                     rgba: d.texels.clone(),

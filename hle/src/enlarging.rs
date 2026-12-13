@@ -45,6 +45,11 @@ pub(crate) fn frame_started() {
     *FRAME_START.lock().expect("frame start") = Some(rc_runtime::host::Stamp::now());
 }
 
+/// What is handed over in a frame at most, textures and bytes (one texture however large): each
+/// goes to the GPU when it is first drawn, and the frame waits for that. A turn of the camera has
+/// hundreds made at once, which held a frame for a fifth of a second.
+const HANDED: (usize, usize) = (8, 8 << 20);
+
 /// At most this many worker threads.
 const MAX_WORKERS: usize = 4;
 
@@ -256,9 +261,11 @@ impl Job {
 #[derive(Default)]
 struct Queue {
     waiting: VecDeque<(Key, Job)>,
-    /// Waiting or being worked on.
+    /// Waiting, being worked on or done and not handed over yet.
     pending: HashSet<Key>,
     done: Vec<Done>,
+    /// The frame something was last handed over in, and how much (textures, bytes).
+    handed: (u64, usize, usize),
     workers: usize,
     /// Worker threads could not be started: `pump` does the work.
     no_threads: bool,
@@ -279,9 +286,35 @@ pub(crate) fn pending(key: &Key) -> bool {
     with(|q| q.pending.contains(key))
 }
 
-/// The enlarged textures made since the last call.
-pub(crate) fn take_done() -> Vec<Done> {
-    with(|q| std::mem::take(&mut q.done))
+/// Enlarged textures made, as many as `frame` still takes (`HANDED`), the largest first: they are
+/// the most of the picture. With the virtual clock all of them.
+pub(crate) fn take_done(frame: u64) -> Vec<Done> {
+    let all = rc_runtime::clock::is_virtual();
+    with(|q| q.hand_over(frame, all))
+}
+
+impl Queue {
+    fn hand_over(&mut self, frame: u64, all: bool) -> Vec<Done> {
+        if self.handed.0 != frame {
+            self.handed = (frame, 0, 0);
+        }
+        let mut out = Vec::new();
+        while !self.done.is_empty() && (all || self.handed.1 < HANDED.0) {
+            let size = |d: &Done| d.texels.len() * std::mem::size_of::<Px>();
+            let largest = (0..self.done.len()).max_by_key(|&i| size(&self.done[i]));
+            let i = largest.expect("not empty");
+            let bytes = size(&self.done[i]);
+            if !all && self.handed.1 > 0 && self.handed.2 + bytes > HANDED.1 {
+                break;
+            }
+            let d = self.done.swap_remove(i);
+            self.pending.remove(&d.key);
+            self.handed.1 += 1;
+            self.handed.2 += bytes;
+            out.push(d);
+        }
+        out
+    }
 }
 
 /// Have `job` make `key`; a waiting job for an older version of the same texture is dropped.
@@ -341,10 +374,7 @@ fn worker() {
             }
         };
         let texels = job.run(&mut || true).expect("a job run to its end");
-        with(|q| {
-            q.pending.remove(&key);
-            q.done.push(job.done(key, texels));
-        });
+        with(|q| q.done.push(job.done(key, texels)));
     }
 }
 
@@ -360,10 +390,7 @@ pub(crate) fn pump() {
     let mut more = || start.elapsed_ns() < budget;
     while let Some((key, mut job)) = with(|q| q.waiting.pop_front()) {
         match job.run(&mut more) {
-            Some(texels) => with(|q| {
-                q.pending.remove(&key);
-                q.done.push(job.done(key, texels));
-            }),
+            Some(texels) => with(|q| q.done.push(job.done(key, texels))),
             None => {
                 // Out of time: first again next frame, unless a newer version came meanwhile.
                 with(|q| {
@@ -405,6 +432,34 @@ mod tests {
         };
         assert!(steps > 3);
         assert_eq!(out, whole);
+    }
+
+    #[test]
+    fn a_frame_gets_a_few_the_largest_first() {
+        let done = |n: u32, side: usize| Done {
+            key: (n, 1, false, 0),
+            w: side as u32,
+            h: side as u32,
+            keyed: false,
+            texels: vec![[0; 4]; side * side],
+        };
+        let mut q = Queue::default();
+        for n in 0..20 {
+            q.pending.insert((n, 1, false, 0));
+            q.done.push(done(n, 16));
+        }
+        // Larger than a frame takes: handed over all the same, on its own.
+        q.pending.insert((99, 1, false, 0));
+        q.done.push(done(99, 2048));
+        let keys = |d: Vec<Done>| d.iter().map(|d| d.key.0).collect::<Vec<_>>();
+        assert_eq!(keys(q.hand_over(7, false)), [99]);
+        assert!(q.hand_over(7, false).is_empty());
+        assert_eq!(q.hand_over(8, false).len(), HANDED.0);
+        assert!(q.hand_over(8, false).is_empty());
+        // What waits is not made again.
+        assert_eq!(q.pending.len(), 20 - HANDED.0);
+        assert_eq!(q.hand_over(8, true).len(), 20 - HANDED.0);
+        assert!(q.pending.is_empty());
     }
 
     #[test]

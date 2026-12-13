@@ -294,8 +294,8 @@ fn compare_fn(f: u32) -> wgpu::CompareFunction {
 
 /// A texture bind group's textures (none: white) and their samplers (bilinear, clamp u, v).
 type BindKey = [(Option<(u32, u32, u32)>, SamplerKey); 2];
-/// `Texture::key`, and with mipmaps or not.
-type TextureKey = ((u32, u32, u32), bool);
+/// `Texture::key`, and how many mipmaps it has.
+type TextureKey = ((u32, u32, u32), u8);
 /// Bilinear, clamped in u and in v, and how many mipmaps it may use (anisotropic if any).
 type SamplerKey = (bool, bool, bool, u8);
 /// Every one of a texture's mipmaps.
@@ -855,17 +855,16 @@ impl Renderer {
         })
     }
 
-    fn texture_view(&mut self, t: &Texture, mips: bool) -> wgpu::TextureView {
+    /// `t` on the GPU with at most `mips` mipmaps: no more than are drawn from, as each is an upload of
+    /// its own and takes about as long as a small texture itself.
+    fn texture_view(&mut self, t: &Texture, mips: u8) -> wgpu::TextureView {
         let frame = self.frame;
         if let Some(v) = self.textures.get_mut(&(t.key, mips)) {
             v.1 = frame;
             return v.0.clone();
         }
-        let smaller = if mips {
-            mipmaps(&t.rgba, (t.width, t.height), t.key.2 & 1 != 0)
-        } else {
-            Vec::new()
-        };
+        let keyed = t.key.2 & 1 != 0;
+        let smaller = mipmaps(&t.rgba, (t.width, t.height), keyed, mips.into());
         let mut data: std::borrow::Cow<[u8]> = bytemuck::cast_slice(t.rgba.as_slice()).into();
         for m in &smaller {
             data.to_mut().extend_from_slice(bytemuck::cast_slice(m));
@@ -928,7 +927,7 @@ impl Renderer {
         }
         self.binds.retain(|k, _| {
             !k.iter()
-                .any(|(t, s)| t.is_some_and(|t| gone.contains(&(t, s.3 > 0))))
+                .any(|(t, s)| t.is_some_and(|t| gone.contains(&(t, s.3))))
         });
     }
 
@@ -1353,7 +1352,7 @@ impl Renderer {
                     let mut samplers = Vec::new();
                     for (t, (_, sampler)) in d.textures.iter().zip(bkey) {
                         views.push(match t {
-                            Some(t) => self.texture_view(t, sampler.3 > 0),
+                            Some(t) => self.texture_view(t, sampler.3),
                             None => self.white.clone(),
                         });
                         samplers.push(self.sampler(sampler));
@@ -1390,7 +1389,10 @@ impl Renderer {
             };
             // Its textures stay in use (they are dropped by age).
             for t in d.textures.iter().flatten() {
-                if let Some(v) = self.textures.get_mut(&(t.key, r.mips > 0 && t.bilinear)) {
+                if let Some(v) = self
+                    .textures
+                    .get_mut(&(t.key, if t.bilinear { r.mips } else { 0 }))
+                {
                     v.1 = frame;
                 }
             }
@@ -1636,10 +1638,11 @@ fn has_mips(d: &Draw) -> bool {
 /// (`keyed`: a texel is there or all zero) a texel is there if half of it is. Where all are
 /// transparent their colour stays, as not every draw asks for alpha (The Sting adds its letters to
 /// the picture, some of them transparent all over).
-fn mipmaps(rgba: &[[u8; 4]], size: (u32, u32), keyed: bool) -> Vec<Vec<[u8; 4]>> {
+/// At most `most` of them.
+fn mipmaps(rgba: &[[u8; 4]], size: (u32, u32), keyed: bool, most: usize) -> Vec<Vec<[u8; 4]>> {
     let (mut w, mut h) = (size.0.max(1) as usize, size.1.max(1) as usize);
     let mut out: Vec<Vec<[u8; 4]>> = Vec::new();
-    while w > 1 || h > 1 {
+    while (w > 1 || h > 1) && out.len() < most {
         let from = out.last().map_or(rgba, Vec::as_slice);
         let (nw, nh) = ((w / 2).max(1), (h / 2).max(1));
         let mut next = Vec::with_capacity(nw * nh);
@@ -1715,22 +1718,23 @@ mod tests {
     #[test]
     fn mipmaps_halve() {
         let red = [200, 0, 0, 255];
-        let m = mipmaps(&[red; 8 * 2], (8, 2), false);
+        let m = mipmaps(&[red; 8 * 2], (8, 2), false, 32);
         assert_eq!(m.iter().map(Vec::len).collect::<Vec<_>>(), [4, 2, 1]);
         assert!(m.iter().flatten().all(|&p| p == red));
+        assert_eq!(mipmaps(&[red; 8 * 2], (8, 2), false, 2).len(), 2);
         // A transparent texel makes the others no darker.
         let clear = [0; 4];
         let half = [red, clear, red, clear];
-        assert_eq!(mipmaps(&half, (2, 2), false), [[[200, 0, 0, 128]]]);
-        assert_eq!(mipmaps(&half, (2, 2), true), [[red]]);
+        assert_eq!(mipmaps(&half, (2, 2), false, 32), [[[200, 0, 0, 128]]]);
+        assert_eq!(mipmaps(&half, (2, 2), true, 32), [[red]]);
         // Transparent all over: the colour is still there for a draw that does not ask for alpha.
         let letter = [[200, 100, 0, 0]; 4];
-        assert_eq!(mipmaps(&letter, (2, 2), false), [[[200, 100, 0, 0]]]);
-        assert_eq!(mipmaps(&[clear; 4], (2, 2), true), [[clear]]);
+        assert_eq!(mipmaps(&letter, (2, 2), false, 32), [[[200, 100, 0, 0]]]);
+        assert_eq!(mipmaps(&[clear; 4], (2, 2), true, 32), [[clear]]);
         assert_eq!(
-            mipmaps(&[red, clear, clear, clear], (2, 2), true),
+            mipmaps(&[red, clear, clear, clear], (2, 2), true, 32),
             [[clear]]
         );
-        assert!(mipmaps(&[red], (1, 1), false).is_empty());
+        assert!(mipmaps(&[red], (1, 1), false, 32).is_empty());
     }
 }
