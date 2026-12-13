@@ -29,6 +29,7 @@ pub mod handles;
 pub mod host;
 pub mod imports;
 pub mod native;
+pub mod pieces;
 pub mod process;
 pub mod threads;
 pub mod vfs;

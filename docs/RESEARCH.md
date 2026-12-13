@@ -230,3 +230,13 @@ About 16 of the executable's direct draw calls pass a line list (primitive type 
   `0x579a2a`) in the first room drew none.
 - Meshes with a line list of their own (`0x4bcc50`, `0x4c9b09`) and an object of a fan and lines (`0x4ca630`): whether
   any scene has one is **(open)**. The first room, the menu and the start of the tutorial draw none.
+
+## What the seven releases have in common (2026-12-13)
+
+Their files are 4,472 MiB; 3,794 MiB with files that are the same from end to end kept once; about 2,250 MiB with the
+same chunks (8 KiB on average, cut by content) kept once:
+
+- **The music** (1,980 → 330 MiB) is one recording: the tracks begin up to some thousand bytes earlier or later, and
+  a few blocks differ. The German tracks are shorter, and all in the others'.
+- **The worlds** (`.wld`, 597 → 115 MiB): the 2.x releases' are nearly the same, the German one is another.
+- **The videos** (1,780 → 1,760 MiB) are encoded anew for each language, their pictures too; there is nothing to share.

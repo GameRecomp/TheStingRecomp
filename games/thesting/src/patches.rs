@@ -32,7 +32,6 @@ use std::sync::{Mutex, OnceLock};
 
 #[path = "information.rs"]
 mod information;
-#[cfg(not(target_family = "wasm"))]
 #[path = "language_slider.rs"]
 mod language_slider;
 
@@ -711,7 +710,6 @@ fn frame(c: &mut Cpu) {
         show_switches(m, this);
     }
     read_sliders(m, this);
-    #[cfg(not(target_family = "wasm"))]
     language_slider::read(m, this);
 }
 
@@ -904,7 +902,6 @@ fn add_rows(c: &mut Cpu) {
         }
     }
     information::add(c, this, &line);
-    #[cfg(not(target_family = "wasm"))]
     language_slider::add(c, this, &line, at);
     rc_runtime::vm::heap_free(at);
     MADE.store(0, Ordering::Relaxed);
@@ -1016,7 +1013,6 @@ fn name_in_dictionary(m: Mem) -> bool {
 fn clicked(c: &mut Cpu) {
     let this = c.r[ESI];
     information::clicked(c.mem(), this);
-    #[cfg(not(target_family = "wasm"))]
     language_slider::clicked(c, this);
 }
 

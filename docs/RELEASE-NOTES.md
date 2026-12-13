@@ -46,7 +46,6 @@ screen), and a click ends a video.
 - In the browser the frame rate limit, antialiasing and anisotropic filtering do nothing, and packages hold one
   language.
 - Gamepads do little yet: Start (+ on the Switch) opens the menu, circle (A) is Escape.
-- A package of all seven languages is just below 4 GB, the largest an AppImage or a zip of ours can be.
 
 Bugs of the original game: [ORIGINAL-BUGS.md](ORIGINAL-BUGS.md).
 

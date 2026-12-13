@@ -18,6 +18,7 @@ pub mod install;
 pub mod lift;
 pub mod macho;
 pub mod nro;
+pub mod pieces;
 pub mod squashfs;
 pub mod zip;
 

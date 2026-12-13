@@ -26,6 +26,11 @@
 #[path = "../../thesting/src/patches.rs"]
 mod patches;
 
+/// Several languages in one store, as in a package.
+#[cfg(target_family = "wasm")]
+#[path = "../../thesting/src/languages.rs"]
+mod languages;
+
 #[cfg(target_family = "wasm")]
 mod web {
     use rc_platform::Input;
@@ -156,7 +161,11 @@ mod web {
     }
 
     fn run() -> Result<i32, String> {
-        let dir = Path::new("/game");
+        rc_runtime::clock::init_from_env();
+        let user = Path::new("/user");
+        crate::patches::open_settings(user);
+        let place = crate::languages::find(Path::new("/game"));
+        let dir = place.dir.as_path();
         // The executables of the releases (games/thesting/src/lib.rs, EXE_NAMES).
         let names = ["Clou2.exe", "Sting.exe", "nagybalhe.exe", "VaBank.exe"];
         let (exe_name, exe_path) = names
@@ -165,10 +174,10 @@ mod web {
             .ok_or_else(|| format!("no {} in the game", names.join(" or ")))?;
         let exe = host::read(&exe_path).map_err(|e| format!("{exe_name}: {e}"))?;
         rc_runtime::vfs::set_exe_name(exe_name);
-        rc_runtime::clock::init_from_env();
-        rc_runtime::vfs::init(dir, Some("/user".into()));
+        let user = place.user.iter().fold(user.to_path_buf(), |d, l| d.join(l));
+        host::create_dir_all(&user);
+        rc_runtime::vfs::init(dir, Some(user));
         rc_hle::register_all();
-        crate::patches::open_settings(Path::new("/user"));
         crate::patches::register(&exe);
         rc_platform::set_present_hook(present);
         if host::env("RC_TRACE").is_some_and(|v| v.contains("imports")) {

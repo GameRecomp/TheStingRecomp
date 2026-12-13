@@ -1,14 +1,15 @@
 // SPDX-License-Identifier: MIT
 //! Several languages in one package. The releases differ in their executable and in most of their
-//! files, so each language is an install of its own, `lang/<language>/`, beside the large files
-//! some of them have in common (`shared/`); `recomp-languages.txt` (`rc_convert::install::Multi`)
-//! names them, a line each: the language, and the name of its executable's native code. While
-//! developing, `orig/thesting` with its `cd-<language>` folders is such a package too.
+//! files, so each language is an install of its own, `lang/<language>/` (what their files have in
+//! common is there once: `rc_runtime::pieces`); `recomp-languages.txt`
+//! (`rc_convert::install::Multi`) names them, a line each: the language, and the name of its
+//! executable's native code. While developing, `orig/thesting` with its `cd-<language>` folders is such a package too.
 //!
 //! The language is the player's choice (the options menu, `patches`), else the system's, else
 //! English. Another one is another program: it begins with the next start.
 
 use rc_hle::config;
+use rc_runtime::host;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
@@ -32,19 +33,21 @@ pub fn get() -> Option<&'static Languages> {
     LANGUAGES.get().filter(|l| l.list.len() > 1)
 }
 
-/// Where the game is: its folder, the files it shares with other languages, the name of its
-/// executable's code, and the folder below the user's that its saved games are kept in (each
-/// language's own: the releases are different builds).
+/// Where the game is: its folder, the name of its executable's code, and the folder below the
+/// user's that its saved games are kept in (each language's own: the releases are different
+/// builds).
 pub struct Place {
     pub dir: PathBuf,
-    pub shared: Option<PathBuf>,
+    /// (A browser's page has loaded the code already.)
+    #[cfg_attr(target_family = "wasm", allow(dead_code))]
     pub code: Option<String>,
     pub user: Option<String>,
 }
 
 /// The game in `root`: itself, or of a package of several languages the one to run.
 pub fn find(root: &Path) -> Place {
-    let text = std::fs::read_to_string(root.join(FILE)).unwrap_or_default();
+    let text = host::read_to_string(&root.join(FILE)).unwrap_or_default();
+    rc_runtime::pieces::load(root);
     let mut found: Vec<(String, PathBuf, Option<String>)> = text
         .lines()
         .filter_map(|l| {
@@ -58,25 +61,25 @@ pub fn find(root: &Path) -> Place {
         found = KNOWN
             .iter()
             .map(|l| (l.to_string(), root.join(format!("cd-{l}")), None))
-            .filter(|(_, dir, _)| dir.join("recomp-variant.txt").is_file())
+            .filter(|(_, dir, _)| host::is_file(&dir.join("recomp-variant.txt")))
             .collect();
     }
     if found.is_empty() {
         return Place {
             dir: root.to_path_buf(),
-            shared: None,
             code: None,
             user: None,
         };
     }
     let list: Vec<String> = found.iter().map(|f| f.0.clone()).collect();
-    let running = choose(&list, chosen().as_deref(), system().as_deref());
+    // (In a browser the page has chosen, as this would: it brings the language's code.)
+    let wanted = host::env("RC_LANGUAGE").or_else(chosen);
+    let running = choose(&list, wanted.as_deref(), system().as_deref());
     let (language, dir, code) = found.swap_remove(running);
-    eprintln!("thesting: {} languages, {language} runs", list.len());
+    rc_runtime::log!("thesting: {} languages, {language} runs", list.len());
     let _ = LANGUAGES.set(Languages { list, running });
     Place {
         dir,
-        shared: Some(root.join("shared")).filter(|d| d.is_dir()),
         code,
         user: Some(language),
     }
@@ -94,9 +97,7 @@ pub fn choose_next(language: &str) {
 }
 
 fn system() -> Option<String> {
-    std::env::var("RC_SYSTEM_LANGUAGE")
-        .ok()
-        .or_else(rc_platform::system_language)
+    host::env("RC_SYSTEM_LANGUAGE").or_else(rc_platform::system_language)
 }
 
 /// Which of `list`: the player's choice, the system's language (a tag: `de_AT.UTF-8`, `en-GB`),

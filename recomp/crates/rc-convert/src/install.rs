@@ -11,6 +11,7 @@ use std::io::Read as _;
 
 use crate::Error;
 use crate::lift::Program;
+use crate::pieces::Pieces;
 
 /// The file the runtime reads the installer's registry entries from (advapi32).
 pub const REGISTRY_FILE: &str = "registry-install.txt";
@@ -167,6 +168,20 @@ impl Install {
         self.manifest.binaries.iter().any(|b| {
             b.treatment == rc_manifest::Treatment::Lift && b.name.eq_ignore_ascii_case(name)
         })
+    }
+
+    /// Tells the installs apart whose programs are not the same (a hash of what is lifted).
+    pub fn code_id(&self) -> String {
+        use sha2::{Digest, Sha256};
+        let mut h = Sha256::new();
+        for (name, data) in self.binaries.iter().filter(|b| self.is_lifted(b.0)) {
+            h.update(name.as_bytes());
+            h.update(data);
+        }
+        h.finalize()[..6]
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect()
     }
 
     /// The variant's manifest entry.
@@ -638,107 +653,92 @@ impl Install {
 /// In a package of several languages ([`Multi`]): a line for each, the language and the name of
 /// its executable's native code (`code-<target>-<name>.bin`).
 pub const LANGUAGES_FILE: &str = "recomp-languages.txt";
-/// Where the files are that several languages have in common.
-const SHARED_DIR: &str = "shared/";
 
 /// Where a language's install is in a package of several.
 pub fn language_dir(language: &str) -> String {
     format!("lang/{language}/")
 }
 
+/// An install's files below its language's folder.
+pub struct Placed<'a> {
+    pub to: &'a mut dyn Sink,
+    pub dir: String,
+}
+
+impl Sink for Placed<'_> {
+    fn dir(&mut self, path: &str) -> rc_media::Result<()> {
+        self.to.dir(&format!("{}{path}", self.dir))
+    }
+    fn begin(&mut self, path: &str, size: u64) -> rc_media::Result<()> {
+        self.to.begin(&format!("{}{path}", self.dir), size)
+    }
+    fn write(&mut self, data: &[u8]) -> rc_media::Result<()> {
+        self.to.write(data)
+    }
+    fn end(&mut self) -> rc_media::Result<()> {
+        self.to.end()
+    }
+}
+
+/// A sink for nothing.
+struct Nowhere;
+
+impl Sink for Nowhere {
+    fn dir(&mut self, _: &str) -> rc_media::Result<()> {
+        Ok(())
+    }
+    fn begin(&mut self, _: &str, _: u64) -> rc_media::Result<()> {
+        Ok(())
+    }
+    fn write(&mut self, _: &[u8]) -> rc_media::Result<()> {
+        Ok(())
+    }
+    fn end(&mut self) -> rc_media::Result<()> {
+        Ok(())
+    }
+}
+
 /// Several languages of a game in one package. Each is an install of its own, with its own
-/// executable, below [`language_dir`]; the large files some of them have in common (sounds, music,
-/// the world of two releases) are there once, in `shared/`, where the runtime looks last. Files
-/// the program itself looks for in an install (executables, libraries, what the converter adds)
-/// are never shared.
+/// executable, below [`language_dir`]; what their files have in common is stored once
+/// ([`crate::pieces`]).
 pub struct Multi {
     installs: Vec<Install>,
-    /// The shared files (the path in lower case): the install they are taken from, and all that
-    /// have them.
-    shared: BTreeMap<String, (usize, Vec<usize>)>,
+    pieces: Pieces,
+    table: String,
     /// The code's name for each install, and the install whose programs it is made of.
     code: Vec<(String, usize)>,
 }
 
-/// Files of at least this size are shared: a package is made of few large ones.
-const SHARED_SIZE: u64 = 64 << 10;
-
-fn may_be_shared(path: &str, size: u64) -> bool {
-    size >= SHARED_SIZE
-        && ![".exe", ".dll", ".res", ".txt"]
-            .iter()
-            .any(|e| path.ends_with(e))
-}
-
 impl Multi {
-    /// The installs (with their supplements and the CD's folders), one for each language.
+    /// The installs (with their supplements and the CD's folders), one for each language. Reads
+    /// all their files.
     pub fn new(mut installs: Vec<Install>) -> Result<Multi, Error> {
-        use sha2::{Digest, Sha256};
         let mut languages = std::collections::BTreeSet::new();
         for i in &installs {
             if !languages.insert(i.language().to_string()) {
                 return Err(format!("{:?} is given twice", i.language()));
             }
         }
-        let code = (0..installs.len())
-            .map(|k| {
-                let hash = |i: &Install| {
-                    let mut h = Sha256::new();
-                    // Only what is lifted: English, French and Spanish run the same executable.
-                    for (name, data) in i.binaries.iter().filter(|b| i.is_lifted(b.0)) {
-                        h.update(name.as_bytes());
-                        h.update(data);
-                    }
-                    h.finalize()
-                };
-                let mine = hash(&installs[k]);
-                let first = (0..k).find(|&j| hash(&installs[j]) == mine).unwrap_or(k);
+        // English, French and Spanish run the same executable.
+        let ids: Vec<String> = installs.iter().map(Install::code_id).collect();
+        let code = ids
+            .iter()
+            .map(|id| {
+                let first = ids.iter().position(|x| x == id).expect("itself");
                 (installs[first].language().to_string(), first)
             })
             .collect();
-        // What several have at the same place with the same size, told apart by its hash.
-        let mut places: BTreeMap<(String, u64), Vec<usize>> = BTreeMap::new();
-        for (k, i) in installs.iter().enumerate() {
-            for (path, size) in i.plan().1 {
-                let path = path.to_ascii_lowercase();
-                if may_be_shared(&path, size) {
-                    places.entry((path, size)).or_default().push(k);
-                }
-            }
+        let mut pieces = Pieces::default();
+        for i in &mut installs {
+            let dir = language_dir(i.language());
+            let mut nowhere = Nowhere;
+            let to = &mut crate::pieces::Cutter::new(&mut pieces, &mut nowhere);
+            i.files(&mut Placed { to, dir })?;
         }
-        places.retain(|_, v| v.len() > 1);
-        let mut alike: BTreeMap<String, BTreeMap<String, Vec<usize>>> = BTreeMap::new();
-        for (k, i) in installs.iter_mut().enumerate() {
-            let mut sink = Hashes {
-                wanted: &|p, n| {
-                    places
-                        .get(&(p.to_string(), n))
-                        .is_some_and(|v| v.contains(&k))
-                },
-                current: None,
-                out: Vec::new(),
-            };
-            i.files(&mut sink)?;
-            for (path, hash) in sink.out {
-                alike
-                    .entry(path)
-                    .or_default()
-                    .entry(hash)
-                    .or_default()
-                    .push(k);
-            }
-        }
-        // One content a place: the one most have.
-        let shared = alike
-            .into_iter()
-            .filter_map(|(path, by_hash)| {
-                let who = by_hash.into_values().max_by_key(Vec::len)?;
-                (who.len() > 1).then(|| (path, (who[0], who)))
-            })
-            .collect();
         Ok(Multi {
+            table: pieces.table(),
             installs,
-            shared,
+            pieces,
             code,
         })
     }
@@ -763,137 +763,55 @@ impl Multi {
         Ok(out)
     }
 
-    fn list(&self) -> String {
+    /// The package's own two lists.
+    fn lists(&self) -> [(&'static str, String); 2] {
         let lines = self.installs.iter().zip(&self.code);
-        lines
+        let languages = lines
             .map(|(i, (code, _))| format!("{} {code}\n", i.language()))
-            .collect()
-    }
-
-    /// Where a file of install `k` goes; `None`: it is there already.
-    fn place(&self, k: usize, path: &str) -> Option<String> {
-        match self.shared.get(&path.to_ascii_lowercase()) {
-            Some((first, who)) if who.contains(&k) => {
-                (*first == k).then(|| format!("{SHARED_DIR}{path}"))
-            }
-            _ => Some(format!(
-                "{}{path}",
-                language_dir(self.installs[k].language())
-            )),
-        }
+            .collect();
+        [
+            (LANGUAGES_FILE, languages),
+            (crate::pieces::FILE, self.table.clone()),
+        ]
     }
 
     /// The directories and files (path, size) [`Multi::files`] writes.
-    pub fn plan(&self) -> (Vec<String>, Vec<(String, u64)>) {
-        let (mut dirs, mut files) = (std::collections::BTreeSet::new(), Vec::new());
-        let mut add = |path: &str| {
-            let mut at = path;
-            while let Some(cut) = at.rfind('/') {
-                at = &at[..cut];
-                dirs.insert(at.to_string());
-            }
-        };
-        for (k, i) in self.installs.iter().enumerate() {
+    pub fn plan(&self) -> crate::Listing {
+        let (mut dirs, mut files) = (vec!["lang".to_string()], Vec::new());
+        for i in &self.installs {
+            let at = language_dir(i.language());
             let (own, theirs) = i.plan();
-            // The folders too that all files of are shared: the game looks into them.
-            for d in own {
-                add(&format!("{}{d}/", language_dir(i.language())));
-            }
-            for (path, size) in theirs {
-                if let Some(to) = self.place(k, &path) {
-                    add(&to);
-                    files.push((to, size));
-                }
-            }
+            dirs.push(at.trim_end_matches('/').to_string());
+            dirs.extend(own.iter().map(|d| format!("{at}{d}")));
+            files.extend(theirs.into_iter().map(|(path, size)| {
+                let path = format!("{at}{path}");
+                let stored = self.pieces.stored(&path).unwrap_or(size);
+                (path, stored)
+            }));
         }
-        files.push((LANGUAGES_FILE.into(), self.list().len() as u64));
-        (dirs.into_iter().collect(), files)
+        for (name, text) in self.lists() {
+            files.push((name.into(), text.len() as u64));
+        }
+        (dirs, files)
     }
 
-    /// The package's game files into `sink`: the directories, the languages' files, then
-    /// [`LANGUAGES_FILE`].
+    /// The package's game files into `sink`: the directories, the languages' files, then its
+    /// lists ([`LANGUAGES_FILE`], [`crate::pieces::FILE`]).
     pub fn files(&mut self, sink: &mut dyn Sink) -> Result<(), Error> {
         let err = |e: rc_media::Error| e.to_string();
         for d in self.plan().0 {
             sink.dir(&d).map_err(err)?;
         }
-        for k in 0..self.installs.len() {
-            let places: BTreeMap<String, Option<String>> = self.installs[k]
-                .plan()
-                .1
-                .into_iter()
-                .map(|(p, _)| (p.clone(), self.place(k, &p)))
-                .collect();
-            self.installs[k].files(&mut Placed {
-                to: sink,
-                places: &places,
-                writing: false,
-            })?;
+        for i in &mut self.installs {
+            let dir = language_dir(i.language());
+            let to = &mut crate::pieces::Cutting::new(&self.pieces, sink);
+            let to = &mut Placed { to, dir };
+            i.files(&mut NoDirs(to))?;
         }
-        let list = self.list();
-        sink.begin(LANGUAGES_FILE, list.len() as u64).map_err(err)?;
-        sink.write(list.as_bytes()).map_err(err)?;
-        sink.end().map_err(err)
-    }
-}
-
-/// Takes the hashes of the files `wanted` (the path in lower case, the size).
-struct Hashes<'a> {
-    wanted: &'a dyn Fn(&str, u64) -> bool,
-    current: Option<(String, sha2::Sha256)>,
-    out: Vec<(String, String)>,
-}
-
-impl Sink for Hashes<'_> {
-    fn dir(&mut self, _: &str) -> rc_media::Result<()> {
-        Ok(())
-    }
-    fn begin(&mut self, path: &str, size: u64) -> rc_media::Result<()> {
-        let path = path.to_ascii_lowercase();
-        self.current = (self.wanted)(&path, size).then(|| (path, sha2::Digest::new()));
-        Ok(())
-    }
-    fn write(&mut self, data: &[u8]) -> rc_media::Result<()> {
-        if let Some((_, h)) = &mut self.current {
-            sha2::Digest::update(h, data);
-        }
-        Ok(())
-    }
-    fn end(&mut self) -> rc_media::Result<()> {
-        if let Some((path, h)) = self.current.take() {
-            let hash = sha2::Digest::finalize(h);
-            self.out
-                .push((path, hash.iter().map(|b| format!("{b:02x}")).collect()));
-        }
-        Ok(())
-    }
-}
-
-/// Puts each file where `places` says, and leaves out those it has no place for.
-struct Placed<'a> {
-    to: &'a mut dyn Sink,
-    places: &'a BTreeMap<String, Option<String>>,
-    writing: bool,
-}
-
-impl Sink for Placed<'_> {
-    fn dir(&mut self, _: &str) -> rc_media::Result<()> {
-        Ok(())
-    }
-    fn begin(&mut self, path: &str, size: u64) -> rc_media::Result<()> {
-        let place = self.places.get(path).and_then(Option::as_ref);
-        self.writing = place.is_some();
-        place.map_or(Ok(()), |p| self.to.begin(p, size))
-    }
-    fn write(&mut self, data: &[u8]) -> rc_media::Result<()> {
-        if self.writing {
-            self.to.write(data)?;
-        }
-        Ok(())
-    }
-    fn end(&mut self) -> rc_media::Result<()> {
-        if self.writing {
-            self.to.end()?;
+        for (name, text) in self.lists() {
+            sink.begin(name, text.len() as u64).map_err(err)?;
+            sink.write(text.as_bytes()).map_err(err)?;
+            sink.end().map_err(err)?;
         }
         Ok(())
     }

@@ -323,7 +323,6 @@ fn run(a: &Args) -> Result<ExitCode, String> {
         let _ = std::fs::create_dir_all(d);
     }
     rc_runtime::vfs::init(dir, user);
-    rc_runtime::vfs::set_shared(place.shared.clone());
     rc_runtime::vfs::set_exe_name(exe_name);
     rc_hle::register_all();
     patches::register(&exe);

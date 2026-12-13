@@ -377,10 +377,62 @@ mod imp {
     }
 }
 
-pub use imp::File;
+/// An open file: as it is stored, or made of pieces of others ([`crate::pieces`], read only).
+#[derive(Debug)]
+pub struct File(Kind);
+
+#[derive(Debug)]
+enum Kind {
+    Stored(imp::File),
+    Made(crate::pieces::Reader),
+}
+
+impl File {
+    pub fn open(p: &Path, how: Open) -> io::Result<File> {
+        match crate::pieces::find(p).filter(|_| !how.write) {
+            Some(made) => Ok(File(Kind::Made(crate::pieces::Reader::new(made)))),
+            None => File::open_stored(p, how),
+        }
+    }
+    /// What is at `p` itself, whether the file is made of pieces or not.
+    pub(crate) fn open_stored(p: &Path, how: Open) -> io::Result<File> {
+        Ok(File(Kind::Stored(imp::File::open(p, how)?)))
+    }
+    pub fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        match &mut self.0 {
+            Kind::Stored(f) => f.read(buf),
+            Kind::Made(f) => f.read(buf),
+        }
+    }
+    pub fn seek(&mut self, to: SeekFrom) -> io::Result<u64> {
+        match &mut self.0 {
+            Kind::Stored(f) => f.seek(to),
+            Kind::Made(f) => f.seek(to),
+        }
+    }
+    fn stored(&mut self) -> io::Result<&mut imp::File> {
+        match &mut self.0 {
+            Kind::Stored(f) => Ok(f),
+            Kind::Made(_) => Err(io::ErrorKind::PermissionDenied.into()),
+        }
+    }
+    pub fn write_all(&mut self, data: &[u8]) -> io::Result<()> {
+        self.stored()?.write_all(data)
+    }
+    pub fn truncate_here(&mut self) -> io::Result<()> {
+        self.stored()?.truncate_here()
+    }
+    pub fn flush(&mut self) -> io::Result<()> {
+        self.stored()?.flush()
+    }
+}
 
 pub fn metadata(p: &Path) -> Option<Meta> {
-    imp::metadata(p)
+    let mut m = imp::metadata(p)?;
+    if let Some(made) = crate::pieces::find(p) {
+        m.len = made.len;
+    }
+    Some(m)
 }
 pub fn exists(p: &Path) -> bool {
     metadata(p).is_some()
@@ -406,7 +458,10 @@ pub fn remove_file(p: &Path) -> bool {
     imp::remove_file(p)
 }
 pub fn copy(from: &Path, to: &Path) -> bool {
-    imp::copy(from, to)
+    match crate::pieces::find(from) {
+        Some(_) => read(from).is_ok_and(|data| write(to, &data)),
+        None => imp::copy(from, to),
+    }
 }
 
 /// A whole file.
