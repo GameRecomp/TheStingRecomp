@@ -4322,6 +4322,7 @@ dependencies = [
  "cranelift-codegen",
  "cranelift-frontend",
  "rc-ir",
+ "rc-runtime",
 ]
 
 [[package]]

@@ -12,5 +12,9 @@ rc-ir.workspace = true
 cranelift-codegen.workspace = true
 cranelift-frontend.workspace = true
 
+# tests/x87.rs runs the code it compiles.
+[dev-dependencies]
+rc-runtime.workspace = true
+
 [lints]
 workspace = true

@@ -3,8 +3,8 @@
 //!
 //! The runtime (`rc_native_fpu` in runtime/src/native.c) decodes the code
 //! and does exactly what the C back end writes for the operation, with the
-//! same x87 functions. x87 code is rare in the games, so one call per
-//! operation costs nothing that matters.
+//! same x87 functions. The common operations are in the code itself (`x87`);
+//! these are the rest, and all of them without `Options::fpu_inline`.
 //!
 //! Code layout:
 //!

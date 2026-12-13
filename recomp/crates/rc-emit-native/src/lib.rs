@@ -21,6 +21,7 @@
 
 mod blob;
 mod fpu;
+mod x87;
 
 use std::collections::{BTreeSet, HashMap};
 
@@ -46,7 +47,12 @@ pub mod layout {
     /// cf, pf, af, zf, sf, of, df: one byte each.
     pub const FLAGS: i32 = 32;
     pub const DF: i32 = 38;
+    /// The x87 registers (`f64 st[8]`), the top of the stack (a byte), control, status and tag.
+    pub const ST: i32 = 40;
+    pub const FPU_TOP: i32 = 104;
     pub const FPU_CONTROL: i32 = 106;
+    pub const FPU_STATUS: i32 = 108;
+    pub const FPU_TAG: i32 = 110;
     pub const FS_BASE: i32 = 112;
     pub const MEM: i32 = 120;
     pub const HELPERS: i32 = 128;
@@ -195,6 +201,9 @@ pub struct Options {
     pub flags_at_return: bool,
     /// Run Cranelift's IR verifier on every function (slower; for tests).
     pub verify: bool,
+    /// The common x87 operations in the code itself instead of a call of the runtime for each
+    /// (the rare ones are calls always). On by default; off, tests compare the two.
+    pub fpu_inline: bool,
 }
 
 impl Default for Options {
@@ -202,6 +211,7 @@ impl Default for Options {
         Options {
             flags_at_return: true,
             verify: false,
+            fpu_inline: true,
         }
     }
 }
@@ -747,6 +757,16 @@ impl<'a, 'b> Emitter<'a, 'b> {
                     .ins()
                     .load(types::I32, MemFlagsData::trusted(), self.c, layout::FS_BASE)
             }
+            E::FpuStatus if self.opts.fpu_inline => {
+                let status = self.fpu_status();
+                let no_top = self.b.ins().iconst(types::I16, !0x3800 & 0xffff);
+                let status = self.b.ins().band(status, no_top);
+                let top = self.fpu_top();
+                let top = self.b.ins().uextend(types::I16, top);
+                let eleven = self.b.ins().iconst(types::I16, 11);
+                let top = self.b.ins().ishl(top, eleven);
+                self.b.ins().bor(status, top)
+            }
             E::FpuStatus => {
                 let v = self.helper(helper::FSTSW, &[], true).unwrap_or(self.c);
                 self.b.ins().ireduce(types::I16, v)
@@ -1010,6 +1030,7 @@ impl<'a, 'b> Emitter<'a, 'b> {
                 self.helper(idx, &[], false);
                 self.load_state(false);
             }
+            S::Fpu(op) if self.opts.fpu_inline && self.fpu(op) => {}
             S::Fpu(op) => {
                 let (code, arg) = fpu::encode(op);
                 let arg = match arg {
