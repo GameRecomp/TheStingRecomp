@@ -539,6 +539,11 @@ pub fn cd_reader(path: &Path) -> Result<Box<dyn ReadSeek>> {
     })
 }
 
+/// A CD image as the raw sectors its audio tracks are found in (a Nero image's are put together).
+pub fn raw_image(r: Box<dyn ReadSeek>) -> Result<Box<dyn ReadSeek>> {
+    nrg::as_raw(r)
+}
+
 /// The files on a CD image themselves (cooked ISO 9660 or raw 2352-byte sectors), not the
 /// installer on it: for games that read part of their data from the disc at run time.
 pub fn open_cd_files(r: Box<dyn ReadSeek>) -> Result<iso::Iso> {

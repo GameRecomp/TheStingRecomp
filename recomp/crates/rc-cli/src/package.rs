@@ -319,6 +319,7 @@ pub fn convert_package(
         inst.supply(k, readers)?;
     }
     inst.add_cd(open_medium()?)?;
+    inst.add_audio(open_medium()?)?;
     let listing = inst.plan();
     let files = &listing.1;
     let game_bytes: u64 = files.iter().map(|f| f.1).sum();

@@ -212,6 +212,7 @@ fn open_install(size: f64, read: &Function, extra: &JsValue) -> Result<Install, 
         inst.supply(k, readers).map_err(err)?;
     }
     inst.add_cd(medium()).map_err(err)?;
+    inst.add_audio(medium()).map_err(err)?;
     Ok(inst)
 }
 

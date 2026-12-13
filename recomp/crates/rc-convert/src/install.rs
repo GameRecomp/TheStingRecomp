@@ -33,8 +33,17 @@ pub struct Install {
     supplements: Vec<(Box<dyn Archive>, Vec<String>)>,
     /// The CD's own files ([`Install::add_cd`]): the folders the game reads from the disc.
     cd: Option<(rc_media::iso::Iso, Vec<String>, String)>,
+    /// The raw image with the CD's audio tracks ([`Install::add_audio`]): the game's music.
+    audio: Option<Box<dyn ReadSeek>>,
     /// Files the installer copies from the CD (the variant's `from_cd`): where they go, their bytes.
     from_cd: Vec<(String, Vec<u8>)>,
+}
+
+/// The table of contents of the CD's audio tracks.
+const TOC_FILE: &str = "cd/tracks/toc.txt";
+
+fn track_file(t: &rc_manifest::CdAudioTrack) -> String {
+    format!("cd/tracks/{:02}.wav", t.track)
 }
 
 /// Prefixes every path (the CD's files go to `cd/`).
@@ -144,6 +153,7 @@ impl Install {
             registry,
             supplements: Vec::new(),
             cd: None,
+            audio: None,
             from_cd: Vec::new(),
         })
     }
@@ -255,11 +265,15 @@ impl Install {
     /// The CD image itself (the medium again, read as ISO 9660): the folders the game reads from
     /// its disc (`cd_dirs`) go to `cd/`, with the disc's label.
     pub fn add_cd(&mut self, reader: Box<dyn ReadSeek>) -> Result<(), Error> {
+        let supplied = self.supplied();
         let wanted: Vec<rc_manifest::CopyFile> = self
             .manifest
             .variants
             .iter()
             .flat_map(|v| v.from_cd.iter().cloned())
+            // Not what a supplement gave: an executable inside a copy protection lies there on the
+            // discs whose releases run on another's.
+            .filter(|c| !supplied.contains(&c.to.to_ascii_lowercase()))
             .collect();
         let has_dirs = self.variant_entry().is_some_and(|v| !v.cd_dirs.is_empty());
         if wanted.is_empty() && !has_dirs {
@@ -313,6 +327,76 @@ impl Install {
             self.cd = Some((iso, dirs, label));
         }
         Ok(())
+    }
+
+    /// The CD image again: its audio tracks, where the manifest has them (`cd_audio`), go to
+    /// `cd/tracks/NN.wav` with their table of contents, which the runtime's CD drive plays.
+    pub fn add_audio(&mut self, reader: Box<dyn ReadSeek>) -> Result<(), Error> {
+        let tracks = self.tracks();
+        let Some(end) = tracks.iter().map(|t| t.start + t.sectors).max() else {
+            return Ok(());
+        };
+        let mut raw = rc_media::raw_image(reader).map_err(|e| e.to_string())?;
+        let len = raw.seek(std::io::SeekFrom::End(0));
+        if len.map_err(|e| e.to_string())? < end * rc_media::cue::SECTOR {
+            return Err("the CD image ends before its audio tracks do".into());
+        }
+        self.audio = Some(raw);
+        Ok(())
+    }
+
+    fn tracks(&self) -> Vec<rc_manifest::CdAudioTrack> {
+        self.variant_entry()
+            .map(|v| v.cd_audio.clone())
+            .unwrap_or_default()
+    }
+
+    /// The audio tracks' files with their sizes, and the table of contents (a line a track: its
+    /// number, LBA and sectors).
+    fn audio_files(&self) -> (Vec<(String, u64)>, String) {
+        let tracks = match self.audio {
+            Some(_) => self.tracks(),
+            None => Vec::new(),
+        };
+        let size = |sectors: u64| {
+            rc_media::cue::wav_header(sectors).len() as u64 + sectors * rc_media::cue::SECTOR
+        };
+        let files = tracks.iter().map(|t| (track_file(t), size(t.sectors)));
+        let toc = tracks
+            .iter()
+            .map(|t| format!("{} {} {}\n", t.track, t.lba, t.sectors))
+            .collect();
+        (files.collect(), toc)
+    }
+
+    /// The audio tracks into `sink`.
+    fn write_audio(&mut self, sink: &mut dyn Sink) -> Result<(), Error> {
+        let (files, toc) = self.audio_files();
+        let tracks = self.tracks();
+        let Some(raw) = &mut self.audio else {
+            return Ok(());
+        };
+        let err = |e: rc_media::Error| e.to_string();
+        let io = |e: std::io::Error| e.to_string();
+        let mut buf = vec![0u8; 1 << 20];
+        for (t, (path, size)) in tracks.iter().zip(files) {
+            sink.begin(&path, size).map_err(err)?;
+            sink.write(&rc_media::cue::wav_header(t.sectors))
+                .map_err(err)?;
+            raw.seek(std::io::SeekFrom::Start(t.start * rc_media::cue::SECTOR))
+                .map_err(io)?;
+            let mut left = t.sectors * rc_media::cue::SECTOR;
+            while left > 0 {
+                let n = buf.len().min(left as usize);
+                raw.read_exact(&mut buf[..n]).map_err(io)?;
+                sink.write(&buf[..n]).map_err(err)?;
+                left -= n as u64;
+            }
+            sink.end().map_err(err)?;
+        }
+        sink.begin(TOC_FILE, toc.len() as u64).map_err(err)?;
+        sink.write(toc.as_bytes()).map_err(err)?;
+        sink.end().map_err(err)
     }
 
     fn in_cd_dirs(dirs: &[String], path: &str) -> bool {
@@ -370,15 +454,32 @@ impl Install {
         })
     }
 
+    /// The installer's files that a later one of the same path replaces (the path in lower case and
+    /// the size): InstallShield's own libraries are in the Polish installer twice, empty at first.
+    fn replaced(&self) -> std::collections::BTreeSet<(String, u64)> {
+        let mut last: BTreeMap<String, u64> = BTreeMap::new();
+        let mut out = std::collections::BTreeSet::new();
+        for e in self.installer.entries() {
+            let path = e.path.to_ascii_lowercase();
+            if let Some(size) = last.insert(path.clone(), e.size)
+                && size != e.size
+            {
+                out.insert((path, size));
+            }
+        }
+        out
+    }
+
     /// The game's directories and files (path, size) as [`Install::files`] writes them.
     pub fn plan(&self) -> (Vec<String>, Vec<(String, u64)>) {
         let dirs = self.dirs();
-        let supplied = self.supplied();
+        let (supplied, replaced) = (self.supplied(), self.replaced());
         let mut files: Vec<(String, u64)> = self
             .installer
             .entries()
             .iter()
             .filter(|e| !supplied.contains(&e.path.to_ascii_lowercase()))
+            .filter(|e| !replaced.contains(&(e.path.to_ascii_lowercase(), e.size)))
             .map(|e| (e.path.clone(), e.size))
             .collect();
         for (ar, paths) in &self.supplements {
@@ -397,6 +498,11 @@ impl Install {
                     .map(|e| (format!("cd/{}", e.path), e.size)),
             );
             files.push(("cd/volume-label.txt".into(), label.len() as u64 + 1));
+        }
+        let (tracks, toc) = self.audio_files();
+        if !tracks.is_empty() {
+            files.extend(tracks);
+            files.push((TOC_FILE.into(), toc.len() as u64));
         }
         for (_, to, size) in self.renamed() {
             files.push((to, size));
@@ -447,6 +553,9 @@ impl Install {
             }
             add("cd/x");
         }
+        if self.audio.is_some() {
+            add(TOC_FILE);
+        }
         dirs.into_iter().collect()
     }
 
@@ -458,10 +567,11 @@ impl Install {
         for d in self.dirs() {
             sink.dir(&d).map_err(err)?;
         }
-        let supplied = self.supplied();
+        let (supplied, replaced) = (self.supplied(), self.replaced());
         self.installer
             .extract_to(&mut NoDirs(sink), &|e| {
-                !supplied.contains(&e.path.to_ascii_lowercase())
+                let path = e.path.to_ascii_lowercase();
+                !supplied.contains(&path) && !replaced.contains(&(path, e.size))
             })
             .map_err(err)?;
         for (ar, paths) in &mut self.supplements {
@@ -483,6 +593,7 @@ impl Install {
             sink.write(text.as_bytes()).map_err(err)?;
             sink.end().map_err(err)?;
         }
+        self.write_audio(sink)?;
         for (to, data) in &self.from_cd {
             sink.begin(to, data.len() as u64).map_err(err)?;
             sink.write(data).map_err(err)?;
