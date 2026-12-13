@@ -163,10 +163,22 @@ fn overlay(@builtin(position) f: vec4<f32>) -> @location(0) vec4<f32> {
 "#;
 
 /// A draw of a pass: its pipeline, bindings and vertices.
+#[derive(Clone)]
 struct PassDraw {
     pipeline: wgpu::RenderPipeline,
     bind: wgpu::BindGroup,
     vertices: u32,
+}
+
+/// A pass's draw kept for the next frames: what it was made of, and the frame it was last used
+/// in. The same few come again each frame.
+struct KeptPass {
+    pass: Pass,
+    uniforms: [u32; 16],
+    src: wgpu::Texture,
+    quad: Option<wgpu::Texture>,
+    draw: PassDraw,
+    used: u64,
 }
 
 /// The passes' entry points.
@@ -215,6 +227,8 @@ pub(crate) struct Resident {
     /// Rows of the margins' colour to copy into them (`clear_margins`): the colour, the row
     /// pitch, the rows.
     margin_fill: Option<([u8; 4], u32, u32, wgpu::Buffer)>,
+    /// The passes' draws of the last frames (`pass_draw`).
+    passes: Vec<KeptPass>,
 }
 
 fn texture(
@@ -294,6 +308,7 @@ impl Resident {
             pipelines: std::collections::HashMap::new(),
             scratch: None,
             margin_fill: None,
+            passes: Vec::new(),
             lut: texture(device, "gamma", (256, 1), ALL),
             lut_of: None,
             present: None,
@@ -384,8 +399,17 @@ impl Renderer {
     ) -> PassDraw {
         use wgpu::util::DeviceExt;
         let device = self.device.clone();
-        let pipeline = self.resident().pipeline(&device, pass);
-        let r = self.resident.as_ref().expect("resident");
+        let r = self.resident();
+        let frame = r.frame;
+        if let Some(k) = r
+            .passes
+            .iter_mut()
+            .find(|k| k.pass == pass && k.uniforms == u && k.src == *src && k.quad.as_ref() == quad)
+        {
+            k.used = frame;
+            return k.draw.clone();
+        }
+        let pipeline = r.pipeline(&device, pass);
         let ubuf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("pass"),
             contents: bytemuck::cast_slice(&u),
@@ -416,11 +440,22 @@ impl Renderer {
                 },
             ],
         });
-        PassDraw {
+        let draw = PassDraw {
             pipeline,
             bind,
             vertices: if quad.is_some() { 4 } else { 3 },
-        }
+        };
+        // Those not used for some frames go, and the textures they hold with them.
+        r.passes.retain(|k| frame - k.used < 4);
+        r.passes.push(KeptPass {
+            pass,
+            uniforms: u,
+            src: src.clone(),
+            quad: quad.cloned(),
+            draw: draw.clone(),
+            used: frame,
+        });
+        draw
     }
 
     /// One render pass into `dst` (its pixels kept, `load`, or cleared) drawing `draws` in

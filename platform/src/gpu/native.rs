@@ -340,6 +340,9 @@ pub struct Renderer {
     ubytes: Vec<u8>,
     vbytes: Vec<u8>,
     seen: Vec<Vertex>,
+    /// The buffers those two are written into on their way to the GPU's, used again once the GPU is
+    /// done with them, and their size (`Queue::write_buffer` makes and drops one at each call).
+    belt: Option<(wgpu::util::StagingBelt, u64)>,
     /// Texture bind groups by the textures and samplers they hold, and the frame each was last
     /// used in (one made per draw before).
     binds: HashMap<BindKey, (wgpu::BindGroup, u64)>,
@@ -507,6 +510,7 @@ impl Renderer {
             ubytes: Vec::new(),
             vbytes: Vec::new(),
             seen: Vec::new(),
+            belt: None,
             binds: HashMap::new(),
             samplers: HashMap::new(),
             white,
@@ -1104,8 +1108,26 @@ impl Renderer {
         }
         let (ubuf, ubind) = self.uniform_buffer.clone().expect("made above");
         let vbuf = self.vertex_buffer.clone().expect("made above");
-        self.queue.write_buffer(&ubuf, 0, &ubytes);
-        self.queue.write_buffer(&vbuf, 0, &vbytes);
+        let mut enc = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("frame"),
+            });
+        // Written into a buffer of the belt, copied from there before the draws.
+        let need = (ubytes.len() + vbytes.len() + 256) as u64;
+        if self.belt.as_ref().is_none_or(|b| b.1 < need) {
+            let size = need.next_power_of_two().max(1 << 18);
+            let belt = wgpu::util::StagingBelt::new(self.device.clone(), size);
+            self.belt = Some((belt, size));
+        }
+        let belt = &mut self.belt.as_mut().expect("made above").0;
+        for (buffer, bytes) in [(&ubuf, &ubytes), (&vbuf, &vbytes)] {
+            if let Some(size) = wgpu::BufferSize::new(bytes.len() as u64) {
+                belt.write_buffer(&mut enc, buffer, 0, size)
+                    .copy_from_slice(bytes);
+            }
+        }
+        belt.finish_and_recall_on_submit(&enc);
         self.ubytes = ubytes;
         self.vbytes = vbytes;
         // Per run: its pipeline and texture bind group (made before the pass borrows them).
@@ -1178,11 +1200,6 @@ impl Renderer {
             }
             per_run.push((key, bind));
         }
-        let mut enc = self
-            .device
-            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("frame"),
-            });
         // Multisampled: the target's pixels into every sample first, in the first pass.
         let blit = msaa_view.as_ref().map(|_| {
             let bind = self.device.create_bind_group(&wgpu::BindGroupDescriptor {

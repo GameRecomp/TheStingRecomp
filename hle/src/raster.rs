@@ -144,34 +144,44 @@ fn in_front(t: &[Vert; 3]) -> bool {
 }
 
 /// A triangle clipped at the near plane (z = 0 in clip space, as Direct3D clips): none, itself,
-/// or the pieces of the part in front, as a fan. Pre-transformed triangles are not clipped.
-fn clip_near(t: [Vert; 3], vp: &[f32; 6]) -> Vec<[Vert; 3]> {
+/// or the pieces of the part in front, as a fan (two at most: a triangle cut by one plane has
+/// four corners at most). Pre-transformed triangles are not clipped. Without a list on the heap:
+/// it runs for every triangle drawn.
+fn clip_near(t: [Vert; 3], vp: &[f32; 6]) -> impl Iterator<Item = [Vert; 3]> {
+    let pieces = clip_near_pieces(t, vp);
+    pieces.into_iter().flatten()
+}
+
+fn clip_near_pieces(t: [Vert; 3], vp: &[f32; 6]) -> [Option<[Vert; 3]>; 2] {
     let z = |v: &Vert| v.clip.map(|c| c[2]);
     let (Some(za), Some(zb), Some(zc)) = (z(&t[0]), z(&t[1]), z(&t[2])) else {
-        return vec![t];
+        return [Some(t), None];
     };
     if za >= 0.0 && zb >= 0.0 && zc >= 0.0 {
-        return vec![t];
+        return [Some(t), None];
     }
     if za < 0.0 && zb < 0.0 && zc < 0.0 {
-        return Vec::new();
+        return [None, None];
     }
     let zs = [za, zb, zc];
-    let mut poly: Vec<Vert> = Vec::with_capacity(4);
+    let mut poly = [Vert::default(); 4];
+    let mut n = 0;
+    let mut push = |v: Vert| {
+        poly[n] = v;
+        n += 1;
+    };
     for i in 0..3 {
         let j = (i + 1) % 3;
         let (a, b) = (&t[i], &t[j]);
         if zs[i] >= 0.0 {
-            poly.push(*a);
+            push(*a);
         }
         if (zs[i] >= 0.0) != (zs[j] >= 0.0) {
             let k = zs[i] / (zs[i] - zs[j]);
-            poly.push(lerp_vert(a, b, k, vp));
+            push(lerp_vert(a, b, k, vp));
         }
     }
-    (1..poly.len().saturating_sub(1))
-        .map(|i| [poly[0], poly[i], poly[i + 1]])
-        .collect()
+    [1, 2].map(|i| (i + 1 < n).then(|| [poly[0], poly[i], poly[i + 1]]))
 }
 
 fn transform(v: [f32; 4], mx: &[f32; 16]) -> [f32; 4] {
@@ -1270,26 +1280,36 @@ pub fn gpu_draw(
     if verts.is_empty() {
         return None;
     }
-    let idx: Vec<usize> = indices
-        .iter()
-        .map(|&i| usize::from(i))
-        .filter(|&i| i < verts.len())
-        .collect();
-    let plain = indices.is_empty();
-    let n = if plain { verts.len() } else { idx.len() };
-    let at = |i: usize| if plain { i } else { idx[i] };
-    // The corners of triangle `i` of a list, strip or fan.
-    let (count, corners): (usize, fn(usize) -> [usize; 3]) = match primitive {
-        4 => (n / 3, |i| [3 * i, 3 * i + 1, 3 * i + 2]),
-        5 => (n.saturating_sub(2), |i| {
-            if i % 2 == 0 {
-                [i, i + 1, i + 2]
-            } else {
-                [i + 1, i, i + 2]
-            }
-        }),
-        6 => (n.saturating_sub(2), |i| [0, i + 1, i + 2]),
+    // The vertices in order without indices, else those the indices name (the ones past the
+    // vertices left out, which no game's draw should have: a list made only then).
+    let in_order = indices.is_empty();
+    let kept: Option<Vec<u16>> =
+        indices
+            .iter()
+            .any(|&i| usize::from(i) >= verts.len())
+            .then(|| {
+                let known = |&i: &u16| usize::from(i) < verts.len();
+                indices.iter().copied().filter(known).collect()
+            });
+    let indices = kept.as_deref().unwrap_or(indices);
+    let n = if in_order { verts.len() } else { indices.len() };
+    let at = |i: usize| {
+        if in_order {
+            i
+        } else {
+            usize::from(indices[i])
+        }
+    };
+    let count = match primitive {
+        4 => n / 3,
+        5 | 6 => n.saturating_sub(2),
         _ => return None,
+    };
+    let corners = |k: usize| match primitive {
+        4 => (at(3 * k), at(3 * k + 1), at(3 * k + 2)),
+        5 if k.is_multiple_of(2) => (at(k), at(k + 1), at(k + 2)),
+        5 => (at(k + 1), at(k), at(k + 2)),
+        _ => (at(0), at(k + 1), at(k + 2)),
     };
     let cull = rs(st, RS_CULLMODE, 3);
     let flat = rs(st, RS_SHADEMODE, 2) == 1;
@@ -1304,7 +1324,7 @@ pub fn gpu_draw(
         box0,
     };
     let mut out = Vec::with_capacity(count * 3);
-    for [a, b, c] in (0..count).map(|i| corners(i).map(at)) {
+    for (a, b, c) in (0..count).map(corners) {
         let (va, mut vb, mut vc) = (verts[a], verts[b], verts[c]);
         if flat {
             vb.diffuse = va.diffuse;
@@ -1327,7 +1347,9 @@ pub fn gpu_draw(
         if in_front(&t) {
             push(&t);
         } else {
-            clip_near(t, &st.viewport).iter().for_each(push);
+            for t in clip_near(t, &st.viewport) {
+                push(&t);
+            }
         }
     }
     if out.is_empty() {
@@ -1604,20 +1626,20 @@ mod tests {
             vert([1.0, 0.0, 0.5, 1.0]),
             vert([0.0, 1.0, 0.5, 1.0]),
         ];
-        assert_eq!(clip_near(front, &vp).len(), 1);
+        assert_eq!(clip_near(front, &vp).count(), 1);
         let behind = [
             vert([0.0, 0.0, -0.5, 1.0]),
             vert([1.0, 0.0, -0.5, 1.0]),
             vert([0.0, 1.0, -0.1, 1.0]),
         ];
-        assert!(clip_near(behind, &vp).is_empty());
+        assert_eq!(clip_near(behind, &vp).count(), 0);
         // One vertex behind: a quad in front, two triangles, all on the plane or in front of it.
         let one = [
             vert([0.0, 0.0, -1.0, 1.0]),
             vert([1.0, 0.0, 1.0, 1.0]),
             vert([0.0, 1.0, 1.0, 1.0]),
         ];
-        let pieces = clip_near(one, &vp);
+        let pieces: Vec<_> = clip_near(one, &vp).collect();
         assert_eq!(pieces.len(), 2);
         for t in &pieces {
             for v in t {
@@ -1630,10 +1652,10 @@ mod tests {
             vert([1.0, 0.0, -1.0, 1.0]),
             vert([0.0, 1.0, -1.0, 1.0]),
         ];
-        assert_eq!(clip_near(two, &vp).len(), 1);
+        assert_eq!(clip_near(two, &vp).count(), 1);
         // Pre-transformed vertices are left alone.
         let raw = [Vert::default(); 3];
-        assert_eq!(clip_near(raw, &vp).len(), 1);
+        assert_eq!(clip_near(raw, &vp).count(), 1);
     }
 
     #[test]
