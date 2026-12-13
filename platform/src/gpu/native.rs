@@ -248,6 +248,27 @@ type PipelineKey = (Option<(u32, u32)>, Option<(u32, bool)>, u32, bool, bool);
 /// Samples per pixel with antialiasing on (`render::antialias`).
 const MSAA: u32 = 4;
 
+/// The bytes the game's textures may take on the GPU (`Renderer::evict_textures`): little on the
+/// Switch, whose GPU shares the memory with the 768 MiB of the guest's and everything else's,
+/// more on phones, much on a desktop's graphics card; `RC_TEXTURE_BUDGET` (MiB) sets another.
+const DEFAULT_TEXTURE_BUDGET: u64 = if cfg!(target_os = "horizon") {
+    160 << 20
+} else if cfg!(any(target_os = "android", target_os = "ios")) {
+    384 << 20
+} else {
+    1 << 30
+};
+
+fn texture_budget() -> u64 {
+    static BUDGET: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    *BUDGET.get_or_init(|| {
+        std::env::var("RC_TEXTURE_BUDGET")
+            .ok()
+            .and_then(|v| v.parse::<u64>().ok())
+            .map_or(DEFAULT_TEXTURE_BUDGET, |mib| mib << 20)
+    })
+}
+
 /// The target's pixels into a multisampled target: every sample of a pixel gets its colour.
 const BLIT: &str = r#"
 @group(0) @binding(0) var src: texture_2d<f32>;
@@ -287,8 +308,11 @@ pub struct Renderer {
     uniform_layout: wgpu::BindGroupLayout,
     texture_layout: wgpu::BindGroupLayout,
     pipelines: HashMap<PipelineKey, wgpu::RenderPipeline>,
-    /// By the texture's key and whether it has mipmaps.
-    textures: HashMap<TextureKey, (wgpu::TextureView, u64)>,
+    /// The game's textures on the GPU, by their key and whether they have mipmaps: the view, the
+    /// frame it was last used in, its bytes.
+    textures: HashMap<TextureKey, (wgpu::TextureView, u64, u64)>,
+    /// The bytes of `textures` together (kept within `texture_budget`).
+    texture_bytes: u64,
     samplers: HashMap<SamplerKey, wgpu::Sampler>,
     /// How many samples the GPU takes along a texture at most (1: it cannot).
     anisotropy: u16,
@@ -477,6 +501,7 @@ impl Renderer {
             texture_layout,
             pipelines: HashMap::new(),
             textures: HashMap::new(),
+            texture_bytes: 0,
             uniform_buffer: None,
             vertex_buffer: None,
             ubytes: Vec::new(),
@@ -669,12 +694,44 @@ impl Renderer {
                 &data,
             )
             .create_view(&wgpu::TextureViewDescriptor::default());
-        if self.textures.len() > 2048 {
-            // Drop what was not used for a while.
-            self.textures.retain(|_, v| frame.saturating_sub(v.1) < 600);
-        }
-        self.textures.insert((t.key, mips), (view.clone(), frame));
+        let bytes = data.len() as u64;
+        self.texture_bytes += bytes;
+        self.textures
+            .insert((t.key, mips), (view.clone(), frame, bytes));
+        self.evict_textures();
         view
+    }
+
+    /// Over the budget (`texture_budget`): the textures used longest ago dropped (not this frame's), with the
+    /// bind groups that hold them, down to three quarters of it. A game's pages come again and
+    /// again as the levels load them (and larger with smooth textures): kept by their count, they
+    /// filled the memory of a GPU that shares it (the Switch's lost its device after some worlds).
+    fn evict_textures(&mut self) {
+        let budget = texture_budget();
+        if self.texture_bytes <= budget {
+            return;
+        }
+        let frame = self.frame;
+        let mut old: Vec<(TextureKey, u64, u64)> = self
+            .textures
+            .iter()
+            .filter(|(_, v)| v.1 < frame)
+            .map(|(k, v)| (*k, v.1, v.2))
+            .collect();
+        old.sort_unstable_by_key(|e| e.1);
+        let mut gone = std::collections::HashSet::new();
+        for (key, _, bytes) in old {
+            if self.texture_bytes <= budget / 4 * 3 {
+                break;
+            }
+            self.textures.remove(&key);
+            self.texture_bytes -= bytes;
+            gone.insert(key);
+        }
+        self.binds.retain(|k, _| {
+            !k.iter()
+                .any(|(t, s)| t.is_some_and(|t| gone.contains(&(t, s.3))))
+        });
     }
 
     fn sampler(&mut self, key: SamplerKey) -> wgpu::Sampler {
