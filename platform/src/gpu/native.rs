@@ -12,28 +12,58 @@ use wgpu::util::DeviceExt;
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 struct Uniforms {
-    /// Per stage: cop, ca1, ca2, aop / aa1, aa2, coords, enabled.
-    stage: [[u32; 4]; 4],
     factor: [f32; 4],
     fog_color: [f32; 4],
     /// viewport width, height, fog start, fog end
     view: [f32; 4],
-    /// alpha func (0 off), alpha ref bits, fog mode (0 off, 1 vertex, 2 table), flags
-    /// (1 specular add, 2 keyed, 4 texture 0, 8 texture 1)
-    misc: [u32; 4],
-    /// Target pixels per screen pixel (x, y), 1 to sample a pixel-exact draw at the screen's
-    /// pixel centres, and how much larger texture 0 is (`Draw::enlarged`, 0 when it is not).
+    /// The alpha test's reference (0..1).
+    alpha: [f32; 4],
+    /// Target pixels per screen pixel (x, y), and how much larger texture 0 is
+    /// (`Draw::enlarged`, 0 when it is not).
     snap: [f32; 4],
-    _pad: [u32; 4],
 }
 
+/// Direct3D 7's pixel pipeline. What a draw's state decides is a constant of its pipeline
+/// (`Special`), not read for each pixel: the driver compiles only what the state needs (the
+/// games use few combinations), without the textures it does not sample, and without the
+/// `discard` where nothing is discarded (with one the GPU cannot leave out hidden pixels early).
 const SHADER: &str = r#"
+// The stages: colour operation and arguments, alpha operation and arguments, coordinate set.
+override ON0: bool;
+override COP0: u32;
+override CA10: u32;
+override CA20: u32;
+override AOP0: u32;
+override AA10: u32;
+override AA20: u32;
+override COORDS0: u32;
+override ON1: bool;
+override COP1: u32;
+override CA11: u32;
+override CA21: u32;
+override AOP1: u32;
+override AA11: u32;
+override AA21: u32;
+override COORDS1: u32;
+// Textures bound, colour-keyed texels left out, specular added.
+override TEX0: bool;
+override TEX1: bool;
+override KEYED: bool;
+override SPECULAR: bool;
+// The alpha test's function (0 off), the fog (0 off, 1 vertex, 2 table).
+override ALPHA: u32;
+override FOG: u32;
+// Pixel-exact triangles sampled at the screen's pixel centres, from an enlarged texture 0;
+// triangles that cover a piece of it (`Vertex::box0`).
+override EXACT: bool;
+override ENLARGED: bool;
+override BOXED: bool;
+
 struct U {
-    stage: array<vec4<u32>, 4>,
     factor: vec4<f32>,
     fog_color: vec4<f32>,
     view: vec4<f32>,
-    misc: vec4<u32>,
+    alpha: vec4<f32>,
     snap: vec4<f32>,
 };
 @group(0) @binding(0) var<uniform> u: U;
@@ -129,71 +159,99 @@ fn compare(f: u32, a: f32, b: f32) -> bool {
     }
 }
 
+// Texture 0's coordinates.
+fn coords0(i: Out, d: vec2<f32>) -> vec2<f32> {
+    var uv0 = i.uv0;
+    if (EXACT) { uv0 = i.uv0 + dpdx(i.uv0) * d.x + dpdy(i.uv0) * d.y; }
+    if (ENLARGED) {
+        // An enlarged texture on a pixel-exact triangle: the texel the game's pixel shows (at
+        // its centre), sampled within at where this pixel lies in the game's pixel.
+        let game = i.clip.xy / u.snap.xy;
+        let dc = (floor(game) + 0.5) * u.snap.xy - i.clip.xy;
+        let gx = dpdx(i.uv0);
+        let gy = dpdy(i.uv0);
+        let at_centre = i.uv0 + gx * dc.x + gy * dc.y;
+        let size = vec2<f32>(textureDimensions(t0)) / max(u.snap.w, 1.0);
+        let f = fract(game);
+        // Half an enlarged texel inside the game's texel at most: filtered, a sample nearer its
+        // edge takes in the next texel on the page (beside a glyph a transparent black one, a
+        // dark line; beside a piece of a window's frame the next piece).
+        let inset = 0.5 / max(u.snap.w, 1.0);
+        let within = clamp(
+            vec2<f32>(select(f.x, 1.0 - f.x, gx.x < 0.0), select(f.y, 1.0 - f.y, gy.y < 0.0)),
+            vec2<f32>(inset),
+            vec2<f32>(1.0 - inset),
+        );
+        let sub = (floor(at_centre * size) + within) / size;
+        uv0 = select(uv0, sub, i.exact > 0.5);
+    }
+    if (BOXED) {
+        // A piece's texels (`Vertex::box0`): filtering takes nothing from beside them on the
+        // page.
+        let texels = vec2<f32>(textureDimensions(t0));
+        let mid = (i.box0.xy + i.box0.zw) * 0.5;
+        let within_box = clamp(
+            uv0,
+            min(i.box0.xy + 0.5 / texels, mid),
+            max(i.box0.zw - 0.5 / texels, mid),
+        );
+        uv0 = select(within_box, uv0, i.box0.z < i.box0.x);
+    }
+    return uv0;
+}
+
+// A stage: `c` its colour operation and arguments, `a` the alpha's.
+fn stage(c: vec3<u32>, a: vec3<u32>, i: Out, current: vec4<f32>, tex: vec4<f32>) -> vec4<f32> {
+    let v = op(c.x, arg(c.y, i.diffuse, current, tex, i.specular), arg(c.z, i.diffuse, current, tex, i.specular), i.diffuse.a, tex.a, current.a);
+    var next = vec4<f32>(clamp(v.rgb, vec3<f32>(0.0), vec3<f32>(1.0)), current.a);
+    if (a.x != 1u) {
+        let al = op(a.x, arg(a.y, i.diffuse, current, tex, i.specular), arg(a.z, i.diffuse, current, tex, i.specular), i.diffuse.a, tex.a, current.a);
+        next.a = clamp(al.a, 0.0, 1.0);
+    }
+    return next;
+}
+
 @fragment
 fn fs(i: Out) -> @location(0) vec4<f32> {
     // A pixel-exact draw on a larger target: its coordinates moved to the centre of the screen
     // pixel this pixel belongs to (along their gradients).
-    let centre = (floor(i.clip.xy / u.snap.xy) + 0.5) * u.snap.xy;
-    let d = select(vec2<f32>(0.0), centre - i.clip.xy, u.snap.z != 0.0 && i.exact > 0.5);
-    var uv0 = i.uv0 + dpdx(i.uv0) * d.x + dpdy(i.uv0) * d.y;
-    // An enlarged texture on a pixel-exact triangle: the texel the game's pixel shows (at its
-    // centre), sampled within at where this pixel lies in the game's pixel.
-    let game = i.clip.xy / u.snap.xy;
-    let dc = (floor(game) + 0.5) * u.snap.xy - i.clip.xy;
-    let gx = dpdx(i.uv0);
-    let gy = dpdy(i.uv0);
-    let at_centre = i.uv0 + gx * dc.x + gy * dc.y;
-    let size = vec2<f32>(textureDimensions(t0)) / max(u.snap.w, 1.0);
-    let f = fract(game);
-    // Half an enlarged texel inside the game's texel at most: filtered, a sample nearer its edge
-    // takes in the next texel on the page (beside a glyph a transparent black one, a dark line;
-    // beside a piece of a window's frame the next piece).
-    let inset = 0.5 / max(u.snap.w, 1.0);
-    let within = clamp(
-        vec2<f32>(select(f.x, 1.0 - f.x, gx.x < 0.0), select(f.y, 1.0 - f.y, gy.y < 0.0)),
-        vec2<f32>(inset),
-        vec2<f32>(1.0 - inset),
-    );
-    let sub = (floor(at_centre * size) + within) / size;
-    uv0 = select(uv0, sub, u.snap.w > 1.5 && i.exact > 0.5);
-    // A piece's texels (`Vertex::box0`): filtering takes nothing from beside them on the page.
-    let texels = vec2<f32>(textureDimensions(t0));
-    let mid = (i.box0.xy + i.box0.zw) * 0.5;
-    let within_box = clamp(
-        uv0,
-        min(i.box0.xy + 0.5 / texels, mid),
-        max(i.box0.zw - 0.5 / texels, mid),
-    );
-    uv0 = select(within_box, uv0, i.box0.z < i.box0.x);
-    let uv1 = i.uv1 + dpdx(i.uv1) * d.x + dpdy(i.uv1) * d.y;
-    // Both textures are sampled in uniform control flow, then used as the stages say.
-    let c0 = textureSample(t0, s0, select(uv0, uv1, u.stage[1].z == 1u));
-    let c1 = textureSample(t1, s1, select(uv0, uv1, u.stage[3].z == 1u));
+    var d = vec2<f32>(0.0);
+    if (EXACT) {
+        let centre = (floor(i.clip.xy / u.snap.xy) + 0.5) * u.snap.xy;
+        d = select(vec2<f32>(0.0), centre - i.clip.xy, i.exact > 0.5);
+    }
+    var uv0 = i.uv0;
+    var uv1 = i.uv1;
+    if (TEX0 || TEX1) {
+        uv0 = coords0(i, d);
+        if (EXACT) { uv1 = i.uv1 + dpdx(i.uv1) * d.x + dpdy(i.uv1) * d.y; }
+    }
+    // The textures are sampled in uniform control flow, then used as the stages say.
+    var c0 = vec4<f32>(1.0);
+    var c1 = vec4<f32>(1.0);
+    if (TEX0) { c0 = textureSample(t0, s0, select(uv0, uv1, COORDS0 == 1u)); }
+    if (TEX1) { c1 = textureSample(t1, s1, select(uv0, uv1, COORDS1 == 1u)); }
     var current = i.diffuse;
     var keyed = false;
-    for (var s = 0u; s < 2u; s = s + 1u) {
-        let a = u.stage[2u * s];
-        let b = u.stage[2u * s + 1u];
-        if (b.w == 0u) { break; }
-        var tex = vec4<f32>(1.0);
-        if (s == 0u && (u.misc.w & 4u) != 0u) { tex = c0; }
-        if (s == 1u && (u.misc.w & 8u) != 0u) { tex = c1; }
-        if ((u.misc.w & 2u) != 0u && all(tex == vec4<f32>(0.0))) { keyed = true; }
-        var next = current;
-        let c = op(a.x, arg(a.y, i.diffuse, current, tex, i.specular), arg(a.z, i.diffuse, current, tex, i.specular), i.diffuse.a, tex.a, current.a);
-        next = vec4<f32>(clamp(c.rgb, vec3<f32>(0.0), vec3<f32>(1.0)), current.a);
-        if (a.w != 1u) {
-            let al = op(a.w, arg(b.x, i.diffuse, current, tex, i.specular), arg(b.y, i.diffuse, current, tex, i.specular), i.diffuse.a, tex.a, current.a);
-            next.a = clamp(al.a, 0.0, 1.0);
-        }
-        current = next;
+    if (ON0) {
+        if (KEYED && all(c0 == vec4<f32>(0.0))) { keyed = true; }
+        current = stage(vec3<u32>(COP0, CA10, CA20), vec3<u32>(AOP0, AA10, AA20), i, current, c0);
     }
-    if ((u.misc.w & 1u) != 0u) { current = vec4<f32>(min(current.rgb + i.specular.rgb, vec3<f32>(1.0)), current.a); }
-    if (keyed) { discard; }
-    if (u.misc.x != 0u && !compare(u.misc.x, current.a, bitcast<f32>(u.misc.y))) { discard; }
-    if (u.misc.z == 1u) {
+    if (ON1) {
+        if (KEYED && all(c1 == vec4<f32>(0.0))) { keyed = true; }
+        current = stage(vec3<u32>(COP1, CA11, CA21), vec3<u32>(AOP1, AA11, AA21), i, current, c1);
+    }
+    if (SPECULAR) { current = vec4<f32>(min(current.rgb + i.specular.rgb, vec3<f32>(1.0)), current.a); }
+    if (KEYED) {
+        if (keyed) { discard; }
+    }
+    if (ALPHA != 0u) {
+        if (!compare(ALPHA, current.a, u.alpha.x)) { discard; }
+    }
+    if (FOG == 1u) {
         current = vec4<f32>(mix(u.fog_color.rgb, current.rgb, clamp(i.specular.a, 0.0, 1.0)), current.a);
-    } else if (u.misc.z == 2u) {
+    }
+    if (FOG == 2u) {
         var f = 1.0;
         if (u.view.w > u.view.z) { f = clamp((u.view.w - i.eye) / (u.view.w - u.view.z), 0.0, 1.0); }
         current = vec4<f32>(mix(u.fog_color.rgb, current.rgb, f), current.a);
@@ -242,8 +300,129 @@ type TextureKey = ((u32, u32, u32), bool);
 type SamplerKey = (bool, bool, bool, bool);
 
 /// Blend factors, depth test and write, the target's samples per pixel, whether it draws rims
-/// (see [`rims`]: depth pushed back), and whether it writes alpha (`Draw::target_alpha`).
-type PipelineKey = (Option<(u32, u32)>, Option<(u32, bool)>, u32, bool, bool);
+/// (see [`rims`]: depth pushed back), whether it writes alpha (`Draw::target_alpha`), and the
+/// shader's constants.
+type PipelineKey = (
+    Option<(u32, u32)>,
+    Option<(u32, bool)>,
+    u32,
+    bool,
+    bool,
+    Special,
+);
+
+/// What of a draw's state the shader is compiled for (the `override`s of `SHADER`); what makes
+/// no difference to a draw is left at its default, so draws that look alike share a shader.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+struct Special {
+    /// Per stage in use: cop, ca1, ca2, aop, aa1, aa2, coords.
+    stages: [Option<[u32; 7]>; 2],
+    textures: [bool; 2],
+    keyed: bool,
+    specular: bool,
+    alpha: u32,
+    fog: u32,
+    exact: bool,
+    enlarged: bool,
+    boxed: bool,
+}
+
+impl Special {
+    /// For `d`, drawn `scaled` (larger than the screen) or not.
+    fn of(d: &Draw, scaled: bool) -> Special {
+        let mut stages = [None; 2];
+        for (to, s) in stages.iter_mut().zip(&d.stages) {
+            *to = Some([s.cop, s.ca1, s.ca2, s.aop, s.aa1, s.aa2, s.coords]);
+        }
+        let textures = [0, 1].map(|i| stages[i].is_some() && d.textures[i].is_some());
+        let sampled = textures != [false; 2];
+        Special {
+            stages,
+            textures,
+            keyed: d.keyed && sampled,
+            specular: d.specular_add,
+            alpha: d.alpha_test.map_or(0, |a| a.0),
+            fog: d
+                .fog
+                .map_or(0, |(_, table)| if table.is_some() { 2 } else { 1 }),
+            exact: sampled && d.pixel_exact && scaled,
+            enlarged: sampled && d.pixel_exact && d.enlarged > 1,
+            boxed: sampled && d.vertices.iter().any(|v| !free(&v.box0)),
+        }
+    }
+
+    /// The combinations The Sting draws its world with (counted in the city, a room and the menu):
+    /// compiled when the renderer starts, not when the first such draw comes in the middle of a
+    /// game.
+    fn usual() -> Vec<Special> {
+        let stage = |coords| Some([4, 2, 0, 4, 2, 0, coords]);
+        let mut out = Vec::new();
+        for fog in [0, 2] {
+            out.push(Special {
+                stages: [stage(0), None],
+                fog,
+                ..Special::default()
+            });
+            for (alpha, boxed) in [(0, true), (0, false), (5, true)] {
+                out.push(Special {
+                    stages: [stage(0), None],
+                    textures: [true, false],
+                    alpha,
+                    fog,
+                    boxed,
+                    ..Special::default()
+                });
+            }
+        }
+        // A light map alone, and one over the texture.
+        for boxed in [true, false] {
+            for (stages, textures) in [
+                ([stage(1), None], [true, false]),
+                ([stage(0), Some([4, 2, 1, 3, 2, 1, 1])], [true, true]),
+            ] {
+                out.push(Special {
+                    stages,
+                    textures,
+                    fog: 2,
+                    boxed,
+                    ..Special::default()
+                });
+            }
+        }
+        out
+    }
+
+    fn constants(&self) -> Vec<(&'static str, f64)> {
+        const NAMES: [[&str; 7]; 2] = [
+            ["COP0", "CA10", "CA20", "AOP0", "AA10", "AA20", "COORDS0"],
+            ["COP1", "CA11", "CA21", "AOP1", "AA11", "AA21", "COORDS1"],
+        ];
+        let on = |b: bool| f64::from(u8::from(b));
+        let mut out = vec![
+            ("ON0", on(self.stages[0].is_some())),
+            ("ON1", on(self.stages[1].is_some())),
+            ("TEX0", on(self.textures[0])),
+            ("TEX1", on(self.textures[1])),
+            ("KEYED", on(self.keyed)),
+            ("SPECULAR", on(self.specular)),
+            ("ALPHA", f64::from(self.alpha)),
+            ("FOG", f64::from(self.fog)),
+            ("EXACT", on(self.exact)),
+            ("ENLARGED", on(self.enlarged)),
+            ("BOXED", on(self.boxed)),
+        ];
+        for (names, stage) in NAMES.iter().zip(&self.stages) {
+            let values = stage.unwrap_or_default();
+            out.extend(names.iter().zip(values).map(|(n, v)| (*n, f64::from(v))));
+        }
+        out
+    }
+}
+
+/// Whether a `Vertex::box0` leaves its triangle sampled freely ([`super::NO_BOX`]).
+fn free(b: &[f32; 4]) -> bool {
+    b[2] < b[0]
+}
 
 /// Samples per pixel with antialiasing on (`render::antialias`).
 const MSAA: u32 = 4;
@@ -487,7 +666,7 @@ impl Renderer {
                 count: None,
             }],
         });
-        Renderer {
+        let mut r = Renderer {
             msaa,
             anisotropy: if anisotropic { 16 } else { 1 },
             blit_layout,
@@ -516,12 +695,17 @@ impl Renderer {
             white,
             target: None,
             frame: 0,
+        };
+        for s in Special::usual() {
+            r.pipeline((None, Some((4, true)), 1, false, false, s));
         }
+        r
     }
 
     fn pipeline(&mut self, key: PipelineKey) -> &wgpu::RenderPipeline {
         let (device, shader, layout) = (&self.device, &self.shader, &self.layout);
         self.pipelines.entry(key).or_insert_with(|| {
+            let constants = key.5.constants();
             let attrs = wgpu::vertex_attr_array![0 => Float32x4, 1 => Float32x4, 2 => Float32x4, 3 => Float32x2, 4 => Float32x2, 5 => Float32, 6 => Float32, 7 => Float32x4];
             let blend = key.0.map(|(s, d)| wgpu::BlendState {
                 color: wgpu::BlendComponent {
@@ -575,7 +759,10 @@ impl Renderer {
                 fragment: Some(wgpu::FragmentState {
                     module: shader,
                     entry_point: Some("fs"),
-                    compilation_options: Default::default(),
+                    compilation_options: wgpu::PipelineCompilationOptions {
+                        constants: &constants,
+                        ..Default::default()
+                    },
                     targets: &[Some(wgpu::ColorTargetState {
                         format: wgpu::TextureFormat::Rgba8Unorm,
                         blend,
@@ -969,49 +1156,25 @@ impl Renderer {
         let mut uniforms = <Uniforms as bytemuck::Zeroable>::zeroed();
         for (k, d) in draws.iter().enumerate() {
             let mut u = Uniforms {
-                stage: [[0; 4]; 4],
                 factor: d.factor,
                 fog_color: d.fog.map_or([0.0; 4], |f| f.0),
                 view: [view.0 as f32, view.1 as f32, 0.0, 0.0],
-                misc: [0; 4],
+                alpha: [d.alpha_test.map_or(0.0, |a| a.1), 0.0, 0.0, 0.0],
                 snap: [
                     width as f32 / view.0 as f32,
                     height as f32 / view.1 as f32,
-                    if d.pixel_exact && (width, height) != view {
-                        1.0
-                    } else {
-                        0.0
-                    },
+                    0.0,
                     if d.pixel_exact && d.enlarged > 1 {
                         d.enlarged as f32
                     } else {
                         0.0
                     },
                 ],
-                _pad: [0; 4],
             };
-            for (s, st) in d.stages.iter().take(2).enumerate() {
-                u.stage[2 * s] = [st.cop, st.ca1, st.ca2, st.aop];
-                u.stage[2 * s + 1] = [st.aa1, st.aa2, st.coords, 1];
+            if let Some((_, Some((s, e)))) = d.fog {
+                (u.view[2], u.view[3]) = (s, e);
             }
-            if let Some((f, r)) = d.alpha_test {
-                u.misc[0] = f;
-                u.misc[1] = r.to_bits();
-            }
-            if let Some((_, table)) = d.fog {
-                match table {
-                    Some((s, e)) => {
-                        u.misc[2] = 2;
-                        u.view[2] = s;
-                        u.view[3] = e;
-                    }
-                    None => u.misc[2] = 1,
-                }
-            }
-            u.misc[3] = u32::from(d.specular_add)
-                | if d.keyed { 2 } else { 0 }
-                | if d.textures[0].is_some() { 4 } else { 0 }
-                | if d.textures[1].is_some() { 8 } else { 0 };
+            let special = Special::of(d, (width, height) != view);
             let same_uniforms = k > 0 && bytemuck::bytes_of(&u) == bytemuck::bytes_of(&uniforms);
             if !same_uniforms {
                 ubytes.resize(ubytes.len().next_multiple_of(256), 0);
@@ -1022,12 +1185,22 @@ impl Renderer {
             let joins = same_uniforms
                 && !cleared.contains(&k)
                 && runs.last().is_some_and(|r| r.mips == mips)
-                && runs.last().is_some_and(|r| joins(draws[r.draws.start], d));
+                && runs.last().is_some_and(|r| {
+                    let alike = Special {
+                        boxed: r.special.boxed,
+                        ..special
+                    };
+                    r.special == alike && joins(draws[r.draws.start], d)
+                });
             match runs.last_mut() {
-                Some(r) if joins => r.draws.end = k + 1,
+                Some(r) if joins => {
+                    r.draws.end = k + 1;
+                    r.special.boxed |= special.boxed;
+                }
                 _ => runs.push(Run {
                     draws: k..k + 1,
                     mips,
+                    special,
                     uniforms: ((ubytes.len() - 1) / 256 * 256) as u32,
                     own: 0..0,
                     rim: 0..0,
@@ -1134,10 +1307,10 @@ impl Renderer {
         let mut per_run = Vec::new();
         for r in &runs {
             let d = draws[r.draws.start];
-            let key: PipelineKey = (d.blend, d.depth, samples, false, d.target_alpha);
+            let key: PipelineKey = (d.blend, d.depth, samples, false, d.target_alpha, r.special);
             self.pipeline(key);
             if !r.rim.is_empty() {
-                self.pipeline((d.blend, d.depth, samples, true, d.target_alpha));
+                self.pipeline((key.0, key.1, key.2, true, key.4, key.5));
             }
             let bkey: BindKey = [0, 1].map(|i| match &d.textures[i] {
                 Some(t) => (
@@ -1285,7 +1458,7 @@ impl Renderer {
                     if textures.replace(bind) != Some(bind) {
                         pass.set_bind_group(1, bind, &[]);
                     }
-                    let rims = (key.0, key.1, key.2, true, key.4);
+                    let rims = (key.0, key.1, key.2, true, key.4, key.5);
                     for (key, range) in [(*key, &r.own), (rims, &r.rim)] {
                         if range.is_empty() {
                             continue;
@@ -1396,6 +1569,8 @@ impl Renderer {
 struct Run {
     draws: std::ops::Range<usize>,
     mips: bool,
+    /// The shader's constants (`boxed` if any of the draws is).
+    special: Special,
     uniforms: u32,
     own: std::ops::Range<u32>,
     rim: std::ops::Range<u32>,
