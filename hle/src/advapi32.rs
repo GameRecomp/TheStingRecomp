@@ -77,6 +77,14 @@ fn default(key: &str, name: &str) -> Option<(u32, Vec<u8>)> {
     f.and_then(|f| f(key, &name.to_ascii_uppercase()))
 }
 
+static THERE: Mutex<Option<fn(key: &str) -> bool>> = Mutex::new(None);
+
+/// Sets which keys (upper case) are there before anything was stored in them: those the fixed
+/// values and defaults are for. A game that finds no key does not ask for the values in it.
+pub fn set_there(f: fn(key: &str) -> bool) {
+    *THERE.lock().expect("keys") = Some(f);
+}
+
 static INSTALL: Mutex<&[(&str, &str, &str)]> = Mutex::new(&[]);
 
 /// Sets what stands in for the installer's entries when the install has none: keys, names and texts.
@@ -264,7 +272,8 @@ fn open(c: &mut Cpu, parent: u32, sub: u32, out: u32, create: bool) -> u32 {
         return 6; // ERROR_INVALID_HANDLE
     };
     if !r.keys.contains_key(&key) {
-        if !create {
+        let there = *THERE.lock().expect("keys");
+        if !create && !there.is_some_and(|f| f(&key)) {
             return ERROR_FILE_NOT_FOUND;
         }
         // The key and its parents.

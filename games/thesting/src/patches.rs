@@ -1213,6 +1213,8 @@ pub fn register(exe: &[u8]) {
     rc_hle::ddraw::set_wide_copies(true);
     rc_hle::advapi32::set_fixed(fixed);
     rc_hle::advapi32::set_defaults(default);
+    // The 2.x releases find no settings at their first start: they would begin with 640x480.
+    rc_hle::advapi32::set_there(is_settings);
     rc_hle::advapi32::set_install(&INSTALL);
     rc_hle::ddraw::set_modes(rc_hle::ddraw::Modes {
         offered: modes,
