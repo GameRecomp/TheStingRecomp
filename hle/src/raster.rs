@@ -1337,6 +1337,23 @@ pub fn set_still_layers(on: bool) {
     let _ = on;
 }
 
+/// Whether a matrix keeps (1) or mirrors (-1) what it is applied to: for a projection, whether
+/// a triangle clockwise on the screen faces the eye as it does with Direct3D's own.
+#[cfg(feature = "gpu")]
+fn handedness(m: &[f32; 16]) -> f32 {
+    let (a, b, c) = ([m[0], m[1], m[2]], [m[4], m[5], m[6]], [m[8], m[9], m[10]]);
+    // (A projection has no depth of its own there: how it takes x and y, and what is ahead.)
+    if m[15] == 0.0 {
+        return (m[0] * m[5] * m[11]).signum();
+    }
+    let cross = [
+        b[1] * c[2] - b[2] * c[1],
+        b[2] * c[0] - b[0] * c[2],
+        b[0] * c[1] - b[1] * c[0],
+    ];
+    (a[0] * cross[0] + a[1] * cross[1] + a[2] * cross[2]).signum()
+}
+
 /// The layers of an opaque mesh's `count` triangles (`corners`: their vertices in `data`).
 #[cfg(feature = "gpu")]
 fn layers_of(
@@ -1345,8 +1362,7 @@ fn layers_of(
     data: &[u8],
     count: usize,
     corners: impl Fn(usize) -> (usize, usize, usize),
-) -> Option<std::sync::Arc<[u8]>> {
-    use std::hash::{Hash, Hasher};
+) -> Option<std::sync::Arc<[i8]>> {
     let stride = crate::d3d::fvf_stride(fvf) as usize;
     let opaque = rs(st, RS_ALPHABLENDENABLE, 0) == 0
         && rs(st, RS_ZENABLE, 1) != 0
@@ -1356,13 +1372,21 @@ fn layers_of(
     if !on || !opaque || fvf & 0xe != 0x2 || count == 0 || stride == 0 {
         return None;
     }
-    // Which mesh this is, and where: its size and a few of its vertices tell.
-    let mut h = std::collections::hash_map::DefaultHasher::new();
-    st.world.map(f32::to_bits).hash(&mut h);
-    (data.len(), count, corners(0), corners(count - 1)).hash(&mut h);
-    let n = data.len() / stride;
-    for i in [0, n / 3, n / 2, n - 1] {
-        data[i * stride..i * stride + 12].hash(&mut h);
+    // Which mesh this is, and where: all its vertices' places and which make its triangles.
+    let mut key = count as u64;
+    let mut mix = |x: u64| {
+        key = (key.rotate_left(23) ^ x).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+    };
+    for x in st.world {
+        mix(x.to_bits().into());
+    }
+    for v in data.chunks_exact(stride) {
+        let (a, b) = (v[..8].try_into(), v[8..12].try_into());
+        mix(u64::from_le_bytes(a.expect("8 bytes")));
+        mix(u32::from_le_bytes(b.expect("4 bytes")).into());
+    }
+    for (a, b, c) in (0..count).map(&corners) {
+        mix((a as u64) << 42 ^ (b as u64) << 21 ^ c as u64);
     }
     let place = |i: usize| {
         let f = |k: usize| {
@@ -1372,7 +1396,7 @@ fn layers_of(
         let [x, y, z, _] = transform([f(0), f(1), f(2), 1.0], &st.world);
         [x, y, z]
     };
-    crate::layers::of(h.finish(), rc_platform::frame_number(), || {
+    crate::layers::of(key, rc_platform::frame_number(), || {
         let triangle = |k: usize| <[usize; 3]>::from(corners(k)).map(place);
         (0..count).map(triangle).collect()
     })
@@ -1444,6 +1468,7 @@ pub fn gpu_draw(
     let cull = rs(st, RS_CULLMODE, 3);
     let flat = rs(st, RS_SHADEMODE, 2) == 1;
     let layers = layers_of(st, fvf, data, count, corners).filter(|_| primitive == 4);
+    let seen = handedness(&st.view) * handedness(&st.projection);
     let gv = |v: &Vert, box0: [f32; 4], back: f32| gpu::Vertex {
         pos: [v.x, v.y, v.z + back, v.rhw],
         diffuse: v.diffuse,
@@ -1457,7 +1482,6 @@ pub fn gpu_draw(
     let mut out = Vec::with_capacity(count * 3);
     for (k, (a, b, c)) in (0..count).map(corners).enumerate() {
         let layer = layers.as_ref().map_or(0, |l| l[k]);
-        let back = f32::from(layer) * crate::layers::STEP;
         let (va, mut vb, mut vc) = (verts[a], verts[b], verts[c]);
         if flat {
             vb.diffuse = va.diffuse;
@@ -1474,6 +1498,9 @@ pub fn gpu_draw(
             if va.rhw <= 0.0 || vb.rhw <= 0.0 || vc.rhw <= 0.0 {
                 return;
             }
+            // (A layer holds from the side its triangle faces, the other way round from behind.)
+            let faces = (area * seen).signum();
+            let back = f32::from(layer) * faces * crate::layers::STEP;
             out.extend([va, vb, vc].map(|v| gv(v, box0, back)));
         };
         let t = [va, vb, vc];
