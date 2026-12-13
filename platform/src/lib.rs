@@ -1378,18 +1378,30 @@ pub fn latest_frame() -> Frame {
     FRAME.lock().expect("frame").clone()
 }
 
-/// `RC_SCREENSHOT=path` with `RC_SCREENSHOT_FRAME=n` (default 1): frame `n` as a PPM file.
+/// Whether frame `n` is one of `frames`: "1700", or a series "1700-2900/50" (each fiftieth of them).
+fn frame_asked(frames: &str, n: u64) -> bool {
+    let (range, step) = frames.split_once('/').unwrap_or((frames, "1"));
+    let (from, to) = range.split_once('-').unwrap_or((range, range));
+    match (from.parse::<u64>(), to.parse::<u64>(), step.parse::<u64>()) {
+        (Ok(a), Ok(b), Ok(s)) => (a..=b).contains(&n) && (n - a).is_multiple_of(s.max(1)),
+        _ => false,
+    }
+}
+
+/// `RC_SCREENSHOT=path` with `RC_SCREENSHOT_FRAME=n` (default 1): frame `n` as a PPM file; with a
+/// series of frames (`frame_asked`) each in a file of its own, its number at the name's end.
 fn screenshot_if_asked(n: u64) {
     let Ok(path) = std::env::var("RC_SCREENSHOT") else {
         return;
     };
-    let want: u64 = std::env::var("RC_SCREENSHOT_FRAME")
-        .ok()
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(1);
-    if n != want {
+    let frames = std::env::var("RC_SCREENSHOT_FRAME").unwrap_or_else(|_| "1".into());
+    if !frame_asked(&frames, n) {
         return;
     }
+    let path = match frames.contains('-') {
+        true => format!("{path}.{n}.ppm"),
+        false => path,
+    };
     let f = latest_frame();
     let rgba = pixels(&f);
     let mut out = format!("P6\n{} {}\n255\n", f.width, f.height).into_bytes();
@@ -1435,6 +1447,14 @@ mod tests {
         assert_eq!(render::margin_for(640, 480), 532, "at most 32:9");
         render::set_widescreen(false);
         render::set_output(0, 0);
+    }
+
+    #[test]
+    fn screenshots_of_a_frame_or_a_series() {
+        assert!(frame_asked("7", 7) && !frame_asked("7", 8));
+        let taken: Vec<u64> = (0..40).filter(|&n| frame_asked("10-30/10", n)).collect();
+        assert_eq!(taken, [10, 20, 30]);
+        assert!(frame_asked("10-12", 11) && !frame_asked("no number", 1));
     }
 
     #[test]
