@@ -38,6 +38,11 @@ With a window the game's pointer is a hardware cursor (`patches::pointer`, `rc_p
 it is left out of the frame, so `RC_SCREENSHOT` shows none but writes it as `<file>.cursor.pam` (RGBA).
 `RC_TRACE=cursor` counts its images. Headless runs have the pointer in the frame, as the game draws it.
 
+The right button turns the camera by the mouse's raw movements (DirectInput). A virtual machine's mouse tells
+positions instead, which the window library hands on as movements: `bevy_app::Movement` notices ("[input] the mouse
+tells positions") and takes the way of the cursor, which then ends at the screen's edge. `RC_MOUSE=cursor` asks for
+this from the start.
+
 ### Quick builds: machine code instead of Rust
 
 ```sh

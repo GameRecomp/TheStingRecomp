@@ -169,6 +169,10 @@ pub fn run(title: &str, guest: impl FnOnce() + Send + 'static) -> ! {
         ))
         .init_resource::<HardwareCursor>()
         .init_resource::<Fingers>()
+        .insert_resource(Movement {
+            absolute: std::env::var("RC_MOUSE").is_ok_and(|v| v == "cursor"),
+            ..Movement::default()
+        })
         .add_systems(Startup, (setup, wake_on_frames))
         .add_systems(
             Update,
@@ -907,7 +911,63 @@ fn keyboard(
     }
 }
 
+/// Where the mouse's movement comes from. The window system's raw one is as far as the mouse
+/// went, whatever the cursor does at the screen's edge: what a game turns its camera with. But the
+/// mouse of a virtual machine (VMware's, a tablet's way) tells where it is, 0 to 65535 over the
+/// screen, which winit hands on as if it were a movement, and Windows' raw input then tells
+/// nothing at all. Then it is the way the cursor went.
+#[derive(Resource, Default)]
+struct Movement {
+    /// The raw movements are positions: not used any more.
+    absolute: bool,
+    /// Raw movements came, and how often the cursor moved without any.
+    raw: bool,
+    silent: u32,
+    /// Where the cursor was, and the part of a pixel not told yet.
+    cursor: Option<Vec2>,
+    rest: Vec2,
+}
+
+impl Movement {
+    /// Whether the raw movement `d` is one; a position (no mouse goes thousands of steps between
+    /// two messages, and a position is never negative) makes all of them positions.
+    fn raw(&mut self, d: Vec2) -> bool {
+        const FAR: f32 = 4096.0;
+        if !self.absolute && d.x >= 0.0 && d.y >= 0.0 && d.max_element() > FAR {
+            self.absolute = true;
+            eprintln!("[input] the mouse tells positions, not movements: the cursor's way instead");
+        }
+        self.raw |= !self.absolute;
+        !self.absolute
+    }
+
+    /// The cursor is at `p` (pixels): the movement to tell the game, if the raw ones do not.
+    fn cursor(&mut self, p: Vec2) -> Option<(i32, i32)> {
+        const SILENT: u32 = 20;
+        let before = self.cursor.replace(p)?;
+        if !self.raw {
+            self.silent = self.silent.saturating_add(1);
+        }
+        if !self.absolute && self.silent < SILENT {
+            return None;
+        }
+        self.rest += p - before;
+        let whole = self.rest.trunc();
+        self.rest -= whole;
+        (whole != Vec2::ZERO).then_some((whole.x as i32, whole.y as i32))
+    }
+
+    /// Whether the cursor can be put somewhere: the next message of a mouse that tells positions
+    /// takes it back to where the mouse is.
+    fn placeable(&self) -> bool {
+        !self.absolute
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 fn mouse(
+    mut movement: ResMut<Movement>,
+    mut left: MessageReader<bevy::window::CursorLeft>,
     mut motion: MessageReader<MouseMotion>,
     mut buttons: MessageReader<MouseButtonInput>,
     mut wheel: MessageReader<MouseWheel>,
@@ -916,10 +976,12 @@ fn mouse(
     screen: Res<Screen>,
 ) {
     for m in motion.read() {
-        input(Input::MouseMotion {
-            dx: m.delta.x.round() as i32,
-            dy: m.delta.y.round() as i32,
-        });
+        if movement.raw(m.delta) {
+            input(Input::MouseMotion {
+                dx: m.delta.x.round() as i32,
+                dy: m.delta.y.round() as i32,
+            });
+        }
     }
     for w in wheel.read() {
         input(Input::Wheel {
@@ -945,14 +1007,23 @@ fn mouse(
         return;
     };
     for c in moved.read() {
+        if let Some((dx, dy)) = movement.cursor(c.position * win.scale_factor()) {
+            input(Input::MouseMotion { dx, dy });
+        }
         let (x, y) = to_game(win, &screen, c.position);
         input(Input::Cursor { x, y });
+    }
+    // Back in the window elsewhere, it did not move there.
+    if left.read().count() > 0 {
+        movement.cursor = None;
     }
 }
 
 /// The cursor goes where the game put its pointer (`cursor::place`). Wayland lets no program move
-/// the cursor: there the game hears where it really is.
+/// the cursor, and a mouse that tells positions takes it back: there the game hears where it
+/// really is.
 fn place_cursor(
+    mut movement: ResMut<Movement>,
     mut windows: Query<(&mut Window, Option<&bevy::window::RawHandleWrapper>)>,
     screen: Res<Screen>,
 ) {
@@ -965,7 +1036,7 @@ fn place_cursor(
     if !win.focused {
         return;
     }
-    if handle.is_some_and(on_wayland) {
+    if handle.is_some_and(on_wayland) || !movement.placeable() {
         if let Some(p) = win.cursor_position() {
             let (x, y) = to_game(&win, &screen, p);
             input(Input::Cursor { x, y });
@@ -974,6 +1045,8 @@ fn place_cursor(
     }
     let p = from_game(&win, &screen, (x, y));
     win.set_cursor_position(Some(p));
+    // Moved by us, not by the mouse.
+    movement.cursor = Some(p * win.scale_factor());
 }
 
 /// Whether the window is Wayland's.
@@ -1388,5 +1461,41 @@ fn android_mouse(mut state: Local<(Vec2, u32)>, windows: Query<&Window>, screen:
         }
         let (x, y) = to_game(win, &screen, to / win.scale_factor());
         input(Input::Cursor { x, y });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_mouse_that_tells_positions() {
+        let mut m = Movement::default();
+        assert_eq!(m.cursor(Vec2::new(100.0, 100.0)), None);
+        // A virtual machine's: where it is on a screen of 65536 by 65536.
+        assert!(!m.raw(Vec2::new(30_000.0, 12_000.0)));
+        assert!(!m.placeable());
+        assert_eq!(m.cursor(Vec2::new(103.5, 98.0)), Some((3, -2)));
+        assert_eq!(m.cursor(Vec2::new(104.0, 98.0)), Some((1, 0)), "the rest");
+        // Near the corner its numbers are small, but no movements either.
+        assert!(!m.raw(Vec2::new(12.0, 5.0)));
+    }
+
+    #[test]
+    fn a_mouse_that_tells_movements() {
+        let mut m = Movement::default();
+        for i in 0..100u16 {
+            assert!(m.raw(Vec2::new(-3.0, 2.0)));
+            assert!(m.raw(Vec2::new(900.0, 0.0)), "thrown across the table");
+            assert_eq!(m.cursor(Vec2::splat(f32::from(i))), None);
+        }
+        assert!(m.placeable());
+    }
+
+    #[test]
+    fn a_mouse_without_raw_movements() {
+        let mut m = Movement::default();
+        let told = (0..40u16).filter(|&i| m.cursor(Vec2::splat(f32::from(i))).is_some());
+        assert!(told.count() > 10);
     }
 }
