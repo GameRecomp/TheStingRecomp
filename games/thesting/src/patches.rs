@@ -1268,7 +1268,7 @@ pub fn register(exe: &[u8]) {
         set: mode_set,
     });
     // With such a card the original draws the figures' shadows all over the street
-    // (docs/ORIGINAL-BUGS.md).
+    // (docs/ORIGINAL-BUGS.md, 14).
     rc_hle::d3d::set_transform_light(false);
     rc_platform::cursor::made_for(480);
     rc_platform::cursor::set_finish(smooth_pointer);

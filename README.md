@@ -52,6 +52,7 @@ Or play in the browser on the [converter page](https://gamerecomp.github.io/TheS
 
 How it works and how to build it: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md),
 [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md); what is known about the game: [docs/RESEARCH.md](docs/RESEARCH.md).
+The original game's own bugs, what causes them and which are fixed here: [docs/ORIGINAL-BUGS.md](docs/ORIGINAL-BUGS.md).
 
 ## License
 
