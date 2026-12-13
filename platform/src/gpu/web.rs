@@ -300,7 +300,7 @@ impl Renderer {
                 self.pass(1, uniforms(size, guest, 0, (0, 0)));
             }
         } else {
-            let st = (strip(size.0, view.0), strip(size.1, view.1));
+            let st = (strip(size.0, view.0, 1), strip(size.1, view.1, 1));
             if st != (0, 0) {
                 self.pass(0, uniforms(size, guest, 0, st));
             }

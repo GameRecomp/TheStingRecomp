@@ -49,10 +49,13 @@ pub(crate) fn uniforms(
     ]
 }
 
-/// The pixels of the target before the first screen pixel's centre (as `fill_edges` has them).
-pub(crate) fn strip(size: u32, view: u32) -> u32 {
+/// The pixels of the target that what is drawn from the screen's edge on does not cover: it
+/// begins at the first screen pixel's centre. With antialiasing (`samples`) a pixel counts until
+/// it is covered whole: one covered in part shows what lies under what was drawn.
+pub(crate) fn strip(size: u32, view: u32, samples: u32) -> u32 {
     let s = size as f32 / view as f32;
-    (((s - 1.0) / 2.0).ceil().max(0.0) as u32).min(size - 1)
+    let first = if samples > 1 { s } else { s - 1.0 };
+    ((first / 2.0).ceil().max(0.0) as u32).min(size - 1)
 }
 
 /// The uniforms of an overlay picture's pass over a frame of `size` (`flags` the present's).
@@ -76,4 +79,24 @@ pub(crate) fn overlay_uniforms(size: (u32, u32), o: &super::OverlayImage, flags:
         0,
         0,
     ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::strip;
+
+    /// The first pixel after the strip is covered whole with antialiasing, else at its centre.
+    #[test]
+    fn the_edge_strip_ends_where_the_picture_covers() {
+        for size in [480, 720, 768, 1080, 1200, 1263, 1440, 1600, 2160] {
+            let edge = size as f32 / 480.0 / 2.0;
+            let (one, four) = (strip(size, 480, 1), strip(size, 480, 4));
+            assert!(
+                one as f32 + 0.5 >= edge && one as f32 - 0.5 < edge,
+                "{size}"
+            );
+            assert!(four as f32 >= edge && four as f32 - 1.0 < edge, "{size}");
+        }
+        assert_eq!((strip(1440, 480, 1), strip(1440, 480, 4)), (1, 2));
+    }
 }

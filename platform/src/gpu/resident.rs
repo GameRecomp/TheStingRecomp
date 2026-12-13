@@ -579,7 +579,11 @@ impl Renderer {
                 self.target_pass(&mut enc, Pass::Quantize, uniforms(size, guest, 0, (0, 0)));
             }
         } else {
-            let st = (strip(size.0, view.0), strip(size.1, view.1));
+            let samples = self.target.as_ref().map_or(1, |t| t.samples);
+            let st = (
+                strip(size.0, view.0, samples),
+                strip(size.1, view.1, samples),
+            );
             if st != (0, 0) {
                 self.fill_edges(&mut enc, st);
             }

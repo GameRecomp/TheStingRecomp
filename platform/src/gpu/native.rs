@@ -990,7 +990,15 @@ impl Renderer {
             .render_inner(width, height, view, Some(rgba), commands, true)
             .unwrap_or_else(|| rgba.to_vec());
         let started = std::time::Instant::now();
-        fill_edges(&mut out, (width, height), view);
+        let samples = self.target.as_ref().map_or(1, |t| t.samples);
+        fill_edges(
+            &mut out,
+            (width, height),
+            (
+                super::guest::strip(width, view.0, samples),
+                super::guest::strip(height, view.1, samples),
+            ),
+        );
         super::LAST_RENDER.lock().expect("render times")[3] = started.elapsed().as_nanos() as u64;
         out
     }
@@ -1677,14 +1685,9 @@ fn joins(a: &Draw, b: &Draw) -> bool {
 /// what it draws from 0 on begins half a screen pixel into the target, and the target's first
 /// columns and rows (the left and upper half of the screen's first pixels) stay as they were.
 /// They show the column and row after them, which belong to the same screen pixels.
-fn fill_edges(rgba: &mut [u8], (width, height): (u32, u32), view: (u32, u32)) {
+fn fill_edges(rgba: &mut [u8], (width, height): (u32, u32), strips: (u32, u32)) {
     let (w, h) = (width as usize, height as usize);
-    // The target's pixels whose centre lies before the first screen pixel's centre.
-    let strip = |size: u32, view: u32| {
-        let s = size as f32 / view as f32;
-        (((s - 1.0) / 2.0).ceil().max(0.0) as usize).min(size as usize - 1)
-    };
-    let (sx, sy) = (strip(width, view.0), strip(height, view.1));
+    let (sx, sy) = (strips.0 as usize, strips.1 as usize);
     for y in 0..h {
         let row = &mut rgba[4 * y * w..4 * (y + 1) * w];
         let from: [u8; 4] = row[4 * sx..4 * sx + 4].try_into().expect("pixel");
