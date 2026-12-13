@@ -4352,6 +4352,7 @@ dependencies = [
  "rc-mpeg",
  "rc-platform",
  "rc-runtime",
+ "serde_json",
  "zune-jpeg",
 ]
 

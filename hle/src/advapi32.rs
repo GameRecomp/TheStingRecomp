@@ -1,16 +1,19 @@
 // SPDX-License-Identifier: MIT
 //! advapi32: the registry. Keys and values live in memory; the installer's values
-//! (`registry-install.txt` in the install, written by `recomp extract`) are the defaults, the
-//! game's own changes go to `registry.txt` in the user directory, which is read over them. Both
-//! files have a line a value: `KEY<TAB>NAME<TAB>TYPE<TAB>HEX` (an empty key: `KEY<TAB><TAB>-`).
-//! In values, Inno's `{app}` is the install (`C:\GAME`) and `{src}` the CD drive.
+//! (`registry-install.txt` in the install, written by `recomp extract`: a line a value,
+//! `KEY<TAB>NAME<TAB>TYPE<TAB>HEX`, an empty key `KEY<TAB><TAB>-`) are the defaults, the game's
+//! own go over them, into the section `registry` of `config.json` ([`crate::config`]): an object
+//! for each key, a number for a REG_DWORD, text for a REG_SZ, `{"type": 3, "hex": "..."}` for the
+//! others. In the install's values, `{app}` is the install (`C:\GAME`) and `{src}` the CD drive.
 
 #![allow(non_snake_case)]
 
+use crate::config;
 use rc_runtime::cpu::Cpu;
 use rc_runtime::imports::{self, ret_stdcall};
 use rc_runtime::mem::Mem;
 use rc_runtime::{host, vfs};
+use serde_json::{json, Map, Value as Json};
 use std::collections::BTreeMap;
 use std::sync::{Mutex, MutexGuard};
 
@@ -26,12 +29,17 @@ const ERROR_NO_MORE_ITEMS: u32 = 259;
 /// A value: its name as written, its type, its bytes.
 type Value = (String, u32, Vec<u8>);
 
+/// Keys (upper case) and their values by name (upper case).
+type Keys = BTreeMap<String, BTreeMap<String, Value>>;
+
 #[derive(Default)]
 struct Registry {
     loaded: bool,
     /// Keys (upper case, `HKLM\SOFTWARE\...`) and their values by name (upper case): the name as
     /// written, the type, the bytes.
-    keys: BTreeMap<String, BTreeMap<String, Value>>,
+    keys: Keys,
+    /// Those of the install: not the user's, not written back.
+    install: Keys,
     /// Open handles: their key.
     handles: BTreeMap<u32, String>,
     next: u32,
@@ -57,7 +65,21 @@ fn fixed(key: &str, name: &str) -> Option<(u32, Vec<u8>)> {
     f.and_then(|f| f(key, &name.to_ascii_uppercase()))
 }
 
-const USER_FILE: &str = "registry.txt";
+static DEFAULTS: Mutex<Option<Fixed>> = Mutex::new(None);
+
+/// Sets the game project's defaults: what a read gets of a value that nothing set.
+pub fn set_defaults(f: Fixed) {
+    *DEFAULTS.lock().expect("defaults") = Some(f);
+}
+
+fn default(key: &str, name: &str) -> Option<(u32, Vec<u8>)> {
+    let f = *DEFAULTS.lock().expect("defaults");
+    f.and_then(|f| f(key, &name.to_ascii_uppercase()))
+}
+
+/// The user's values before `config.json`: read once, into it.
+const OLD_USER_FILE: &str = "registry.txt";
+const SECTION: &str = "registry";
 const INSTALL_FILE: &str = "registry-install.txt";
 
 fn root_name(h: u32) -> Option<&'static str> {
@@ -79,13 +101,13 @@ fn expand(v: &[u8]) -> Vec<u8> {
         .into_bytes()
 }
 
-fn parse_into(reg: &mut Registry, text: &str, expand_vars: bool) {
+fn parse_into(keys: &mut Keys, text: &str, expand_vars: bool) {
     for line in text.lines() {
         let parts: Vec<&str> = line.split('\t').collect();
         let [key, name, kind, hex] = parts.as_slice() else {
             continue;
         };
-        let k = reg.keys.entry(key.to_ascii_uppercase()).or_default();
+        let k = keys.entry(key.to_ascii_uppercase()).or_default();
         if *kind == "-" {
             continue;
         }
@@ -110,14 +132,24 @@ fn reg() -> MutexGuard<'static, Option<Registry>> {
         };
         let v = vfs::get();
         if let Some(t) = host::read_to_string(&v.game_dir.join(INSTALL_FILE)) {
-            parse_into(&mut r, &t, true);
+            parse_into(&mut r.install, &t, true);
+            r.keys = r.install.clone();
         }
-        if let Some(t) = v
+        // The keys every Windows has: MFC opens HKCU's Software before its own below, and
+        // without it keeps no setting at all.
+        for root in ["HKCU", "HKLM"] {
+            r.keys.entry(format!("{root}\\SOFTWARE")).or_default();
+        }
+        if let Some(s) = config::section(SECTION) {
+            from_json(&mut r.keys, &s);
+        } else if let Some(t) = v
             .user_dir
             .as_ref()
-            .and_then(|d| host::read_to_string(&d.join(USER_FILE)))
+            .and_then(|d| host::read_to_string(&d.join(OLD_USER_FILE)))
         {
-            parse_into(&mut r, &t, false);
+            parse_into(&mut r.keys, &t, false);
+            r.dirty = true;
+            save(&mut r);
         }
         *g = Some(r);
     }
@@ -129,20 +161,63 @@ fn save(r: &mut Registry) {
         return;
     }
     r.dirty = false;
-    let Some(dir) = vfs::get().user_dir else {
-        return;
-    };
-    let mut out = String::new();
-    for (key, values) in &r.keys {
-        if values.is_empty() {
-            out.push_str(&format!("{key}\t\t-\t\n"));
+    config::set_section(SECTION, to_json(&r.keys, &r.install));
+    config::save();
+}
+
+/// The values of `keys` that `install` has not got so, as the section's JSON.
+fn to_json(keys: &Keys, install: &Keys) -> Map<String, Json> {
+    let mut out = Map::new();
+    for (key, values) in keys {
+        let mut section = Map::new();
+        for (id, v) in values {
+            if install.get(key).and_then(|k| k.get(id)) == Some(v) {
+                continue;
+            }
+            let (name, kind, data) = v;
+            let value = match (kind, data.as_slice()) {
+                (4, &[a, b, c, d]) => u32::from_le_bytes([a, b, c, d]).into(),
+                // Text with its NUL and nothing after it, as it is written back.
+                (1, [text @ .., 0]) if !text.contains(&0) => crate::codepage::decode(text).into(),
+                _ => {
+                    let hex: String = data.iter().map(|b| format!("{b:02x}")).collect();
+                    json!({ "type": kind, "hex": hex })
+                }
+            };
+            section.insert(name.clone(), value);
         }
-        for (name, kind, data) in values.values() {
-            let hex: String = data.iter().map(|b| format!("{b:02x}")).collect();
-            out.push_str(&format!("{key}\t{name}\t{kind}\t{hex}\n"));
+        if !section.is_empty() {
+            out.insert(key.clone(), section.into());
         }
     }
-    host::write(&dir.join(USER_FILE), out.as_bytes());
+    out
+}
+
+fn from_json(keys: &mut Keys, section: &Map<String, Json>) {
+    for (key, values) in section {
+        let k = keys.entry(key.to_ascii_uppercase()).or_default();
+        for (name, v) in values.as_object().into_iter().flatten() {
+            let value = match v {
+                Json::Number(n) => {
+                    let n = n.as_i64().unwrap_or(0) as u32;
+                    Some((4, n.to_le_bytes().to_vec()))
+                }
+                Json::Bool(b) => Some((4, u32::from(*b).to_le_bytes().to_vec())),
+                Json::String(s) => Some((1, crate::codepage::encode(s))),
+                _ => v["hex"].as_str().map(|hex| {
+                    let data = (0..hex.len() / 2)
+                        .filter_map(|i| u8::from_str_radix(hex.get(2 * i..2 * i + 2)?, 16).ok());
+                    (v["type"].as_u64().unwrap_or(3) as u32, data.collect())
+                }),
+            };
+            if let Some((kind, mut data)) = value {
+                if v.is_string() {
+                    data.push(0);
+                }
+                k.insert(name.to_ascii_uppercase(), (name.clone(), kind, data));
+            }
+        }
+    }
 }
 
 /// The full key name of `parent` and `sub`.
@@ -257,7 +332,12 @@ fn RegQueryValueExA(c: &mut Cpu) {
             if let Some((kind, bytes)) = fixed(&k, &name) {
                 return Some((name.clone(), kind, bytes));
             }
-            r.keys.get(&k)?.get(&name.to_ascii_uppercase()).cloned()
+            let set = r
+                .keys
+                .get(&k)
+                .and_then(|k| k.get(&name.to_ascii_uppercase()));
+            set.cloned()
+                .or_else(|| default(&k, &name).map(|(kind, bytes)| (name.clone(), kind, bytes)))
         })
     };
     let e = match v {
@@ -458,10 +538,40 @@ mod tests {
     #[test]
     fn the_files_parse() {
         let mut r = Registry::default();
-        parse_into(&mut r, "HKLM\\SOFTWARE\\neoSoftware\\DerClou!2\tCdPath\t1\t7b7372637d5c47616d6500\nHKCU\\X\t\t-\t\n", true);
+        parse_into(&mut r.keys, "HKLM\\SOFTWARE\\neoSoftware\\DerClou!2\tCdPath\t1\t7b7372637d5c47616d6500\nHKCU\\X\t\t-\t\n", true);
         let v = &r.keys["HKLM\\SOFTWARE\\NEOSOFTWARE\\DERCLOU!2"]["CDPATH"];
         assert_eq!(v.1, 1);
         assert_eq!(v.2, b"D:\\Game\0");
         assert!(r.keys["HKCU\\X"].is_empty());
+    }
+
+    #[test]
+    fn the_users_values_as_json() {
+        let mut keys = Keys::new();
+        let k = keys.entry("HKCU\\SOFTWARE\\GAME".into()).or_default();
+        let mut put = |name: &str, kind: u32, data: &[u8]| {
+            k.insert(name.to_uppercase(), (name.into(), kind, data.to_vec()));
+        };
+        put("Volume", 4, &[100, 0, 0, 0]);
+        put("Negative", 4, &[255, 255, 255, 255]);
+        put("Name", 1, b"R\xfcckkehr\0");
+        put("Empty", 1, b"\0");
+        put("Unfinished", 1, b"abc");
+        put("Two", 1, b"a\0b\0");
+        put("Bytes", 3, &[1, 2, 0xff]);
+        let mut install = Keys::new();
+        install.insert("HKLM\\SOFTWARE\\GAME".into(), {
+            BTreeMap::from([("PATH".into(), ("Path".into(), 1, b"C:\0".to_vec()))])
+        });
+        let mut all = keys.clone();
+        all.extend(install.clone());
+        let json = to_json(&all, &install);
+        assert_eq!(json.len(), 1, "the install's are not the user's");
+        let game = &json["HKCU\\SOFTWARE\\GAME"];
+        assert_eq!(game["Volume"], 100);
+        assert_eq!(game["Name"], "R\u{fc}ckkehr");
+        let mut back = Keys::new();
+        from_json(&mut back, &json);
+        assert_eq!(back, keys);
     }
 }

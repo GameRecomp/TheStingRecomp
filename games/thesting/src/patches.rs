@@ -16,6 +16,7 @@
 //! With a window (or a page) the pointer is a hardware cursor instead (`pointer`): the game's
 //! picture of it becomes the system's mouse cursor, and the game's blit of it is left out.
 
+use rc_hle::config;
 use rc_runtime::cpu::{EAX, ECX, ESI};
 use rc_runtime::dispatch::{call_guest, call_original, hook, on_point};
 use rc_runtime::imports::ret_cdecl;
@@ -24,16 +25,35 @@ use rc_runtime::Cpu;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Mutex, OnceLock};
 
-/// The program's own settings file in the user directory (the window's renderer, the switches
-/// of ours). The game keeps its own settings in the registry.
-pub const SETTINGS: &str = "TheStingRecomp.cfg";
-
-/// The settings' line that picks the window's graphics (`renderer=auto` or `renderer=opengl`).
-#[cfg_attr(target_family = "wasm", allow(dead_code))]
+/// Our section of the settings (`config.json` in the user directory, `rc_hle::config`; the game's
+/// own settings are its section `registry`): `renderer` ("auto" or "opengl", the window's
+/// graphics) and the switches.
+pub const GRAPHICS: &str = "graphics";
 pub const RENDERER: &str = "renderer";
+const WIDESCREEN: &str = "widescreen";
 
-/// The settings' line of our widescreen switch (`widescreen=0` or `1`).
-pub const WIDESCREEN: &str = "widescreen";
+/// Our settings before `config.json`, a line each (`widescreen=1`).
+const OLD_SETTINGS: &str = "TheStingRecomp.cfg";
+
+/// Opens the settings of the user directory `dir`; the first time with the ones kept before.
+pub fn open_settings(dir: &std::path::Path) {
+    if config::open(dir) {
+        return;
+    }
+    let old = rc_runtime::host::read_to_string(&dir.join(OLD_SETTINGS));
+    for (k, v) in old
+        .iter()
+        .flat_map(|t| t.lines())
+        .filter_map(|l| l.split_once('='))
+    {
+        match (k.trim(), v.trim()) {
+            (RENDERER, v) => config::set(GRAPHICS, RENDERER, v),
+            (WIDESCREEN, v) => config::set(GRAPHICS, WIDESCREEN, v == "1"),
+            _ => {}
+        }
+    }
+    config::save();
+}
 
 /// Where a build keeps what we change. In the options menu's video page, element ids are dwords
 /// of the menu object (an index into its element array at `+0x48`); an element is visible while
@@ -164,40 +184,14 @@ fn stamp(exe: &[u8]) -> Option<u32> {
     at(at(0x3c)? as usize + 8)
 }
 
-fn settings_path() -> Option<std::path::PathBuf> {
-    rc_runtime::vfs::get().user_dir.map(|d| d.join(SETTINGS))
-}
-
 fn load_settings() {
-    let text = settings_path().and_then(|p| rc_runtime::host::read_to_string(&p));
-    for line in text.unwrap_or_default().lines() {
-        if let Some((k, v)) = line.split_once('=') {
-            if k.trim() == WIDESCREEN {
-                ON.store(v.trim() == "1", Ordering::Relaxed);
-            }
-        }
-    }
+    ON.store(config::flag(GRAPHICS, WIDESCREEN, true), Ordering::Relaxed);
 }
 
-/// Writes our switch into the settings file, keeping its other lines.
+/// Our switches into the settings.
 fn save_settings() {
-    let Some(p) = settings_path() else {
-        return;
-    };
-    let old = rc_runtime::host::read_to_string(&p).unwrap_or_default();
-    let mut text: String = old
-        .lines()
-        .filter(|l| {
-            l.split_once('=')
-                .is_none_or(|(k, _)| k.trim() != WIDESCREEN)
-        })
-        .map(|l| format!("{l}\n"))
-        .collect();
-    text += &format!("{WIDESCREEN}={}\n", u8::from(widescreen()));
-    if let Some(dir) = p.parent() {
-        rc_runtime::host::create_dir_all(dir);
-    }
-    rc_runtime::host::write(&p, text.as_bytes());
+    config::set(GRAPHICS, WIDESCREEN, widescreen());
+    config::save();
 }
 
 /// The release's language (`recomp-variant.txt` in the install: `cd-de`, ...).
@@ -207,10 +201,27 @@ fn language() -> String {
     v.trim().rsplit('-').next().unwrap_or("en").to_string()
 }
 
+/// Whether a registry key is the game's settings (`...\DerClou!2\Settings`, another name in
+/// each release).
+fn is_settings(key: &str) -> bool {
+    key.starts_with("HKCU\\SOFTWARE\\NEOSOFTWARE\\") && key.ends_with("\\SETTINGS")
+}
+
 /// The registry values the game may not change (rc_hle::advapi32::set_fixed).
 fn fixed(key: &str, name: &str) -> Option<(u32, Vec<u8>)> {
-    let ours = key.starts_with("HKCU\\SOFTWARE\\NEOSOFTWARE\\") && key.ends_with("\\SETTINGS");
-    (ours && ALWAYS_ON.contains(&name)).then(|| (4, 1u32.to_le_bytes().to_vec()))
+    (is_settings(key) && ALWAYS_ON.contains(&name)).then(|| (4, 1u32.to_le_bytes().to_vec()))
+}
+
+/// The game's settings as they are until the player changes them: the view distance at its
+/// farthest ("very far": the fog's begin and end, text), where the game has it near.
+fn default(key: &str, name: &str) -> Option<(u32, Vec<u8>)> {
+    let text = match name {
+        _ if !is_settings(key) => return None,
+        "FOGSTART" => "3.000000",
+        "FOGEND" => "8.500000",
+        _ => return None,
+    };
+    Some((1, [text.as_bytes(), b"\0"].concat()))
 }
 
 /// The element a menu's id field `off` names, if the menu has made it.
@@ -417,6 +428,7 @@ pub fn register(exe: &[u8]) {
     // The still picture of the world behind the menu is such a copy.
     rc_hle::ddraw::set_wide_copies(true);
     rc_hle::advapi32::set_fixed(fixed);
+    rc_hle::advapi32::set_defaults(default);
     let Some(w) = stamp(exe).and_then(|s| BUILDS.iter().find(|w| w.stamp == s)) else {
         return;
     };

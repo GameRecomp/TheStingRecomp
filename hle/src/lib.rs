@@ -26,6 +26,7 @@ pub mod advapi32;
 pub mod amstream;
 pub mod codepage;
 pub mod com;
+pub mod config;
 pub mod crtfmt;
 pub mod cxx;
 pub mod d3d;

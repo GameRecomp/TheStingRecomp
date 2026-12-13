@@ -18,6 +18,8 @@ rc-runtime.workspace = true
 rc-platform.workspace = true
 rc-mpeg.workspace = true
 rayon = "1"
+# The settings (`config`).
+serde_json.workspace = true
 # Smooth fonts: the outline fonts rasterized (`glyphs`).
 ab_glyph = "0.2"
 ab_glyph_rasterizer = "0.1"

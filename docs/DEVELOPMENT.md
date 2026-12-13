@@ -69,7 +69,7 @@ stack goes through them. There are no lines or variables of lifted code; the reg
 | `RC_USER_DIR` | where saves and `the game's registry key` go (default: the platform's data directory) |
 | `RC_HEADLESS=1` | no window (same as `--headless`); frames only for screenshots |
 | `RC_RENDERER=soft` | Direct3D in the software rasterizer instead of wgpu |
-| `WGPU_BACKEND=vulkan` (or `gl`, `dx12`, `metal`) | the graphics backend, for the window and the headless renderer alike (headless otherwise takes any: OpenGL in a virtual machine with llvmpipe, which misses some copies, docs/RESEARCH.md); without it the window follows the settings' `renderer=auto` (the default: Vulkan, Direct3D 12, Metal; on Windows Vulkan, Direct3D 12 only with DXC's `dxcompiler.dll`, else OpenGL) or `renderer=opengl` in `TheStingRecomp.cfg` |
+| `WGPU_BACKEND=vulkan` (or `gl`, `dx12`, `metal`) | the graphics backend, for the window and the headless renderer alike (headless otherwise takes any: OpenGL in a virtual machine with llvmpipe, which misses some copies, docs/RESEARCH.md); without it the window follows the settings' `"renderer": "auto"` (the default: Vulkan, Direct3D 12, Metal; on Windows Vulkan, Direct3D 12 only with DXC's `dxcompiler.dll`, else OpenGL) or `"renderer": "opengl"` in `config.json` |
 | `RC_FRAMES=n` | end after `n` presented frames |
 | `RC_SCREENSHOT=file.ppm`, `RC_SCREENSHOT_FRAME=n` | write frame `n` (default: the first) |
 | `RC_INPUT="frame:key …"` | scripted input: `esc enter space ctrl alt z x m i s q tab f11 f12 up down left right click@x,y move@x,y press@b release@b wheel@n turn@dx,dy` (mouse button b: 0 left, 1 right, 2 middle; the wheel, 120 a notch; a raw movement) (`a-b:key` holds a key from frame a to b), the gamepad held four frames: `pad-square pad-triangle pad-cross pad-circle pad-l1 pad-l2 pad-r1 pad-r2 pad-select pad-start pad-left pad-right pad-up pad-down`, an on-screen button at `tap@x,y`; `fullscreen` switches between window and full screen as F11 does; `point@x,y` moves the pointer to a point of the screen with its margins (`move@` and `click@` take the game's coordinates) |
@@ -103,9 +103,10 @@ RC_HEADLESS=1 RC_INPUT="20:esc 60:esc 100:enter" RC_FRAMES=600 RC_SCREENSHOT=men
 (`lift-inputs.txt` beside the lifted code), a cargo build stops when that is not what `game.toml` has
 (`rc_manifest::stale_lifts`), and the CMake build lifts again by itself. `[binary.patch] points` run our code
 before an instruction, with the CPU's state. The first changes are the video options page's (one widescreen switch
-of ours). The program's own settings (`renderer=auto|opengl`, `widescreen=0|1`) are in
-`TheStingRecomp.cfg` in the user directory; the game's own settings are in its registry key, which the HLE keeps
-in `registry.txt` there (docs/ARCHITECTURE.md).
+of ours). The program's own settings (`renderer`: "auto" or "opengl", `widescreen=0|1`) are in
+`config.json` in the user directory, section `graphics`; the game's own settings are its section `registry` (the values
+the game writes under its key; `rc_hle::config`, `rc_hle::advapi32`). `TheStingRecomp.cfg` and `registry.txt` of
+older versions are read once, when there is no `config.json` yet.
 
 ## Convert (what players run)
 

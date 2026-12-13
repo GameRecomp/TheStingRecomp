@@ -28,6 +28,13 @@ pub fn decode(b: &[u8]) -> String {
         .collect()
 }
 
+/// A host string as guest ANSI bytes (`?` for what the code page does not have).
+pub fn encode(s: &str) -> Vec<u8> {
+    s.encode_utf16()
+        .map(|u| from_unicode(u).unwrap_or(b'?'))
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -35,6 +42,7 @@ mod tests {
     #[test]
     fn umlauts_and_the_euro_sign() {
         assert_eq!(decode(b"R\xfcckkehr \x80"), "Rückkehr €");
+        assert_eq!(encode("Rückkehr €"), b"R\xfcckkehr \x80");
         assert_eq!(from_unicode(0x20ac), Some(0x80));
         assert_eq!(from_unicode(0x3042), None);
     }

@@ -449,26 +449,20 @@ fn crash_log() {
     }));
 }
 
-/// The settings' `renderer` line (`patches::RENDERER`), read before the window opens: the game
-/// reads its settings later, when it runs.
-fn renderer_setting() {
-    let Some(path) = user_dir().map(|d| d.join(patches::SETTINGS)) else {
+/// The settings, and from them the window's graphics, read before the window opens.
+fn settings() {
+    let Some(dir) = user_dir() else {
         return;
     };
-    let text = std::fs::read_to_string(path).unwrap_or_default();
-    for line in text.lines() {
-        if let Some((k, v)) = line.split_once('=') {
-            if k.trim() == patches::RENDERER {
-                rc_platform::render::set_opengl(v.trim() == "opengl");
-            }
-        }
-    }
+    patches::open_settings(&dir);
+    let renderer = rc_hle::config::get(patches::GRAPHICS, patches::RENDERER);
+    rc_platform::render::set_opengl(renderer.is_some_and(|r| r == "opengl"));
 }
 
 /// The program: the game in a window (or headless, see [`Args`]).
 pub fn main() -> ExitCode {
     crash_log();
-    renderer_setting();
+    settings();
     let a = args();
     #[cfg(feature = "window")]
     if !a.headless && !a.check {

@@ -150,6 +150,10 @@ German `Clou2.exe` V1.0d (the plain 2.x builds alike):
   (0x578bb8, 0x578bbc), through the blit that draws the interface's pictures too (0x49f010), unless a flag hides
   it. Looking around with the mouse keeps its place and puts it back with `SetCursorPos` (0x478710). The two
   monochrome cursors among the resources are not the game's pointer.
+- **Settings**: MFC's profile under `HKCU\Software\neoSoftware\DerClou!2\Settings` (TheSting! in 2.x), read at the start
+  and written at a regular end only: the resolution `MainWnd-W`/`-H`, the view distance `FogStart`/`FogEnd` (text; the
+  slider goes from 3.5 to 8.5, the begin half of it and 3 at most), `ToolTipDelay`, the volumes, `Shadowmaps` (the
+  baked light: much of the room's darkness), `MipMap`, `HighResTextures`, `PlayIntro`.
 - **The camera**: the right button held turns it, the middle one held looks through the hero's eyes, the wheel moves it
   nearer and farther. The buttons and the wheel are window messages (`WM_MBUTTONDOWN`, `WM_MOUSEWHEEL`, ...), the
   turning DirectInput's movements.
