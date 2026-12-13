@@ -948,8 +948,121 @@ fn write(queue: &wgpu::Queue, t: &wgpu::Texture, size: (u32, u32), rgba: &[u8]) 
     );
 }
 
+/// A texture's bytes side by side, each a pixel of its own: four times as wide, one channel.
+const BYTES: &str = r#"
+@group(0) @binding(0) var src: texture_2d<f32>;
+
+@vertex
+fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4<f32> {
+    let q = vec2<f32>(f32((i << 1u) & 2u), f32(i & 2u));
+    return vec4<f32>(q * 2.0 - 1.0, 0.0, 1.0);
+}
+
+fn byte(f: vec4<f32>, encode: bool) -> vec4<f32> {
+    let x = u32(f.x);
+    let c = textureLoad(src, vec2<i32>(i32(x >> 2u), i32(f.y)), 0);
+    let k = x & 3u;
+    var v = c.a;
+    if (k == 0u) { v = c.r; }
+    if (k == 1u) { v = c.g; }
+    if (k == 2u) { v = c.b; }
+    if (encode && k < 3u) {
+        // Read from an sRGB texture: back to what it holds.
+        if (v <= 0.0031308) { v = v * 12.92; } else { v = 1.055 * pow(v, 1.0 / 2.4) - 0.055; }
+    }
+    return vec4<f32>(v, 0.0, 0.0, 1.0);
+}
+
+@fragment
+fn plain(@builtin(position) f: vec4<f32>) -> @location(0) vec4<f32> { return byte(f, false); }
+
+@fragment
+fn srgb(@builtin(position) f: vec4<f32>) -> @location(0) vec4<f32> { return byte(f, true); }
+"#;
+
+/// Whether textures are read through [`as_bytes`]: on the Switch. Of a row of four bytes a pixel
+/// only as many bytes arrive there as it has pixels (seen: the left quarter of the
+/// picture only); with a byte a pixel the two are the same.
+const READ_AS_BYTES: bool = cfg!(target_os = "horizon");
+
+/// `t` (four bytes a pixel) as a texture of its single bytes, drawn by `enc`.
+fn as_bytes(
+    device: &wgpu::Device,
+    enc: &mut wgpu::CommandEncoder,
+    t: &wgpu::Texture,
+) -> wgpu::Texture {
+    let (width, height) = size_of(t);
+    let format = wgpu::TextureFormat::R8Unorm;
+    let usage = wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC;
+    let out = texture_of(device, "bytes", (4 * width, height), usage, format);
+    let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some("bytes"),
+        source: wgpu::ShaderSource::Wgsl(BYTES.into()),
+    });
+    let entry = if t.format().is_srgb() {
+        "srgb"
+    } else {
+        "plain"
+    };
+    let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("bytes"),
+        layout: None,
+        vertex: wgpu::VertexState {
+            module: &module,
+            entry_point: Some("vs"),
+            compilation_options: Default::default(),
+            buffers: &[],
+        },
+        primitive: Default::default(),
+        depth_stencil: None,
+        multisample: Default::default(),
+        fragment: Some(wgpu::FragmentState {
+            module: &module,
+            entry_point: Some(entry),
+            compilation_options: Default::default(),
+            targets: &[Some(format.into())],
+        }),
+        multiview_mask: None,
+        cache: None,
+    });
+    let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("bytes"),
+        layout: &pipeline.get_bind_group_layout(0),
+        entries: &[wgpu::BindGroupEntry {
+            binding: 0,
+            resource: wgpu::BindingResource::TextureView(&t.create_view(&Default::default())),
+        }],
+    });
+    let view = out.create_view(&Default::default());
+    let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+        label: Some("bytes"),
+        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+            view: &view,
+            depth_slice: None,
+            resolve_target: None,
+            ops: wgpu::Operations {
+                load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                store: wgpu::StoreOp::Store,
+            },
+        })],
+        depth_stencil_attachment: None,
+        timestamp_writes: None,
+        occlusion_query_set: None,
+        multiview_mask: None,
+    });
+    pass.set_pipeline(&pipeline);
+    pass.set_bind_group(0, &bind, &[]);
+    pass.draw(0..3, 0..1);
+    drop(pass);
+    out
+}
+
 /// A texture's pixels read back: RGBA8, rows without padding.
 pub fn read(device: &wgpu::Device, queue: &wgpu::Queue, t: &wgpu::Texture) -> Vec<u8> {
+    read_by(device, queue, t, READ_AS_BYTES)
+}
+
+fn read_by(device: &wgpu::Device, queue: &wgpu::Queue, t: &wgpu::Texture, bytes: bool) -> Vec<u8> {
     let (width, height) = size_of(t);
     let row = (4 * width).div_ceil(256) * 256;
     let buffer = device.create_buffer(&wgpu::BufferDescriptor {
@@ -959,8 +1072,9 @@ pub fn read(device: &wgpu::Device, queue: &wgpu::Queue, t: &wgpu::Texture) -> Ve
         mapped_at_creation: false,
     });
     let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+    let single = bytes.then(|| as_bytes(device, &mut enc, t));
     enc.copy_texture_to_buffer(
-        t.as_image_copy(),
+        single.as_ref().unwrap_or(t).as_image_copy(),
         wgpu::TexelCopyBufferInfo {
             buffer: &buffer,
             layout: wgpu::TexelCopyBufferLayout {
@@ -970,7 +1084,7 @@ pub fn read(device: &wgpu::Device, queue: &wgpu::Queue, t: &wgpu::Texture) -> Ve
             },
         },
         wgpu::Extent3d {
-            width,
+            width: if bytes { 4 * width } else { width },
             height,
             depth_or_array_layers: 1,
         },
@@ -997,6 +1111,28 @@ mod tests {
     use super::*;
 
     /// The passes' shader compiles (where a GPU is at hand).
+    /// A picture read byte by byte (the Switch's way) is the one read at once.
+    #[test]
+    fn read_as_bytes_is_the_same() {
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+        let Ok(adapter) = pollster::block_on(instance.request_adapter(&Default::default())) else {
+            return;
+        };
+        let (device, queue) =
+            pollster::block_on(adapter.request_device(&Default::default())).expect("device");
+        let (w, h) = (70u32, 5u32);
+        let rgba: Vec<u8> = (0..4 * w * h).map(|i| (i * 37 % 256) as u8).collect();
+        for format in [
+            wgpu::TextureFormat::Rgba8Unorm,
+            wgpu::TextureFormat::Rgba8UnormSrgb,
+        ] {
+            let t = texture_of(&device, "picture", (w, h), ALL, format);
+            write(&queue, &t, (w, h), &rgba);
+            assert_eq!(read_by(&device, &queue, &t, false), rgba);
+            assert_eq!(read_by(&device, &queue, &t, true), rgba, "{format:?}");
+        }
+    }
+
     #[test]
     fn passes_compile() {
         let Some(r) = Renderer::new(false) else {
