@@ -19,7 +19,7 @@ Russian) start, reach their menus and the first rooms; how far each has been tri
 - **Linux**: one AppImage (without FUSE: `--appimage-extract-and-run`). **Windows**: unzip it, start `thesting.exe`.
   **macOS**: not signed, so open it the first time with right-click → Open. **Android**: an APK. **iOS**: an IPA to
   sideload. **Nintendo Switch** (homebrew): copy the `.nro` to `/switch/` and start it from the homebrew menu opened
-  over a game; it is played on the touch screen.
+  over a game; it is played on the touch screen, + opens the menu.
 
 Alt+Enter or F11 switches to full screen. Saved games and settings (`config.json`) are in your user directory
 (`~/.local/share/thestingrecomp`, `%APPDATA%\thestingrecomp`).
@@ -45,13 +45,14 @@ screen), and a click ends a video.
   The Switch package was not tried on a console.
 - In the browser the frame rate limit, antialiasing and anisotropic filtering do nothing, and packages hold one
   language.
-- Gamepads are not used by the game yet; neither are the Switch's controllers.
+- Gamepads do little yet: Start (+ on the Switch) opens the menu, circle (A) is Escape.
 - A package of all seven languages is just below 4 GB, the largest an AppImage or a zip of ours can be.
 
 Bugs of the original game: [ORIGINAL-BUGS.md](ORIGINAL-BUGS.md).
 
-### Earlier fixes since the first packages
+### Fixes
 
+- A bug of the original: where drawing the loading screen took long, loading never ended.
 - Packages made by the converter had no music; the English one had no game code; the Polish one could not be made;
   the Polish and the Russian one asked for the CD and ended.
 

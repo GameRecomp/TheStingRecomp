@@ -206,6 +206,21 @@ the game's art. **A new version** needs its `<release>` there; a test (`rc-cli`,
 holds the newest one to the workspace's version. After a change: `appstreamcli validate --pedantic
 games/thesting/linux/*.metainfo.xml` and `desktop-file-validate games/thesting/linux/*.desktop`.
 
+**Nintendo Switch** (homebrew; from TechnoMageRecomp). The shell is built in devkitPro's image, pinned by its digest:
+
+```sh
+mkdir -p target/switch-home
+docker run --rm -v "$PWD":/src -w /src -u "$(id -u):$(id -g)" -e HOME=/src/target/switch-home \
+  devkitpro/devkita64@sha256:1fc388c3a0d34bd2045a6dadcb1020e069d5f876a187fd705de14b4440c00282 \
+  tools/build-switch build/TheSting-shell.nro
+recomp template --game thesting --system switch --shell build/TheSting-shell.nro -o templates/TheSting-switch.zip
+recomp convert orig/2003-07.BIN --templates templates --system switch          # → TheSting-switch.nro
+```
+
+An `env.txt` beside the game's `log.txt` sets the `RC_` options. The console has 768 MiB for the guest, the
+code is a part of the program (one language a package), antialiasing and anisotropic filtering are off at first. The
+touch screen is the mouse; + opens the menu, A is Escape (`patches::PAD_KEYS`).
+
 **Linux builds on the oldest Ubuntu runner.** A Linux program needs the glibc it was linked against or a
 newer one: built on `ubuntu-latest` it refuses older systems ("GLIBC_2.xx not found"). The Pages and release
 workflows build the Linux shells and the converter on the oldest Ubuntu GitHub still offers (`ubuntu-22.04`,
