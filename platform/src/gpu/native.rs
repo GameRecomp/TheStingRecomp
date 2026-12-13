@@ -235,7 +235,11 @@ fn compare_fn(f: u32) -> wgpu::CompareFunction {
 }
 
 /// A texture bind group's textures (none: white) and their samplers (bilinear, clamp u, v).
-type BindKey = [(Option<(u32, u32, u32)>, (bool, bool, bool)); 2];
+type BindKey = [(Option<(u32, u32, u32)>, SamplerKey); 2];
+/// `Texture::key`, and with mipmaps or not.
+type TextureKey = ((u32, u32, u32), bool);
+/// Bilinear, clamped in u and in v, with mipmaps (anisotropic).
+type SamplerKey = (bool, bool, bool, bool);
 
 /// Blend factors, depth test and write, the target's samples per pixel, whether it draws rims
 /// (see [`rims`]: depth pushed back), and whether it writes alpha (`Draw::target_alpha`).
@@ -283,8 +287,11 @@ pub struct Renderer {
     uniform_layout: wgpu::BindGroupLayout,
     texture_layout: wgpu::BindGroupLayout,
     pipelines: HashMap<PipelineKey, wgpu::RenderPipeline>,
-    textures: HashMap<(u32, u32, u32), (wgpu::TextureView, u64)>,
-    samplers: HashMap<(bool, bool, bool), wgpu::Sampler>,
+    /// By the texture's key and whether it has mipmaps.
+    textures: HashMap<TextureKey, (wgpu::TextureView, u64)>,
+    samplers: HashMap<SamplerKey, wgpu::Sampler>,
+    /// How many samples the GPU takes along a texture at most (1: it cannot).
+    anisotropy: u16,
     white: wgpu::TextureView,
     target: Option<Target>,
     frame: u64,
@@ -371,6 +378,10 @@ impl Renderer {
                 .flags
                 .sample_count_supported(MSAA)
         });
+        let anisotropic = adapter
+            .get_downlevel_capabilities()
+            .flags
+            .contains(wgpu::DownlevelFlags::ANISOTROPIC_FILTERING);
         crate::render::set_max_texture(device.limits().max_texture_dimension_2d);
         super::set_device_of_frames(&device, &queue);
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -451,6 +462,7 @@ impl Renderer {
         });
         Renderer {
             msaa,
+            anisotropy: if anisotropic { 16 } else { 1 },
             blit_layout,
             blit: None,
             readback: None,
@@ -620,13 +632,21 @@ impl Renderer {
         })
     }
 
-    fn texture_view(&mut self, t: &Texture) -> wgpu::TextureView {
+    fn texture_view(&mut self, t: &Texture, mips: bool) -> wgpu::TextureView {
         let frame = self.frame;
-        if let Some(v) = self.textures.get_mut(&t.key) {
+        if let Some(v) = self.textures.get_mut(&(t.key, mips)) {
             v.1 = frame;
             return v.0.clone();
         }
-        let data: &[u8] = bytemuck::cast_slice(t.rgba.as_slice());
+        let smaller = if mips {
+            mipmaps(&t.rgba, (t.width, t.height), t.key.2 & 1 != 0)
+        } else {
+            Vec::new()
+        };
+        let mut data: std::borrow::Cow<[u8]> = bytemuck::cast_slice(t.rgba.as_slice()).into();
+        for m in &smaller {
+            data.to_mut().extend_from_slice(bytemuck::cast_slice(m));
+        }
         let view = self
             .device
             .create_texture_with_data(
@@ -638,7 +658,7 @@ impl Renderer {
                         height: t.height.max(1),
                         depth_or_array_layers: 1,
                     },
-                    mip_level_count: 1,
+                    mip_level_count: 1 + smaller.len() as u32,
                     sample_count: 1,
                     dimension: wgpu::TextureDimension::D2,
                     format: wgpu::TextureFormat::Rgba8Unorm,
@@ -646,21 +666,22 @@ impl Renderer {
                     view_formats: &[],
                 },
                 wgpu::util::TextureDataOrder::LayerMajor,
-                data,
+                &data,
             )
             .create_view(&wgpu::TextureViewDescriptor::default());
         if self.textures.len() > 2048 {
             // Drop what was not used for a while.
             self.textures.retain(|_, v| frame.saturating_sub(v.1) < 600);
         }
-        self.textures.insert(t.key, (view.clone(), frame));
+        self.textures.insert((t.key, mips), (view.clone(), frame));
         view
     }
 
-    fn sampler(&mut self, bilinear: bool, clamp: (bool, bool)) -> wgpu::Sampler {
-        let device = &self.device;
+    fn sampler(&mut self, key: SamplerKey) -> wgpu::Sampler {
+        let (bilinear, clamp_u, clamp_v, mips) = key;
+        let (device, anisotropy) = (&self.device, self.anisotropy);
         self.samplers
-            .entry((bilinear, clamp.0, clamp.1))
+            .entry(key)
             .or_insert_with(|| {
                 let mode = |c: bool| {
                     if c {
@@ -676,10 +697,16 @@ impl Renderer {
                 };
                 device.create_sampler(&wgpu::SamplerDescriptor {
                     label: Some("game sampler"),
-                    address_mode_u: mode(clamp.0),
-                    address_mode_v: mode(clamp.1),
+                    address_mode_u: mode(clamp_u),
+                    address_mode_v: mode(clamp_v),
                     mag_filter: filter,
                     min_filter: filter,
+                    mipmap_filter: if mips {
+                        wgpu::MipmapFilterMode::Linear
+                    } else {
+                        wgpu::MipmapFilterMode::Nearest
+                    },
+                    anisotropy_clamp: if mips { anisotropy } else { 1 },
                     ..Default::default()
                 })
             })
@@ -877,6 +904,7 @@ impl Renderer {
                 }
             }
         }
+        let anisotropic = crate::render::anisotropic();
         let mut uniforms = <Uniforms as bytemuck::Zeroable>::zeroed();
         for (k, d) in draws.iter().enumerate() {
             let mut u = Uniforms {
@@ -929,13 +957,16 @@ impl Renderer {
                 ubytes.extend_from_slice(bytemuck::bytes_of(&u));
                 uniforms = u;
             }
+            let mips = anisotropic && has_mips(d);
             let joins = same_uniforms
                 && !cleared.contains(&k)
+                && runs.last().is_some_and(|r| r.mips == mips)
                 && runs.last().is_some_and(|r| joins(draws[r.draws.start], d));
             match runs.last_mut() {
                 Some(r) if joins => r.draws.end = k + 1,
                 _ => runs.push(Run {
                     draws: k..k + 1,
+                    mips,
                     uniforms: ((ubytes.len() - 1) / 256 * 256) as u32,
                     own: 0..0,
                     rim: 0..0,
@@ -1030,8 +1061,11 @@ impl Renderer {
                 self.pipeline((d.blend, d.depth, samples, true, d.target_alpha));
             }
             let bkey: BindKey = [0, 1].map(|i| match &d.textures[i] {
-                Some(t) => (Some(t.key), (t.bilinear, t.clamp.0, t.clamp.1)),
-                None => (None, (false, false, false)),
+                Some(t) => (
+                    Some(t.key),
+                    (t.bilinear, t.clamp.0, t.clamp.1, r.mips && t.bilinear),
+                ),
+                None => (None, (false, false, false, false)),
             });
             let frame = self.frame;
             let bind = match self.binds.get_mut(&bkey) {
@@ -1042,17 +1076,12 @@ impl Renderer {
                 None => {
                     let mut views = Vec::new();
                     let mut samplers = Vec::new();
-                    for t in &d.textures {
-                        match t {
-                            Some(t) => {
-                                views.push(self.texture_view(t));
-                                samplers.push(self.sampler(t.bilinear, t.clamp));
-                            }
-                            None => {
-                                views.push(self.white.clone());
-                                samplers.push(self.sampler(false, (false, false)));
-                            }
-                        }
+                    for (t, (_, sampler)) in d.textures.iter().zip(bkey) {
+                        views.push(match t {
+                            Some(t) => self.texture_view(t, sampler.3),
+                            None => self.white.clone(),
+                        });
+                        samplers.push(self.sampler(sampler));
                     }
                     let bind = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
                         label: Some("textures"),
@@ -1086,7 +1115,7 @@ impl Renderer {
             };
             // Its textures stay in use (they are dropped by age).
             for t in d.textures.iter().flatten() {
-                if let Some(v) = self.textures.get_mut(&t.key) {
+                if let Some(v) = self.textures.get_mut(&(t.key, r.mips && t.bilinear)) {
                     v.1 = frame;
                 }
             }
@@ -1292,6 +1321,7 @@ impl Renderer {
 /// vertices and those of their rims.
 struct Run {
     draws: std::ops::Range<usize>,
+    mips: bool,
     uniforms: u32,
     own: std::ops::Range<u32>,
     rim: std::ops::Range<u32>,
@@ -1306,6 +1336,48 @@ fn seen(t: &[Vertex; 3], view: (u32, u32)) -> bool {
         (a < -2.0 && b < -2.0 && c < -2.0) || (a > end && b > end && c > end)
     };
     !out(0, view.0) && !out(1, view.1)
+}
+
+/// Whether a draw's textures are taken from mipmaps: the world's, not what lies on the screen
+/// texel for pixel, nor triangles that show a piece of a page of pieces (`Vertex::box0`): in a
+/// smaller picture of the page the piece's neighbours run into it.
+fn has_mips(d: &Draw) -> bool {
+    let whole = |b: [f32; 4]| b == super::NO_BOX || (b[2] - b[0] > 0.97 && b[3] - b[1] > 0.97);
+    d.depth.is_some() && !d.pixel_exact && d.vertices.iter().step_by(3).all(|v| whole(v.box0))
+}
+
+/// The smaller pictures of a texture, each half as large as the one before, down to a texel. Its
+/// transparent texels have no colour of their own: they add none, and of a colour-keyed one
+/// (`keyed`: a texel is there or all zero) a texel is there if half of it is.
+fn mipmaps(rgba: &[[u8; 4]], size: (u32, u32), keyed: bool) -> Vec<Vec<[u8; 4]>> {
+    let (mut w, mut h) = (size.0.max(1) as usize, size.1.max(1) as usize);
+    let mut out: Vec<Vec<[u8; 4]>> = Vec::new();
+    while w > 1 || h > 1 {
+        let from = out.last().map_or(rgba, Vec::as_slice);
+        let (nw, nh) = ((w / 2).max(1), (h / 2).max(1));
+        let mut next = Vec::with_capacity(nw * nh);
+        for y in 0..nh {
+            for x in 0..nw {
+                let (x0, y0) = (2 * x, 2 * y);
+                let (x1, y1) = ((x0 + 1).min(w - 1), (y0 + 1).min(h - 1));
+                let four = [(x0, y0), (x1, y0), (x0, y1), (x1, y1)].map(|(x, y)| from[y * w + x]);
+                let alpha: u32 = four.iter().map(|p| u32::from(p[3])).sum();
+                let colour = |k: usize| {
+                    let sum: u32 = four.iter().map(|p| u32::from(p[k]) * u32::from(p[3])).sum();
+                    (sum + alpha / 2).checked_div(alpha).unwrap_or(0) as u8
+                };
+                next.push(match alpha {
+                    0 => [0; 4],
+                    a if keyed && a < 2 * 255 => [0; 4],
+                    _ if keyed => [colour(0), colour(1), colour(2), 255],
+                    a => [colour(0), colour(1), colour(2), ((a + 2) / 4) as u8],
+                });
+            }
+        }
+        (w, h) = (nw, nh);
+        out.push(next);
+    }
+    out
 }
 
 /// Whether a draw gets rims (`super::rims`): opaque 3D.
@@ -1349,5 +1421,28 @@ fn fill_edges(rgba: &mut [u8], (width, height): (u32, u32), view: (u32, u32)) {
         for y in 0..sy {
             rgba[4 * y * w..4 * (y + 1) * w].copy_from_slice(&from);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mipmaps_halve() {
+        let red = [200, 0, 0, 255];
+        let m = mipmaps(&[red; 8 * 2], (8, 2), false);
+        assert_eq!(m.iter().map(Vec::len).collect::<Vec<_>>(), [4, 2, 1]);
+        assert!(m.iter().flatten().all(|&p| p == red));
+        // A transparent texel makes the others no darker.
+        let clear = [0; 4];
+        let half = [red, clear, red, clear];
+        assert_eq!(mipmaps(&half, (2, 2), false), [[[200, 0, 0, 128]]]);
+        assert_eq!(mipmaps(&half, (2, 2), true), [[red]]);
+        assert_eq!(
+            mipmaps(&[red, clear, clear, clear], (2, 2), true),
+            [[clear]]
+        );
+        assert!(mipmaps(&[red], (1, 1), false).is_empty());
     }
 }

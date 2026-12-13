@@ -4,9 +4,9 @@
 //! player.
 //!
 //! The video options: the game's three switches (shadow maps, mipmaps, high-resolution
-//! textures) are always on (their registry values are fixed), and its page shows one switch of
-//! ours instead, "Widescreen" in the release's language, kept in our settings file. The first
-//! switch's line and box are ours; the other two and the note under them are hidden.
+//! textures) are always on (their registry values are fixed), and its page shows three of ours
+//! in their places, in the release's language and kept in our settings: widescreen, antialiasing
+//! and anisotropic filtering. The note under them is hidden.
 //!
 //! Widescreen (`rc_platform::render::set_widescreen`, at once when the page is applied): the
 //! game has Direct3D transform its world, so the shared margins do it all; the world runs on
@@ -31,6 +31,37 @@ use std::sync::{Mutex, OnceLock};
 pub const GRAPHICS: &str = "graphics";
 pub const RENDERER: &str = "renderer";
 const WIDESCREEN: &str = "widescreen";
+const ANTIALIASING: &str = "antialiasing";
+const ANISOTROPIC: &str = "anisotropic";
+
+/// Our switches, in the page's order: the setting, how it is told, and its line's text.
+struct Switch {
+    setting: &'static str,
+    set: fn(bool),
+    get: fn() -> bool,
+    labels: &'static Labels,
+}
+
+const SWITCHES: [Switch; 3] = [
+    Switch {
+        setting: WIDESCREEN,
+        set: rc_platform::render::set_widescreen,
+        get: rc_platform::render::widescreen,
+        labels: &WIDESCREEN_LABELS,
+    },
+    Switch {
+        setting: ANTIALIASING,
+        set: rc_platform::render::set_antialias,
+        get: rc_platform::render::antialias,
+        labels: &ANTIALIASING_LABELS,
+    },
+    Switch {
+        setting: ANISOTROPIC,
+        set: rc_platform::render::set_anisotropic,
+        get: rc_platform::render::anisotropic,
+        labels: &ANISOTROPIC_LABELS,
+    },
+];
 /// "native" (the window's size) or one of `RESOLUTIONS` ("1280x960").
 const RESOLUTION: &str = "resolution";
 const NATIVE: &str = "native";
@@ -160,8 +191,33 @@ const BUILDS: [Build; 5] = [
     },
 ];
 
-/// "Widescreen" in each release's language, in its code page (Russian: Windows-1251).
-const LABELS: [(&str, &[u8]); 7] = [
+/// A text in each release's language, in its code page (Russian: Windows-1251).
+type Labels = [(&'static str, &'static [u8]); 7];
+
+const ANTIALIASING_LABELS: Labels = [
+    ("de", b"Antialiasing"),
+    ("en", b"Antialiasing"),
+    ("fr", b"Anticr\xe9nelage"),
+    ("es", b"Antialiasing"),
+    ("pl", b"Antyaliasing"),
+    ("hu", b"\xc9lsim\xedt\xe1s"),
+    ("ru", b"\xd1\xe3\xeb\xe0\xe6\xe8\xe2\xe0\xed\xe8\xe5"),
+];
+
+const ANISOTROPIC_LABELS: Labels = [
+    ("de", b"Anisotrope Filterung"),
+    ("en", b"Anisotropic filtering"),
+    ("fr", b"Filtrage anisotrope"),
+    ("es", b"Filtrado anisotr\xf3pico"),
+    ("pl", b"Filtrowanie anizotropowe"),
+    ("hu", b"Anizotr\xf3p sz\xfbr\xe9s"),
+    (
+        "ru",
+        b"\xc0\xed\xe8\xe7\xee\xf2\xf0\xee\xef\xed\xe0\xff \xf4\xe8\xeb\xfc\xf2\xf0\xe0\xf6\xe8\xff",
+    ),
+];
+
+const WIDESCREEN_LABELS: Labels = [
     ("de", b"Breitbild"),
     ("en", b"Widescreen"),
     ("fr", b"\xc9cran large"),
@@ -173,7 +229,7 @@ const LABELS: [(&str, &[u8]); 7] = [
 
 /// The native resolution's name in the slider, in each release's language (at most as long as
 /// "640x480", whose place it takes).
-const NATIVE_LABELS: [(&str, &[u8]); 7] = [
+const NATIVE_LABELS: Labels = [
     ("de", b"Nativ"),
     ("en", b"Native"),
     ("fr", b"Native"),
@@ -187,18 +243,12 @@ const NATIVE_LABELS: [(&str, &[u8]); 7] = [
 const ALWAYS_ON: [&str; 3] = ["SHADOWMAPS", "MIPMAP", "HIGHRESTEXTURES"];
 
 static BUILD: OnceLock<&'static Build> = OnceLock::new();
-static ON: AtomicBool = AtomicBool::new(false);
 /// The frame wrote the switches (all on): its first box shows ours again after it.
 static APPLIED: AtomicBool = AtomicBool::new(false);
-/// Our switch's text in guest memory (0: not yet).
-static LABEL: AtomicU32 = AtomicU32::new(0);
+/// The second and third switch have our texts (else they stay hidden).
+static NAMED: AtomicBool = AtomicBool::new(false);
 /// Two rectangles in guest memory for the sprite blit (0: not yet).
 static RECTS: AtomicU32 = AtomicU32::new(0);
-
-/// Whether our widescreen switch is on.
-pub fn widescreen() -> bool {
-    ON.load(Ordering::Relaxed)
-}
 
 fn build() -> &'static Build {
     BUILD.get().expect("hooks only installed for a known build")
@@ -211,12 +261,16 @@ fn stamp(exe: &[u8]) -> Option<u32> {
 }
 
 fn load_settings() {
-    ON.store(config::flag(GRAPHICS, WIDESCREEN, true), Ordering::Relaxed);
+    for s in &SWITCHES {
+        (s.set)(config::flag(GRAPHICS, s.setting, true));
+    }
 }
 
 /// Our switches into the settings.
 fn save_settings() {
-    config::set(GRAPHICS, WIDESCREEN, widescreen());
+    for s in &SWITCHES {
+        config::set(GRAPHICS, s.setting, (s.get)());
+    }
     config::save();
 }
 
@@ -228,7 +282,7 @@ fn language() -> String {
 }
 
 /// The text of `labels` in the release's language (English otherwise, the second).
-fn in_language(labels: &[(&str, &'static [u8]); 7]) -> &'static [u8] {
+fn in_language(labels: &Labels) -> &'static [u8] {
     static LANGUAGE: OnceLock<String> = OnceLock::new();
     let lang = LANGUAGE.get_or_init(language);
     let found = labels.iter().find(|(l, _)| l == lang);
@@ -372,9 +426,8 @@ fn element(m: Mem, this: u32, off: u32) -> Option<u32> {
     Some(m.ld32(list + 4 * id)).filter(|&e| e != 0)
 }
 
-/// The menu's frame: after it, the game's other two switches and their note stay hidden (the
-/// page shows its elements anew when it opens), and after it wrote the switches, the first box
-/// is ours again.
+/// The menu's frame: after it, the note about the game's switches stays hidden (the page shows
+/// its elements anew when it opens), and after it wrote the switches, the boxes are ours again.
 fn frame(c: &mut Cpu) {
     let (m, this) = (c.mem(), c.r[ECX]);
     let w = build();
@@ -382,56 +435,102 @@ fn frame(c: &mut Cpu) {
     call_original(c, w.frame);
     IN_MENU.store(false, Ordering::Relaxed);
     name_native(m, this);
-    for off in [w.lines[1], w.lines[2], w.note, w.boxes[1], w.boxes[2]] {
+    let hide = |off: u32| {
         if let Some(e) = element(m, this, off) {
             m.st32(e + 0x0c, 0);
             m.st8(e + 0x10, 0);
         }
+    };
+    hide(w.note);
+    if !NAMED.load(Ordering::Relaxed) {
+        for off in [w.lines[1], w.lines[2], w.boxes[1], w.boxes[2]] {
+            hide(off);
+        }
     }
     if APPLIED.swap(false, Ordering::Relaxed) {
-        if let Some(e) = element(m, this, w.boxes[0]) {
-            m.st32(e + 0x28, u32::from(widescreen()));
+        show_switches(m, this);
+    }
+}
+
+/// The page's boxes as our switches are.
+fn show_switches(m: Mem, this: u32) {
+    for (off, s) in build().boxes.into_iter().zip(&SWITCHES) {
+        if let Some(e) = element(m, this, off) {
+            m.st32(e + 0x28, u32::from((s.get)()));
         }
     }
 }
 
-/// The first switch's line gets our text.
+/// A text for the game, in memory it may free.
+fn guest_text(m: Mem, text: &[u8]) -> u32 {
+    let at = rc_runtime::vm::heap_alloc(m, text.len() as u32 + 1, true);
+    m.write(at, text);
+    at
+}
+
+/// The first switch's line gets our text; the two after it take theirs from the game's
+/// dictionary, where ours go first.
 fn label(c: &mut Cpu) {
     let m = c.mem();
-    let mut at = LABEL.load(Ordering::Relaxed);
-    if at == 0 {
-        let text = in_language(&LABELS);
-        at = rc_runtime::vm::heap_alloc(m, text.len() as u32 + 1, true);
-        m.write(at, text);
-        LABEL.store(at, Ordering::Relaxed);
-    }
-    c.r[EAX] = at;
+    let named = name_in_dictionary(m);
+    NAMED.store(named, Ordering::Relaxed);
+    c.r[EAX] = guest_text(m, in_language(SWITCHES[0].labels));
 }
 
-/// The page opened: its first box shows our switch, not the game's shadow maps.
-fn load_done(c: &mut Cpu) {
-    let m = c.mem();
-    if let Some(e) = element(m, c.r[ESI], build().boxes[0]) {
-        m.st32(e + 0x28, u32::from(widescreen()));
+/// Our texts for the second and third switch into the game's dictionary of its texts, in place of
+/// the mipmaps' and the high-resolution textures'; whether both were there. The code before this
+/// place asks it for the first switch's: `push key; mov ecx, dictionary; call`. It is a tree: the
+/// root first, a node's key at `+4`, its text at `+0xc`, the nodes before and after it at `+0x10`
+/// and `+0x14`.
+fn name_in_dictionary(m: Mem) -> bool {
+    let at = build().label;
+    let code = [m.ld8(at - 15), m.ld8(at - 10), m.ld8(at - 5)];
+    if code != [0x68, 0xb9, 0xe8] || m.cstr(m.ld32(at - 14), 32) != b"MENU_OP_SHADOWMAPS" {
+        return false;
     }
-}
-
-/// The page is applied: our switch from the first box, and the game's three all on.
-fn apply(c: &mut Cpu) {
-    let (m, this, w) = (c.mem(), c.r[ESI], build());
-    if let Some(e) = element(m, this, w.boxes[0]) {
-        let on = m.ld32(e + 0x28) != 0;
-        if on != widescreen() {
-            ON.store(on, Ordering::Relaxed);
-            rc_platform::render::set_widescreen(on);
-            save_settings();
+    let root = m.ld32(m.ld32(at - 9));
+    let find = |key: &[u8]| {
+        let mut node = root;
+        for _ in 0..64 {
+            if !(0x1_0000..rc_runtime::mem::GUEST_TOP - 0x1000).contains(&node) {
+                return None;
+            }
+            let here = m.cstr(m.ld32(node + 4), 64).to_ascii_uppercase();
+            node = match key.cmp(here.as_slice()) {
+                std::cmp::Ordering::Equal => return Some(node),
+                std::cmp::Ordering::Less => m.ld32(node + 0x10),
+                std::cmp::Ordering::Greater => m.ld32(node + 0x14),
+            };
+        }
+        None
+    };
+    let nodes = find(b"MENU_OP_MIPMAP").zip(find(b"MENU_OP_HIGHRES"));
+    if let Some((a, b)) = nodes {
+        for (node, s) in [(a, &SWITCHES[1]), (b, &SWITCHES[2])] {
+            m.st32(node + 0x0c, guest_text(m, in_language(s.labels)));
         }
     }
-    for off in w.boxes {
+    nodes.is_some()
+}
+
+/// The page opened: its boxes show our switches, not the game's.
+fn load_done(c: &mut Cpu) {
+    show_switches(c.mem(), c.r[ESI]);
+}
+
+/// The page is applied: our switches from the boxes, and the game's three all on.
+fn apply(c: &mut Cpu) {
+    let (m, this, w) = (c.mem(), c.r[ESI], build());
+    for (i, (off, s)) in w.boxes.into_iter().zip(&SWITCHES).enumerate() {
         if let Some(e) = element(m, this, off) {
+            // One that is hidden has nothing to say.
+            if i == 0 || NAMED.load(Ordering::Relaxed) {
+                (s.set)(m.ld32(e + 0x28) != 0);
+            }
             m.st32(e + 0x28, 1);
         }
     }
+    save_settings();
     APPLIED.store(true, Ordering::Relaxed);
 }
 
@@ -562,7 +661,6 @@ fn sprite(c: &mut Cpu) {
 /// Installs the hooks for the executable `exe`. Called once before the game's entry point runs.
 pub fn register(exe: &[u8]) {
     load_settings();
-    rc_platform::render::set_widescreen(widescreen());
     // The still picture of the world behind the menu is such a copy.
     rc_hle::ddraw::set_wide_copies(true);
     rc_hle::advapi32::set_fixed(fixed);

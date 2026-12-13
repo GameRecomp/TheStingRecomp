@@ -849,6 +849,18 @@ pub mod render {
         ANTIALIAS.load(Ordering::Relaxed)
     }
 
+    static ANISOTROPIC: AtomicBool = AtomicBool::new(false);
+
+    /// Anisotropic filtering: the GPU renderer samples the world's textures along the way they
+    /// run from the eye, from smaller pictures of them (mipmaps) in the distance.
+    pub fn set_anisotropic(on: bool) {
+        ANISOTROPIC.store(on, Ordering::Relaxed);
+    }
+
+    pub fn anisotropic() -> bool {
+        ANISOTROPIC.load(Ordering::Relaxed)
+    }
+
     static OPENGL: AtomicBool = AtomicBool::new(false);
 
     /// The window drawn with OpenGL rather than the system's primary graphics (Vulkan, Direct3D
