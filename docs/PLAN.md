@@ -336,7 +336,8 @@ Binary treatment (German; the others in TARGETS):
       was, going on from there
 - [x] The window drawn for new frames only: with the mouse moved 200 times a second and the game at 30 frames 633
       drawings for 633 frames, not 1,400 for 652, and a fifth less processor time (Xvfb, software graphics)
-- [x] Direct3D's lines (a test draws them; no scene looked at so far has any)
+- [x] Direct3D's lines: a test draws them, and the game's own frame around a menu page did when made to for a trial
+      (RESEARCH, "Lines"); no scene looked at so far draws any by itself
 - [ ] The Switch package on a console
 - [ ] Gamepad and touch: the game is mouse-driven (point and click), so a pointer on the stick and buttons for the
       accomplices (1–4)

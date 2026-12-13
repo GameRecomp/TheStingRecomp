@@ -217,3 +217,16 @@ How Bevy and wgpu got there is in TechnoMageRecomp's RESEARCH ("The Nintendo Swi
   a console needs this is **(open)**.
 - The x87 operations in the code itself were tried on ARM64 for the first time: `rc-emit-native`'s `x87` test passes
   under qemu-aarch64, bit for bit.
+
+## Lines (2026-12-13)
+
+About 16 of the executable's direct draw calls pass a line list (primitive type 2), in all five builds. In the German one:
+
+- The frames around menu pages (`0x43a530`) are lines only for a width of exactly 1.0, else strips. All 22 callers pass
+  another width, so the game never takes that way. Made to for a trial (the width set to 1.0 by a hook), its frame came
+  out whole, in its colour and a pixel wide.
+- Others are in the drawing of a view (from `0x47dff0`) and in its helpers (`0x488eb0`, `0x489060`, `0x489260`, `0x4898d0`,
+  `0x4b4620`): probably further views of an editor left in the program. Setting two of their switches (`0x579a28`,
+  `0x579a2a`) in the first room drew none.
+- Meshes with a line list of their own (`0x4bcc50`, `0x4c9b09`) and an object of a fan and lines (`0x4ca630`): whether
+  any scene has one is **(open)**. The first room, the menu and the start of the tutorial draw none.
