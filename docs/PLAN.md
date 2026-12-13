@@ -330,7 +330,9 @@ Binary treatment (German; the others in TARGETS):
       size): an entry of ours on the options menu's main page (`information.rs`; all seven releases)
 - [ ] Gamepad and touch: the game is mouse-driven (point and click), so a pointer on the stick and buttons for the
       accomplices (1–4)
-- [ ] Smooth fonts and textures if they help (the shared scalers)
+- [x] Smooth textures (four times as large, by the shared scaler), a switch on the video page, off at first; with
+      mipmaps down to the texture's own size, or the finer texels glitter
+- [ ] Smooth fonts if they help (the shared scaler)
 
 ## Versions
 

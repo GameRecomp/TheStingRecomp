@@ -70,6 +70,15 @@ const SWITCHES: [Switch; 3] = [
     },
 ];
 
+/// Textures enlarged and smoothed (`rc_platform::render::set_smooth_textures`): a switch in a line
+/// we add below the three, off at first.
+const SMOOTH: Switch = Switch {
+    setting: "smooth_textures",
+    set: rc_platform::render::set_smooth_textures,
+    get: rc_platform::render::smooth_textures,
+    labels: &SMOOTH_LABELS,
+};
+
 /// A setting of several values in a line we add to the page: a slider as the game's own, with
 /// the value's name beside it.
 struct Stepped {
@@ -322,6 +331,19 @@ const WIDESCREEN_LABELS: Labels = [
     ("ru", b"\xd8\xe8\xf0\xee\xea\xe8\xe9 \xfd\xea\xf0\xe0\xed"),
 ];
 
+const SMOOTH_LABELS: Labels = [
+    ("de", b"Glatte Texturen"),
+    ("en", b"Smooth textures"),
+    ("fr", b"Textures liss\xe9es"),
+    ("es", b"Texturas suaves"),
+    ("pl", b"G\xb3adkie tekstury"),
+    ("hu", b"Sima text\xfar\xe1k"),
+    (
+        "ru",
+        b"\xd1\xe3\xeb\xe0\xe6\xe8\xe2\xe0\xed\xe8\xe5 \xf2\xe5\xea\xf1\xf2\xf3\xf0",
+    ),
+];
+
 const FPS_LABELS: Labels = [
     ("de", b"FPS-Anzeige"),
     ("en", b"FPS display"),
@@ -429,6 +451,7 @@ fn load_settings() {
     for s in &SWITCHES {
         (s.set)(config::flag(GRAPHICS, s.setting, true));
     }
+    (SMOOTH.set)(config::flag(GRAPHICS, SMOOTH.setting, false));
     for s in &STEPPED {
         let v = config::get(GRAPHICS, s.setting);
         (s.set)(level(s, v.as_ref().and_then(|v| v.as_str())));
@@ -443,7 +466,7 @@ fn level(s: &Stepped, value: Option<&str>) -> u8 {
 
 /// Our switches into the settings.
 fn save_settings() {
-    for s in &SWITCHES {
+    for s in SWITCHES.iter().chain([&SMOOTH]) {
         config::set(GRAPHICS, s.setting, (s.get)());
     }
     for s in &STEPPED {
@@ -662,6 +685,8 @@ fn guest_text(m: Mem, text: &[u8]) -> u32 {
 struct Rows {
     menu: u32,
     rows: [Row; STEPPED.len()],
+    /// The box of `SMOOTH`.
+    smooth: u32,
 }
 
 /// A line's elements (their indices), and the level it shows: the player's choice until the page
@@ -674,10 +699,10 @@ struct Row {
 }
 
 /// The height of the page's line `row`, all equally far apart: the game's three sliders, ours
-/// (`STEPPED`), the three switches. (The game has its own further apart, its title above them and
+/// (`STEPPED`), the three switches and ours. (The game has its own further apart, its title above them and
 /// its buttons close below.)
 fn row_y(row: usize) -> f32 {
-    -0.675 + 0.115 * row as f32
+    -0.675 + 0.1 * row as f32
 }
 
 /// The page's first line of ours, and its first switch.
@@ -814,10 +839,25 @@ fn add_rows(c: &mut Cpu) {
             level,
         }
     });
+    let y = row_y(SWITCH_ROWS + SWITCHES.len());
+    let text = line(c, in_language(SMOOTH.labels), 0.52, y, RIGHT, 1.0);
+    let [top, bottom] = box_y(y);
+    points([0.595, top, 0.655, bottom]);
+    let smooth = call_member(c, b.make_box, this, &[at, at + 8]);
+    for id in [text, smooth] {
+        if let Some(e) = element_at(m, this, id) {
+            m.st8(e + 0x15, 0);
+            m.st32(e + 0x0c, mask);
+        }
+    }
     information::add(c, this, &line);
     rc_runtime::vm::heap_free(at);
     MADE.store(0, Ordering::Relaxed);
-    *ROWS.lock().expect("rows") = Some(Rows { menu: this, rows });
+    *ROWS.lock().expect("rows") = Some(Rows {
+        menu: this,
+        rows,
+        smooth,
+    });
 }
 
 /// Our lines of the menu `this`, if it has them.
@@ -926,6 +966,9 @@ fn clicked(c: &mut Cpu) {
 fn load_done(c: &mut Cpu) {
     let (m, this) = (c.mem(), c.r[ESI]);
     show_switches(m, this);
+    if let Some(e) = rows(this).and_then(|r| element_at(m, this, r.smooth)) {
+        m.st32(e + 0x28, u32::from((SMOOTH.get)()));
+    }
     for (i, s) in STEPPED.iter().enumerate() {
         let level = (s.get)();
         name_level(m, this, i, level);
@@ -951,6 +994,9 @@ fn apply(c: &mut Cpu) {
         }
     }
     if let Some(r) = rows(this) {
+        if let Some(e) = element_at(m, this, r.smooth) {
+            (SMOOTH.set)(m.ld32(e + 0x28) != 0);
+        }
         for (row, s) in r.rows.iter().zip(&STEPPED) {
             (s.set)(row.level);
         }

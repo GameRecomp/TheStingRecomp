@@ -1449,7 +1449,9 @@ pub fn gpu_draw(
                 }
                 // Enlarged, a 2D quad (one texel to a pixel of the original) is sampled at its
                 // nearest texel: filtered, its edges would take in the packed neighbours.
+                // (What Direct3D transforms is the world, even where it happens to fit so.)
                 let quad_2d = variant != 0
+                    && verts.iter().all(|v| v.clip.is_none())
                     && out
                         .as_chunks::<3>()
                         .0

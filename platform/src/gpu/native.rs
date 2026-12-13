@@ -296,8 +296,10 @@ fn compare_fn(f: u32) -> wgpu::CompareFunction {
 type BindKey = [(Option<(u32, u32, u32)>, SamplerKey); 2];
 /// `Texture::key`, and with mipmaps or not.
 type TextureKey = ((u32, u32, u32), bool);
-/// Bilinear, clamped in u and in v, with mipmaps (anisotropic).
-type SamplerKey = (bool, bool, bool, bool);
+/// Bilinear, clamped in u and in v, and how many mipmaps it may use (anisotropic if any).
+type SamplerKey = (bool, bool, bool, u8);
+/// Every one of a texture's mipmaps.
+const ALL_MIPS: u8 = 32;
 
 /// Blend factors, depth test and write, the target's samples per pixel, whether it draws rims
 /// (see [`rims`]: depth pushed back), whether it writes alpha (`Draw::target_alpha`), and the
@@ -921,7 +923,7 @@ impl Renderer {
         }
         self.binds.retain(|k, _| {
             !k.iter()
-                .any(|(t, s)| t.is_some_and(|t| gone.contains(&(t, s.3))))
+                .any(|(t, s)| t.is_some_and(|t| gone.contains(&(t, s.3 > 0))))
         });
     }
 
@@ -949,12 +951,13 @@ impl Renderer {
                     address_mode_v: mode(clamp_v),
                     mag_filter: filter,
                     min_filter: filter,
-                    mipmap_filter: if mips {
+                    lod_max_clamp: f32::from(mips),
+                    mipmap_filter: if mips > 0 {
                         wgpu::MipmapFilterMode::Linear
                     } else {
                         wgpu::MipmapFilterMode::Nearest
                     },
-                    anisotropy_clamp: if mips { anisotropy } else { 1 },
+                    anisotropy_clamp: if mips > 0 { anisotropy } else { 1 },
                     ..Default::default()
                 })
             })
@@ -1183,7 +1186,7 @@ impl Renderer {
                 ubytes.extend_from_slice(bytemuck::bytes_of(&u));
                 uniforms = u;
             }
-            let mips = anisotropic && has_mips(d);
+            let mips = mips_of(d, anisotropic);
             let joins = same_uniforms
                 && !cleared.contains(&k)
                 && runs.last().is_some_and(|r| r.mips == mips)
@@ -1317,9 +1320,14 @@ impl Renderer {
             let bkey: BindKey = [0, 1].map(|i| match &d.textures[i] {
                 Some(t) => (
                     Some(t.key),
-                    (t.bilinear, t.clamp.0, t.clamp.1, r.mips && t.bilinear),
+                    (
+                        t.bilinear,
+                        t.clamp.0,
+                        t.clamp.1,
+                        if t.bilinear { r.mips } else { 0 },
+                    ),
                 ),
-                None => (None, (false, false, false, false)),
+                None => (None, (false, false, false, 0)),
             });
             let frame = self.frame;
             let bind = match self.binds.get_mut(&bkey) {
@@ -1332,7 +1340,7 @@ impl Renderer {
                     let mut samplers = Vec::new();
                     for (t, (_, sampler)) in d.textures.iter().zip(bkey) {
                         views.push(match t {
-                            Some(t) => self.texture_view(t, sampler.3),
+                            Some(t) => self.texture_view(t, sampler.3 > 0),
                             None => self.white.clone(),
                         });
                         samplers.push(self.sampler(sampler));
@@ -1369,7 +1377,7 @@ impl Renderer {
             };
             // Its textures stay in use (they are dropped by age).
             for t in d.textures.iter().flatten() {
-                if let Some(v) = self.textures.get_mut(&(t.key, r.mips && t.bilinear)) {
+                if let Some(v) = self.textures.get_mut(&(t.key, r.mips > 0 && t.bilinear)) {
                     v.1 = frame;
                 }
             }
@@ -1570,7 +1578,7 @@ impl Renderer {
 /// vertices and those of their rims.
 struct Run {
     draws: std::ops::Range<usize>,
-    mips: bool,
+    mips: u8,
     /// The shader's constants (`boxed` if any of the draws is).
     special: Special,
     uniforms: u32,
@@ -1587,6 +1595,19 @@ fn seen(t: &[Vertex; 3], view: (u32, u32)) -> bool {
         (a < -2.0 && b < -2.0 && c < -2.0) || (a > end && b > end && c > end)
     };
     !out(0, view.0) && !out(1, view.1)
+}
+
+/// How many mipmaps a draw's textures are taken from. Enlarged ones (`Draw::enlarged`) always have
+/// those down to the texture's own size, where a page's pieces are as far apart as ever: without
+/// them the finer texels glitter.
+fn mips_of(d: &Draw, anisotropic: bool) -> u8 {
+    if anisotropic && has_mips(d) {
+        ALL_MIPS
+    } else if d.depth.is_some() && !d.pixel_exact && d.enlarged > 1 {
+        d.enlarged.ilog2() as u8
+    } else {
+        0
+    }
 }
 
 /// Whether a draw's textures are taken from mipmaps: the world's, not what lies on the screen
