@@ -841,6 +841,7 @@ mod tests {
         let handle = handles::insert(Object::File {
             file,
             path: path.clone(),
+            kept: None,
         });
         let mut io = IO.lock().unwrap();
         ensure_std(&mut io);

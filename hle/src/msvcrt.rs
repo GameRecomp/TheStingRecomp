@@ -1151,7 +1151,7 @@ fn _endthreadex(c: &mut Cpu) {
 fn _access(c: &mut Cpu) {
     let m = c.mem();
     let name = crate::codepage::decode(&bytes(m, arg(c, 0)));
-    let ok = !name.is_empty() && vfs::host_path(&name).is_some_and(|p| host::exists(&p));
+    let ok = !name.is_empty() && vfs::behind(&name).is_some_and(|p| host::exists(&p));
     crate::kernel32::log::trace_files(&format!("_access({name}) = {ok}"));
     if !ok {
         set_errno(m, ENOENT);
@@ -1162,7 +1162,7 @@ fn _access(c: &mut Cpu) {
 fn remove(c: &mut Cpu) {
     let m = c.mem();
     let name = crate::codepage::decode(&bytes(m, arg(c, 0)));
-    let ok = vfs::host_path_for_write(&name).is_some_and(|p| host::remove_file(&p));
+    let ok = vfs::remove(&name);
     if !ok {
         set_errno(m, ENOENT);
     }
@@ -1173,17 +1173,10 @@ fn rename(c: &mut Cpu) {
     let m = c.mem();
     let from = crate::codepage::decode(&bytes(m, arg(c, 0)));
     let to = crate::codepage::decode(&bytes(m, arg(c, 1)));
-    let ok = match (vfs::host_path(&from), vfs::host_path_for_write(&to)) {
-        (Some(a), Some(b)) => {
-            host::copy(&a, &b) && {
-                if let Some(w) = vfs::host_path_for_write(&from) {
-                    let _ = host::remove_file(&w);
-                }
-                true
-            }
-        }
-        _ => false,
-    };
+    let ok = vfs::copy(&from, &to);
+    if ok {
+        vfs::remove(&from);
+    }
     if !ok {
         set_errno(m, EACCES);
     }

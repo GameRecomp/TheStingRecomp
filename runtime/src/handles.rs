@@ -18,9 +18,12 @@ pub enum Object {
     File {
         file: File,
         path: PathBuf,
+        /// A file with a keeper (`vfs::Keeper`) open for writing: its full Windows path.
+        kept: Option<String>,
     },
-    /// A `FindFirstFile` search: the matches still to hand out.
-    Find(Vec<PathBuf>),
+    /// A `FindFirstFile` search: the matches still to hand out, with the names
+    /// the game knows them by.
+    Find(Vec<(PathBuf, String)>),
     Mutex {
         owned: u32,
     },
@@ -56,7 +59,18 @@ pub fn insert(o: Object) -> u32 {
 }
 
 pub fn close(h: u32) -> bool {
-    TABLE.lock().expect("handles").objects.remove(&h).is_some()
+    let object = TABLE.lock().expect("handles").objects.remove(&h);
+    if let Some(Object::File {
+        file,
+        kept: Some(path),
+        ..
+    }) = &object
+    {
+        if let (Some((keeper, full)), Some(data)) = (crate::vfs::keeper(path), file.bytes()) {
+            keeper.write(&full, data);
+        }
+    }
+    object.is_some()
 }
 
 /// Run `f` on the object behind `h`.

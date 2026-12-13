@@ -10,7 +10,7 @@
 //! Paths are host paths (`Path`); in a browser they are the player's (`/game/…`, `/user/…`).
 
 use std::io::{self, SeekFrom};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 /// What a path is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -74,6 +74,12 @@ mod imp {
         std::fs::copy(from, to).is_ok()
     }
 
+    pub fn rename(from: &Path, to: &Path) -> bool {
+        // Where a rename does not go over a file (the Switch's SD card): that one first.
+        std::fs::rename(from, to).is_ok()
+            || std::fs::remove_file(to).is_ok() && std::fs::rename(from, to).is_ok()
+    }
+
     #[derive(Debug)]
     pub struct File(std::fs::File);
 
@@ -117,12 +123,6 @@ mod imp {
             .map_or(0, |d| d.as_millis() as u64)
     }
 
-    pub fn env(name: &str) -> Option<String> {
-        std::env::var(name).ok()
-    }
-
-    pub fn log(msg: &str) {
-        eprintln!("{msg}");
     #[cfg(unix)]
     pub fn local_time(unix: i64) -> Option<[i32; 5]> {
         let t = unix as libc::time_t;
@@ -165,6 +165,12 @@ mod imp {
         ok.then(|| [t[0], t[1], t[3], t[4], t[5]].map(i32::from))
     }
 
+    pub fn env(name: &str) -> Option<String> {
+        std::env::var(name).ok()
+    }
+
+    pub fn log(msg: &str) {
+        eprintln!("{msg}");
     }
 
     pub fn exit(code: i32) -> ! {
@@ -209,14 +215,14 @@ mod imp {
         fn fs_remove(path: *const u8, len: usize) -> i32;
         fn now_ms() -> f64;
         fn wall_ms_js() -> f64;
+        /// A moment (ms since 1970) as year, month, day, hour and minute (five i32) here.
+        fn local_time_js(ms: f64, out: *mut i32);
         fn sleep_js(ms: u32);
         /// A setting (the page's address, the harness's environment) into `buf`; returns its
         /// length (-1: not set).
         fn env_get(name: *const u8, len: usize, buf: *mut u8, cap: usize) -> i32;
         fn log_js(msg: *const u8, len: usize);
         /// The game ended (suspends for good).
-        /// A moment (ms since 1970) as year, month, day, hour and minute (five i32) here.
-        fn local_time_js(ms: f64, out: *mut i32);
         fn exit_js(code: i32);
         /// A frame is done: let the browser show it and handle input (suspends).
         fn frame_js();
@@ -329,6 +335,10 @@ mod imp {
         }
     }
 
+    pub fn rename(from: &Path, to: &Path) -> bool {
+        copy(from, to) && remove_file(from)
+    }
+
     #[derive(Debug)]
     pub struct File {
         fd: i32,
@@ -405,6 +415,13 @@ mod imp {
         }
     }
 
+    pub fn local_time(unix: i64) -> Option<[i32; 5]> {
+        let mut out = [0; 5];
+        // SAFETY: the import writes five i32.
+        unsafe { local_time_js(unix as f64 * 1e3, out.as_mut_ptr()) };
+        Some(out)
+    }
+
     pub fn monotonic_ns() -> u64 {
         // SAFETY: a plain call.
         (unsafe { now_ms() } * 1e6) as u64
@@ -415,20 +432,14 @@ mod imp {
         unsafe { wall_ms_js() as u64 }
     }
 
-    pub fn local_time(unix: i64) -> Option<[i32; 5]> {
-        let mut out = [0; 5];
-        // SAFETY: the import writes five i32.
-        unsafe { local_time_js(unix as f64 * 1e3, out.as_mut_ptr()) };
-        Some(out)
-    }
-
     pub fn sleep_ms(ms: u32) {
         // SAFETY: a plain call (it suspends this guest thread's stack).
         unsafe { sleep_js(ms) }
     }
 }
 
-/// An open file: as it is stored, or made of pieces of others ([`crate::pieces`], read only).
+/// An open file: as it is stored, made of pieces of others ([`crate::pieces`], read
+/// only), or bytes in place of one ([`File::buffer`]).
 #[derive(Debug)]
 pub struct File(Kind);
 
@@ -436,6 +447,7 @@ pub struct File(Kind);
 enum Kind {
     Stored(imp::File),
     Made(crate::pieces::Reader),
+    Buffer(io::Cursor<Vec<u8>>),
 }
 
 impl File {
@@ -443,6 +455,17 @@ impl File {
         match crate::pieces::find(p).filter(|_| !how.write) {
             Some(made) => Ok(File(Kind::Made(crate::pieces::Reader::new(made)))),
             None => File::open_stored(p, how),
+        }
+    }
+    /// A file of these bytes, read and written in memory.
+    pub fn buffer(data: Vec<u8>) -> File {
+        File(Kind::Buffer(io::Cursor::new(data)))
+    }
+    /// What a file in memory holds.
+    pub fn bytes(&self) -> Option<&[u8]> {
+        match &self.0 {
+            Kind::Buffer(c) => Some(c.get_ref()),
+            _ => None,
         }
     }
     /// What is at `p` itself, whether the file is made of pieces or not.
@@ -453,28 +476,41 @@ impl File {
         match &mut self.0 {
             Kind::Stored(f) => f.read(buf),
             Kind::Made(f) => f.read(buf),
+            Kind::Buffer(c) => io::Read::read(c, buf),
         }
     }
     pub fn seek(&mut self, to: SeekFrom) -> io::Result<u64> {
         match &mut self.0 {
             Kind::Stored(f) => f.seek(to),
             Kind::Made(f) => f.seek(to),
+            Kind::Buffer(c) => io::Seek::seek(c, to),
         }
     }
     fn stored(&mut self) -> io::Result<&mut imp::File> {
         match &mut self.0 {
             Kind::Stored(f) => Ok(f),
-            Kind::Made(_) => Err(io::ErrorKind::PermissionDenied.into()),
+            _ => Err(io::ErrorKind::PermissionDenied.into()),
         }
     }
     pub fn write_all(&mut self, data: &[u8]) -> io::Result<()> {
-        self.stored()?.write_all(data)
+        match &mut self.0 {
+            Kind::Buffer(c) => io::Write::write_all(c, data),
+            _ => self.stored()?.write_all(data),
+        }
     }
     pub fn truncate_here(&mut self) -> io::Result<()> {
+        if let Kind::Buffer(c) = &mut self.0 {
+            let at = c.position() as usize;
+            c.get_mut().truncate(at);
+            return Ok(());
+        }
         self.stored()?.truncate_here()
     }
     pub fn flush(&mut self) -> io::Result<()> {
-        self.stored()?.flush()
+        match &mut self.0 {
+            Kind::Buffer(_) => Ok(()),
+            _ => self.stored()?.flush(),
+        }
     }
 }
 
@@ -498,10 +534,6 @@ pub fn is_file(p: &Path) -> bool {
 pub fn read_dir(p: &Path) -> Option<Vec<String>> {
     imp::read_dir(p)
 }
-/// The paths in a directory.
-pub fn read_dir_paths(p: &Path) -> Option<Vec<PathBuf>> {
-    Some(read_dir(p)?.into_iter().map(|n| p.join(n)).collect())
-}
 pub fn create_dir_all(p: &Path) -> bool {
     imp::create_dir_all(p)
 }
@@ -513,6 +545,11 @@ pub fn copy(from: &Path, to: &Path) -> bool {
         Some(_) => read(from).is_ok_and(|data| write(to, &data)),
         None => imp::copy(from, to),
     }
+}
+
+/// `from` becomes `to`, also over a file there.
+pub fn rename(from: &Path, to: &Path) -> bool {
+    imp::rename(from, to)
 }
 
 /// A whole file.
@@ -564,6 +601,11 @@ pub fn wall_ms() -> u64 {
     imp::wall_ms()
 }
 
+/// Seconds since 1970 as the year, month, day, hour and minute where the player is.
+pub fn local_time(unix: i64) -> Option<[i32; 5]> {
+    imp::local_time(unix)
+}
+
 /// Wait `ms` milliseconds (0: let others run).
 pub fn sleep_ms(ms: u32) {
     imp::sleep_ms(ms)
@@ -601,11 +643,6 @@ pub fn log(msg: &str) {
 /// End the process.
 pub fn exit(code: i32) -> ! {
     imp::exit(code)
-/// Seconds since 1970 as the year, month, day, hour and minute where the player is.
-pub fn local_time(unix: i64) -> Option<[i32; 5]> {
-    imp::local_time(unix)
-}
-
 }
 
 /// A frame has been handed over: in a browser, let it show it and handle input before the game

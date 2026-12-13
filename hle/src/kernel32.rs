@@ -1012,13 +1012,32 @@ fn CompareStringW(c: &mut Cpu) {
 
 const GENERIC_WRITE: u32 = 0x4000_0000;
 
+/// A file with a keeper (`vfs::Keeper`) opened as `CreateFile` says: `data` what it holds.
+fn kept_file(data: Option<Vec<u8>>, write: bool, disposition: u32) -> std::io::Result<host::File> {
+    use std::io::ErrorKind::{AlreadyExists, NotFound};
+    match (data, write, disposition) {
+        (None, false, _) | (None, true, 3 | 5) => Err(NotFound.into()),
+        (Some(_), true, 1) => Err(AlreadyExists.into()),
+        (Some(d), false, _) | (Some(d), true, 3 | 4) => Ok(host::File::buffer(d)),
+        (_, true, _) => Ok(host::File::buffer(Vec::new())),
+    }
+}
+
 /// Opens `name` (a guest path) as `CreateFileA` does: for writing when `write` (the install's
 /// files are copied to the user directory first), with the creation `disposition` (1 new, 2
 /// always, 3 existing, 4 open always, 5 truncate). The new handle, or the Win32 error code.
 pub fn open_file(name: &str, write: bool, disposition: u32) -> Result<u32, u32> {
     crate::msvcrt_io::flush_all();
-    let existing = vfs::host_path(name);
-    let result = if !write {
+    let keeper = vfs::keeper(name);
+    let existing = if keeper.is_none() {
+        vfs::host_path(name)
+    } else {
+        None
+    };
+    let result = if let Some((keeper, full)) = &keeper {
+        let path = keeper.file(full).unwrap_or_else(|| full.into());
+        kept_file(keeper.read(full), write, disposition).map(|f| (f, path))
+    } else if !write {
         match &existing {
             Some(p) if host::is_file(p) => {
                 host::File::open(p, host::Open::default()).map(|f| (f, p.clone()))
@@ -1056,7 +1075,8 @@ pub fn open_file(name: &str, write: bool, disposition: u32) -> Result<u32, u32> 
     match result {
         Ok((file, path)) => {
             log::trace_files(&format!("open({name}) = {}", path.display()));
-            Ok(handles::insert(Object::File { file, path }))
+            let kept = keeper.filter(|_| write).map(|k| k.1);
+            Ok(handles::insert(Object::File { file, path, kept }))
         }
         Err(e) => {
             log::trace_files(&format!("open({name}): {e}"));
@@ -1230,7 +1250,7 @@ fn CloseHandle(c: &mut Cpu) {
 
 fn DeleteFileA(c: &mut Cpu) {
     let name = guest_str(c.mem(), arg(c, 0));
-    let ok = vfs::host_path_for_write(&name).is_some_and(|p| host::remove_file(&p));
+    let ok = vfs::remove(&name);
     if !ok {
         set_error(ERROR_FILE_NOT_FOUND);
     }
@@ -1299,7 +1319,7 @@ fn wildcard(pattern: &str, name: &str) -> bool {
     go(&p, &n) || (pattern == "*.*")
 }
 
-fn fill_find_data(m: Mem, out: u32, path: &std::path::Path) {
+fn fill_find_data(m: Mem, out: u32, (path, name): &(std::path::PathBuf, String)) {
     let meta = host::metadata(path);
     for i in 0..320 {
         m.st8(out + i, 0);
@@ -1314,11 +1334,7 @@ fn fill_find_data(m: Mem, out: u32, path: &std::path::Path) {
         m.st32(out + 28, (md.len >> 32) as u32);
         m.st32(out + 32, md.len as u32);
     }
-    let name = path
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    put_str(m, out + 44, 260, &name);
+    put_str(m, out + 44, 260, name);
 }
 
 fn FindFirstFileA(c: &mut Cpu) {
@@ -1334,17 +1350,8 @@ fn FindFirstFileA(c: &mut Cpu) {
     } else {
         dir.to_string()
     };
-    let mut found: Vec<std::path::PathBuf> = vfs::list(&dir)
-        .map(|rd| {
-            rd.into_iter()
-                .filter(|p| {
-                    p.file_name()
-                        .is_some_and(|n| wildcard(mask, &n.to_string_lossy()))
-                })
-                .collect()
-        })
-        .unwrap_or_default();
-    found.sort();
+    let mut found = vfs::list(&dir).unwrap_or_default();
+    found.retain(|(_, name)| wildcard(mask, name));
     if found.is_empty() {
         set_error(ERROR_FILE_NOT_FOUND);
         return ret_stdcall(c, INVALID, 2);

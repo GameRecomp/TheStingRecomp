@@ -51,6 +51,36 @@ pub struct Vfs {
 
 static VFS: RwLock<Option<Vfs>> = RwLock::new(None);
 
+/// Files of the game that the host holds in another form (its saved games): for those it
+/// [`keeps`](Keeper::keeps) the game reads and writes bytes that the keeper makes and takes.
+/// The paths are full Windows paths.
+pub trait Keeper: Sync {
+    fn keeps(&self, path: &str) -> bool;
+    /// The host's file that holds it, if there is one.
+    fn file(&self, path: &str) -> Option<PathBuf>;
+    /// The name in a folder that the game knows the host's file `name` by.
+    fn listed(&self, folder: &str, name: &str) -> Option<String>;
+    /// The file as the game knows it; `None`: there is none.
+    fn read(&self, path: &str) -> Option<Vec<u8>>;
+    /// What the game has written, once it closes the file.
+    fn write(&self, path: &str, data: &[u8]);
+    /// Whether there was one to delete.
+    fn remove(&self, path: &str) -> bool;
+}
+
+static KEEPER: RwLock<Option<&'static dyn Keeper>> = RwLock::new(None);
+
+pub fn set_keeper(keeper: &'static dyn Keeper) {
+    *KEEPER.write().expect("vfs keeper") = Some(keeper);
+}
+
+/// The keeper of the guest's file `path`, if it has one, and its full path.
+pub fn keeper(path: &str) -> Option<(&'static dyn Keeper, String)> {
+    let keeper = (*KEEPER.read().expect("vfs keeper"))?;
+    let full = absolute(path);
+    keeper.keeps(&full).then_some((keeper, full))
+}
+
 /// Set up the file system for an install in `game_dir`.
 pub fn init(game_dir: &Path, user_dir: Option<PathBuf>) {
     let cd = game_dir.join("cd");
@@ -182,9 +212,67 @@ pub fn host_path(path: &str) -> Option<PathBuf> {
     walk(&root, &parts, false)
 }
 
-/// The files and folders in a guest folder.
-pub fn list(dir: &str) -> Option<Vec<PathBuf>> {
-    host::read_dir_paths(&host_path(dir)?)
+/// The host's file or folder behind a guest path, whatever form it has there ([`Keeper`]): for
+/// whether it exists, and since when.
+pub fn behind(path: &str) -> Option<PathBuf> {
+    match keeper(path) {
+        Some((keeper, full)) => keeper.file(&full),
+        None => host_path(path),
+    }
+}
+
+/// The files and folders in a guest folder, with the names the game knows them by.
+pub fn list(dir: &str) -> Option<Vec<(PathBuf, String)>> {
+    let full = absolute(dir);
+    let keeper = *KEEPER.read().expect("vfs keeper");
+    let folder = host_path(dir)?;
+    let mut all: Vec<(PathBuf, String)> = host::read_dir(&folder)?
+        .into_iter()
+        .filter_map(|n| {
+            let name = match keeper {
+                Some(k) => k.listed(&full, &n)?,
+                None => n.clone(),
+            };
+            Some((folder.join(n), name))
+        })
+        .collect();
+    all.sort_by(|a, b| a.1.cmp(&b.1));
+    all.dedup_by(|a, b| a.1 == b.1);
+    Some(all)
+}
+
+/// Deletes a guest file; whether there was one.
+pub fn remove(path: &str) -> bool {
+    match keeper(path) {
+        Some((keeper, full)) => keeper.remove(&full),
+        None => host_path_for_write(path).is_some_and(|p| host::remove_file(&p)),
+    }
+}
+
+/// Copies a guest file, in the form each of the two has.
+pub fn copy(from: &str, to: &str) -> bool {
+    let target = keeper(to);
+    let source = keeper(from);
+    if source.is_none() && target.is_none() {
+        return match (host_path(from), host_path_for_write(to)) {
+            (Some(a), Some(b)) => host::copy(&a, &b),
+            _ => false,
+        };
+    }
+    let data = match source {
+        Some((keeper, full)) => keeper.read(&full),
+        None => host_path(from).and_then(|p| host::read(&p).ok()),
+    };
+    let Some(data) = data else {
+        return false;
+    };
+    match target {
+        Some((keeper, full)) => {
+            keeper.write(&full, &data);
+            true
+        }
+        None => host_path_for_write(to).is_some_and(|p| host::write(&p, &data)),
+    }
 }
 
 /// The host file a guest path writes to: in the user directory for the install (created as
@@ -232,6 +320,56 @@ pub fn logical_drives() -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A kept file goes to its keeper when the game closes it, and only then.
+    #[test]
+    fn a_kept_file_is_handed_over_whole() {
+        use crate::handles::{close, insert, with, Object};
+        use std::sync::Mutex;
+        static GIVEN: Mutex<Vec<(String, Vec<u8>)>> = Mutex::new(Vec::new());
+        struct K;
+        impl Keeper for K {
+            fn keeps(&self, path: &str) -> bool {
+                path.ends_with(".KEPT")
+            }
+            fn file(&self, _: &str) -> Option<PathBuf> {
+                None
+            }
+            fn listed(&self, _: &str, name: &str) -> Option<String> {
+                Some(name.into())
+            }
+            fn read(&self, _: &str) -> Option<Vec<u8>> {
+                None
+            }
+            fn write(&self, path: &str, data: &[u8]) {
+                GIVEN.lock().unwrap().push((path.into(), data.into()));
+            }
+            fn remove(&self, _: &str) -> bool {
+                false
+            }
+        }
+        set_keeper(&K);
+        assert!(keeper("C:\\A.TXT").is_none());
+        let full = keeper("C:\\A.KEPT").unwrap().1;
+        let h = insert(Object::File {
+            file: host::File::buffer(Vec::new()),
+            path: full.clone().into(),
+            kept: Some(full.clone()),
+        });
+        let write = |data: &[u8]| {
+            with(h, |o| match o {
+                Object::File { file, .. } => file.write_all(data).unwrap(),
+                _ => unreachable!(),
+            })
+        };
+        write(b"one ");
+        write(b"two");
+        assert!(GIVEN.lock().unwrap().is_empty());
+        assert!(close(h));
+        assert_eq!(*GIVEN.lock().unwrap(), [(full, b"one two".to_vec())]);
+        assert!(!close(h));
+        assert_eq!(GIVEN.lock().unwrap().len(), 1);
+    }
 
     #[test]
     fn paths_are_made_absolute() {

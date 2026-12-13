@@ -834,7 +834,7 @@ fn SizeofResource(c: &mut Cpu) {
 
 fn GetFileAttributesA(c: &mut Cpu) {
     let name = guest_str(c.mem(), arg(c, 0));
-    let r = match vfs::host_path(&name).and_then(|p| host::metadata(&p)) {
+    let r = match vfs::behind(&name).and_then(|p| host::metadata(&p)) {
         Some(meta) if meta.is_dir => 0x10,
         Some(_) => 0x20,
         None => {
@@ -934,10 +934,8 @@ fn CopyFileA(c: &mut Cpu) {
         guest_str(m, arg(c, 1)),
         arg(c, 2) != 0,
     );
-    let ok = match (vfs::host_path(&from), vfs::host_path_for_write(&to)) {
-        (Some(a), Some(b)) if !(fail_if_exists && host::exists(&b)) => host::copy(&a, &b),
-        _ => false,
-    };
+    let exists = || vfs::behind(&to).is_some_and(|p| host::exists(&p));
+    let ok = !(fail_if_exists && exists()) && vfs::copy(&from, &to);
     if !ok {
         set_error(2);
     }
@@ -948,13 +946,10 @@ fn MoveFileA(c: &mut Cpu) {
     crate::msvcrt_io::flush_all();
     let m = c.mem();
     let (from, to) = (guest_str(m, arg(c, 0)), guest_str(m, arg(c, 1)));
-    let ok = match (vfs::host_path(&from), vfs::host_path_for_write(&to)) {
-        (Some(a), Some(b)) => {
-            host::copy(&a, &b)
-                && vfs::host_path_for_write(&from).is_none_or(|w| host::remove_file(&w) || true)
-        }
-        _ => false,
-    };
+    let ok = vfs::copy(&from, &to);
+    if ok {
+        vfs::remove(&from);
+    }
     if !ok {
         set_error(2);
     }
