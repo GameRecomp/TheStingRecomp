@@ -259,13 +259,27 @@ fn clear_margins(m: Mem, s: &Surface) {
     if s.ox == 0 {
         return;
     }
+    zero_margins(m, s, s.buf);
+    crate::d3d::forget_surface(s.buf);
+}
+
+/// The margins of the pixels at `buf`, laid out as `s`'s, black.
+fn zero_margins(m: Mem, s: &Surface, buf: u32) {
     let zero = vec![0u8; (s.ox * s.bytes()) as usize];
     let right = (s.width - s.ox) * s.bytes();
     for y in 0..s.height {
-        m.write(s.buf + y * s.pitch, &zero);
-        m.write(s.buf + y * s.pitch + right, &zero);
+        m.write(buf + y * s.pitch, &zero);
+        m.write(buf + y * s.pitch + right, &zero);
     }
-    crate::d3d::forget_surface(s.buf);
+}
+
+/// The front surface `obj`'s pixels brought into guest memory from the frame shown: its
+/// margins black. The game draws on the front itself only within its own width (a video);
+/// the margins of the frame before would stay beside it.
+pub(crate) fn front_margins_black(m: Mem, obj: u32) {
+    if let Some(s) = surface(com::id_of(m, obj)).filter(|s| s.ox > 0) {
+        zero_margins(m, &s, s.buf);
+    }
 }
 
 /// Make the screen's surfaces again at the margin the output asks for now, their pictures kept
@@ -1644,12 +1658,16 @@ fn s_Flip(c: &mut Cpu) {
         }
     }
     // The front surface now holds what is shown, as after a real flip: a game that reads it
-    // (TechnoMage's saved games take their picture from it) finds the frame there.
+    // (TechnoMage's saved games take their picture from it) finds the frame there. Its margins
+    // black (`front_margins_black`).
     if shown.buf != front_buf.0 && (shown.pitch, shown.height) == (front_buf.1, front_buf.2) {
         time(S::FrontCopy, || {
             let mut frame = vec![0u8; (shown.pitch * shown.height) as usize];
             m.read(shown.buf, &mut frame);
             m.write(front_buf.0, &frame);
+            if shown.ox > 0 {
+                zero_margins(m, &shown, front_buf.0);
+            }
         });
     }
     time(S::ClearMargins, || clear_margins(m, &shown));

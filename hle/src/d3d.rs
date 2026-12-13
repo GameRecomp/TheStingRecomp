@@ -841,6 +841,7 @@ mod batch {
             if let Some(Some(r)) = guard.as_mut() {
                 if let Some(low) = time(S::FlushWrite, || r.read_guest(&f.guest, true)) {
                     crate::raster::from_rgba8(m, &info, &low);
+                    crate::ddraw::front_margins_black(m, f.obj);
                 }
             }
             return;

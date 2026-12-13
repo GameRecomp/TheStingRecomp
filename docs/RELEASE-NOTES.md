@@ -60,6 +60,7 @@ Bugs of the original game: [ORIGINAL-BUGS.md](ORIGINAL-BUGS.md).
 - A bug of the original: where drawing the loading screen took long, loading never ended.
 - The German release ended in the city ("not a lifted function", issue #1): two of its functions were not translated.
 - The time in a saved game's name is the player's, not UTC.
+- Widescreen: beside a video it is black, not the picture before it.
 - A video's sound went on after Escape had ended the video (issue #1).
 - All releases but the German one began with 640x480 at their first start, whatever the window.
 - Packages made by the converter had no music; the English one had no game code; the Polish one could not be made;
