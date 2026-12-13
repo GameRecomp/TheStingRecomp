@@ -1803,6 +1803,39 @@ pub fn on_whole_width<R>(f: impl FnOnce() -> R) -> R {
     r
 }
 
+/// Whether a surface of one colour over the game's whole screen is drawn over the margins too
+/// (`set_wide_fades`).
+static WIDE_FADES: AtomicBool = AtomicBool::new(false);
+
+/// Widescreen: what covers the game's whole screen without a texture (a fade to white or black)
+/// covers the margins too: for a game whose world is seen there. Called before the game runs.
+pub fn set_wide_fades(on: bool) {
+    WIDE_FADES.store(on, Ordering::Relaxed);
+}
+
+/// Pre-transformed vertices that span the game's whole screen of `size`, moved by the margin
+/// `ox`, stretched over the margins; whether they do.
+fn stretch_fade(vertices: &mut [u8], stride: usize, size: (u32, u32), ox: u32) -> bool {
+    let read = |v: &[u8], k: usize| f32::from_le_bytes([v[k], v[k + 1], v[k + 2], v[k + 3]]);
+    let (w, h) = (size.0 as f32, size.1 as f32);
+    // A pixel's tolerance: a game may take the screen's last pixel for its edge.
+    let (left, right) = (|x: f32| x <= 1.0, |x: f32| x >= w - 1.0);
+    let spans = |k: usize, end: f32| {
+        let of = || vertices.chunks_exact(stride).map(|v| read(v, k));
+        of().any(|p| p <= 1.0) && of().any(|p| p >= end - 1.0)
+    };
+    let edges = |v: &[u8]| left(read(v, 0)) || right(read(v, 0));
+    if !spans(0, w) || !spans(4, h) || !vertices.chunks_exact(stride).all(edges) {
+        return false;
+    }
+    for v in vertices.chunks_exact_mut(stride) {
+        let x = read(v, 0);
+        let x = if left(x) { x } else { x + 2.0 * ox as f32 };
+        v[..4].copy_from_slice(&x.to_le_bytes());
+    }
+    true
+}
+
 /// Move a draw into a widescreen target's middle (`ddraw::margin`): pre-transformed vertices by
 /// their screen position, others by the viewport.
 fn widen(m: Mem, state: Arc<State>, fvf: u32, vertices: &mut [u8]) -> Arc<State> {
@@ -1813,6 +1846,12 @@ fn widen(m: Mem, state: Arc<State>, fvf: u32, vertices: &mut [u8]) -> Arc<State>
     if fvf & 0xe == 0x4 {
         // D3DFVF_XYZRHW: x is the first float.
         let stride = fvf_stride(fvf) as usize;
+        if state.textures[0].is_none() && WIDE_FADES.load(Ordering::Relaxed) {
+            let (w, h, _) = ddraw::display_mode();
+            if stretch_fade(vertices, stride, (w, h), ox) {
+                return state;
+            }
+        }
         for v in vertices.chunks_exact_mut(stride) {
             let x = f32::from_le_bytes([v[0], v[1], v[2], v[3]]) + ox as f32;
             v[..4].copy_from_slice(&x.to_le_bytes());
@@ -2599,6 +2638,21 @@ mod tests {
         now.stages[0].insert(13, 3);
         b.apply(&mut now);
         assert_eq!(now.stages[0].get(13), Some(1));
+    }
+
+    #[test]
+    fn a_fade_covers_the_margins_and_a_panel_does_not() {
+        let quad = |x0: f32, x1: f32| -> Vec<u8> {
+            let corners = [(x0, 0.0), (x1, 0.0), (x1, 720.0), (x0, 720.0f32)];
+            let vertex = |(x, y): (f32, f32)| [x, y, 0.0, 1.0, 0.0].map(f32::to_le_bytes).concat();
+            corners.into_iter().flat_map(vertex).collect()
+        };
+        let mut fade = quad(0.0, 960.0);
+        assert!(stretch_fade(&mut fade, 20, (960, 720), 160));
+        assert_eq!(fade, quad(0.0, 1280.0));
+        let mut panel = quad(100.0, 960.0);
+        assert!(!stretch_fade(&mut panel, 20, (960, 720), 160));
+        assert_eq!(panel, quad(100.0, 960.0));
     }
 
     #[test]
