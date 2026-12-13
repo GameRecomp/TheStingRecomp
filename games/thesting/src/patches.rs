@@ -364,7 +364,8 @@ fn pointer(m: Mem, a: &[i32; 7]) -> bool {
     };
     let mut known = POINTER.lock().expect("pointer");
     let yes = is_pointer(&mut known, &image, (a[1], a[2]), rc_hle::user32::cursor());
-    if yes {
+    // None while the middle button holds the hero's view.
+    if yes && !rc_hle::dinput::mouse_button_down(2) {
         rc_platform::cursor::show(image);
     }
     yes

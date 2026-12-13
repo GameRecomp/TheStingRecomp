@@ -10,6 +10,7 @@
 
 mod patches;
 
+use rc_platform::window::State;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -449,7 +450,8 @@ fn crash_log() {
     }));
 }
 
-/// The settings, and from them the window's graphics, read before the window opens.
+/// The settings, and from them the window's graphics, its size and full screen, read before it
+/// opens.
 fn settings() {
     let Some(dir) = user_dir() else {
         return;
@@ -457,7 +459,26 @@ fn settings() {
     patches::open_settings(&dir);
     let renderer = rc_hle::config::get(patches::GRAPHICS, patches::RENDERER);
     rc_platform::render::set_opengl(renderer.is_some_and(|r| r == "opengl"));
+    let size = |name: &str, default: u32| {
+        let v = rc_hle::config::get(WINDOW, name).and_then(|v| v.as_u64());
+        v.and_then(|v| u32::try_from(v).ok()).unwrap_or(default)
+    };
+    // As wide as screens are, for widescreen.
+    rc_platform::window::start_as(State {
+        width: size("width", 1280),
+        height: size("height", 720),
+        fullscreen: rc_hle::config::flag(WINDOW, "fullscreen", false),
+    });
+    rc_platform::window::on_change(|s| {
+        rc_hle::config::set(WINDOW, "width", s.width);
+        rc_hle::config::set(WINDOW, "height", s.height);
+        rc_hle::config::set(WINDOW, "fullscreen", s.fullscreen);
+        rc_hle::config::save();
+    });
 }
+
+/// The settings' section of the window: its size, and whether it is full screen.
+const WINDOW: &str = "window";
 
 /// The program: the game in a window (or headless, see [`Args`]).
 pub fn main() -> ExitCode {

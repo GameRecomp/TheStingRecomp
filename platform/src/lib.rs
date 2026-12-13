@@ -38,6 +38,8 @@ pub enum Input {
     Wheel { dz: i32 },
     /// A mouse button: 0 left, 1 right, 2 middle.
     MouseButton { button: u8, down: bool },
+    /// The window is being closed: the game may end itself (and keep its settings) first.
+    Close,
     /// The pointer's position in the game's frame.
     Cursor { x: i32, y: i32 },
     /// The touch screen's on-screen buttons held (bit `k`: button `k`, [`touch`]).
@@ -648,6 +650,53 @@ pub mod cursor {
             assert!(mouse_idle(), "keys, the mouse still for five seconds");
             mouse_used();
             assert!(!mouse_idle(), "the mouse used again");
+        }
+    }
+}
+
+/// The program's window as it was left: the game project keeps it (`on_change`) and says at the
+/// next start how it was (`start_as`).
+pub mod window {
+    use std::sync::{Mutex, OnceLock};
+
+    /// The size in pixels, of the window when it is not full screen, and whether it is.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub struct State {
+        pub width: u32,
+        pub height: u32,
+        pub fullscreen: bool,
+    }
+
+    static START: Mutex<State> = Mutex::new(State {
+        width: 1280,
+        height: 960,
+        fullscreen: false,
+    });
+    static CHANGED: OnceLock<fn(State)> = OnceLock::new();
+
+    /// How the window opens. A size no window has (a file edited by hand) is not taken.
+    pub fn start_as(s: State) {
+        let sane = (320..=16384).contains(&s.width) && (240..=16384).contains(&s.height);
+        let mut start = START.lock().expect("window");
+        *start = State {
+            fullscreen: s.fullscreen,
+            ..if sane { s } else { *start }
+        };
+    }
+
+    pub fn start() -> State {
+        *START.lock().expect("window")
+    }
+
+    /// Who hears of a change (a size the window was given, full screen or back), once it has
+    /// stayed for a moment.
+    pub fn on_change(f: fn(State)) {
+        let _ = CHANGED.set(f);
+    }
+
+    pub fn changed(s: State) {
+        if let Some(f) = CHANGED.get() {
+            f(s);
         }
     }
 }

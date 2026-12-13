@@ -113,6 +113,7 @@ pub fn run(title: &str, guest: impl FnOnce() + Send + 'static) -> ! {
         plugins = plugins.disable::<bevy::audio::AudioPlugin>();
     }
     let mut app = App::new();
+    let start = crate::window::start();
     let mut plugins = plugins
         .set(WindowPlugin {
             primary_window: Some(Window {
@@ -124,10 +125,10 @@ pub fn run(title: &str, guest: impl FnOnce() + Send + 'static) -> ! {
                         let (w, h) = v.split_once('x')?;
                         Some((w.parse::<u32>().ok()?, h.parse::<u32>().ok()?))
                     })
-                    .unwrap_or((1280, 960))
+                    .unwrap_or((start.width, start.height))
                     .into(),
                 // A phone's or tablet's screen is the window.
-                mode: if cfg!(any(target_os = "android", target_os = "ios")) {
+                mode: if cfg!(any(target_os = "android", target_os = "ios")) || start.fullscreen {
                     WindowMode::BorderlessFullscreen(MonitorSelection::Current)
                 } else {
                     WindowMode::Windowed
@@ -185,6 +186,7 @@ pub fn run(title: &str, guest: impl FnOnce() + Send + 'static) -> ! {
                 gamepad,
                 vibrate,
                 touch,
+                remember_window.before(close),
                 close,
                 hardware_cursor,
             ),
@@ -1299,10 +1301,68 @@ fn touch(
     }
 }
 
-fn close(mut closed: MessageReader<WindowCloseRequested>) {
-    if closed.read().next().is_some() {
+/// Tells of a new size or full screen (`crate::window`) once it has stayed for half a second, or
+/// when the window closes.
+fn remember_window(
+    windows: Query<&Window>,
+    closed: MessageReader<WindowCloseRequested>,
+    mut told: Local<Option<crate::window::State>>,
+    mut new: Local<Option<(crate::window::State, std::time::Instant)>>,
+) {
+    let Ok(win) = windows.single() else {
+        return;
+    };
+    let before = *told.get_or_insert_with(crate::window::start);
+    let fullscreen = win.mode != WindowMode::Windowed;
+    let (width, height) = if fullscreen {
+        // The window's own size is the one to come back to.
+        (before.width, before.height)
+    } else {
+        (win.physical_width(), win.physical_height())
+    };
+    let now = crate::window::State {
+        width,
+        height,
+        fullscreen,
+    };
+    if now == before || width == 0 || height == 0 {
+        *new = None;
+        return;
+    }
+    let since = match *new {
+        Some((s, t)) if s == now => t,
+        _ => std::time::Instant::now(),
+    };
+    *new = Some((now, since));
+    if since.elapsed().as_millis() >= 500 || !closed.is_empty() {
+        crate::window::changed(now);
+        *told = Some(now);
+        *new = None;
+    }
+}
+
+/// The window's close button: the game is asked to end, so that it keeps its settings, and ends
+/// the process with it; if it does not for a while, or the button is pressed again, the process
+/// ends anyway.
+fn close(
+    mut closed: MessageReader<WindowCloseRequested>,
+    mut windows: Query<&mut Window>,
+    mut asked: Local<bool>,
+) {
+    if closed.read().next().is_none() {
+        return;
+    }
+    if std::mem::replace(&mut *asked, true) {
         std::process::exit(0);
     }
+    for mut w in &mut windows {
+        w.visible = false;
+    }
+    input(Input::Close);
+    std::thread::spawn(|| {
+        std::thread::sleep(std::time::Duration::from_secs(3));
+        std::process::exit(0);
+    });
 }
 
 /// A Bevy key as a DirectInput scan code and a Windows virtual key.

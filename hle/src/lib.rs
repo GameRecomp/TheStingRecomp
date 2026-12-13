@@ -135,6 +135,24 @@ fn on_input(i: rc_platform::Input) {
         }
         Input::MouseButton { button, down } => {
             rc_platform::cursor::mouse_used();
+            // A click ends a video as Escape does (the game asks for the key only).
+            static FOR_VIDEO: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+            let bit = 1u8 << (button & 7);
+            let before = if down && amstream::playing() {
+                FOR_VIDEO.fetch_or(bit, std::sync::atomic::Ordering::Relaxed) | bit
+            } else {
+                FOR_VIDEO.load(std::sync::atomic::Ordering::Relaxed)
+            };
+            if before & bit != 0 {
+                if !down {
+                    FOR_VIDEO.fetch_and(!bit, std::sync::atomic::Ordering::Relaxed);
+                }
+                return on_input(Input::Key {
+                    scan: 0x01,
+                    vk: 0x1b,
+                    down,
+                });
+            }
             dinput::mouse_button(usize::from(button), down);
             let msg = match (button, down) {
                 (0, true) => user32::WM_LBUTTONDOWN,
@@ -154,6 +172,7 @@ fn on_input(i: rc_platform::Input) {
                 lparam: lp,
             });
         }
+        Input::Close => user32::close(),
         Input::Pad { buttons, x, y } => dinput::pad(buttons, x, y),
         Input::TouchButtons { held } => dinput::touch_buttons(held),
         Input::Cursor { x, y } => {
@@ -448,6 +467,10 @@ fn scripted_input(frame: u64) {
                 dy: y - py,
             });
             on_input(rc_platform::Input::Cursor { x, y });
+            continue;
+        }
+        if what == "close" {
+            on_input(rc_platform::Input::Close);
             continue;
         }
         if what == "fullscreen" {

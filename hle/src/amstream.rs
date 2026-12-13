@@ -150,6 +150,12 @@ fn wide(m: Mem, a: u32) -> String {
     s
 }
 
+/// Whether a video is being played.
+pub fn playing() -> bool {
+    let s = STREAMS.lock().expect("amstream");
+    s.1.values().any(|s| s.running && !s.ended)
+}
+
 /// The picture size of an MPEG-1 system or video stream (its first sequence header).
 pub fn mpeg_size(data: &[u8]) -> Option<(u32, u32)> {
     let i = data.windows(4).position(|w| w == [0, 0, 1, 0xb3])?;

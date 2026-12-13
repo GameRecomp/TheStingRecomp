@@ -307,6 +307,25 @@ pub fn post(m: Msg) {
     st().queue.push_back(m);
 }
 
+/// The host's window is closing: the main window goes at the game's next look for messages.
+static CLOSING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The program is to end: its main window is destroyed (a game may keep its settings then) and
+/// `WM_QUIT` follows. Not asked with `WM_CLOSE`: a game may have a question for that, which
+/// nobody sees any more.
+pub fn close() {
+    CLOSING.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
+fn close_if_asked(c: &mut Cpu) {
+    // On the thread the window belongs to.
+    let here = rc_runtime::threads::current() == 1;
+    if here && CLOSING.swap(false, std::sync::atomic::Ordering::Relaxed) {
+        destroy(c, main_window());
+        st().quit.get_or_insert(0);
+    }
+}
+
 /// The pointer's position in the game's frame.
 pub fn cursor() -> (i32, i32) {
     st().cursor
@@ -1042,6 +1061,7 @@ fn PeekMessageA(c: &mut Cpu) {
     let m = c.mem();
     let (out, h, lo, hi, flags) = (arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3), arg(c, 4));
     crate::yield_point(c);
+    close_if_asked(c);
     let r = match next_message(h, lo, hi, flags & 1 != 0) {
         Some(x) => {
             put_msg(m, out, &x, &mut st());
@@ -1056,6 +1076,7 @@ fn GetMessageA(c: &mut Cpu) {
     let m = c.mem();
     let (out, h, lo, hi) = (arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
     loop {
+        close_if_asked(c);
         if let Some(x) = next_message(h, lo, hi, true) {
             put_msg(m, out, &x, &mut st());
             return ret_stdcall(c, u32::from(x.msg != WM_QUIT), 4);
