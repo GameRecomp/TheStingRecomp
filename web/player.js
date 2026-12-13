@@ -112,6 +112,11 @@ export async function run({ runtime, code, fs, present, presentCanvas, pointer, 
       fs_remove: (p, n) => (fs.remove(str(p, n)) ? 0 : -1),
       now_ms: () => performance.now(),
       wall_ms_js: () => Date.now(),
+      local_time_js: (ms, out) => {
+        const d = new Date(ms);
+        new Int32Array(u8().buffer, out, 5)
+          .set([d.getFullYear(), d.getMonth() + 1, d.getDate(), d.getHours(), d.getMinutes()]);
+      },
       sleep_js: waits((ms) => (ms > 0 ? new Promise((r) => setTimeout(r, ms)) : undefined)),
       env_get: (p, n, buf, cap) => {
         const name = str(p, n);

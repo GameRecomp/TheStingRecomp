@@ -959,7 +959,20 @@ fn civil_from_days(z: i64) -> (i64, i64, i64) {
     (yoe + era * 400 + i64::from(m <= 2), m, d)
 }
 
-/// `struct tm` of `t` into the runtime's static buffer (local time is UTC here).
+/// How far the player's time of day is ahead of UTC at `t`, in seconds. With the virtual clock
+/// not at all: a scripted run is the same wherever it runs.
+fn zone(t: i64) -> i64 {
+    if rc_runtime::clock::is_virtual() {
+        return 0;
+    }
+    let Some([y, mo, d, h, mi]) = host::local_time(t) else {
+        return 0;
+    };
+    let days = days_from_civil(y.into(), mo.into(), d.into());
+    days * 86_400 + i64::from(h) * 3600 + i64::from(mi) * 60 - t.div_euclid(60) * 60
+}
+
+/// `struct tm` of `t` into the runtime's static buffer.
 fn tm_of(m: Mem, t: i64) -> u32 {
     let a = globals(m) + G_TM;
     let days = t.div_euclid(86_400);
@@ -989,11 +1002,13 @@ fn tm_of(m: Mem, t: i64) -> u32 {
 fn localtime(c: &mut Cpu) {
     let m = c.mem();
     let t = i64::from(m.ld32(arg(c, 0)) as i32);
-    ret_cdecl(c, tm_of(m, t));
+    ret_cdecl(c, tm_of(m, t + zone(t)));
 }
 
 fn gmtime(c: &mut Cpu) {
-    localtime(c)
+    let m = c.mem();
+    let t = i64::from(m.ld32(arg(c, 0)) as i32);
+    ret_cdecl(c, tm_of(m, t));
 }
 
 fn mktime(c: &mut Cpu) {
@@ -1009,7 +1024,9 @@ fn mktime(c: &mut Cpu) {
     let mut b = [0u8; 36];
     m.read(a, &mut b);
     m.write(p, &b);
-    ret_cdecl(c, t as u32);
+    // (The zone at that moment, not at the one this would be in UTC.)
+    let utc = t - zone(t - zone(t));
+    ret_cdecl(c, utc as u32);
 }
 
 /// `strftime` for the conversions MFC's `CTime::Format` asks for.

@@ -19,6 +19,10 @@ unsafe_op_in_unsafe_fn = "deny"
 [lints.clippy]
 undocumented_unsafe_blocks = "warn"
 
+# The local time (`host::local_time`).
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
 # Executable memory for a package's native code; not in a browser nor on the Switch, where the
 # code runs in place in the program (`native::load_section`).
 [target.'cfg(not(any(target_family = "wasm", target_os = "horizon")))'.dependencies]

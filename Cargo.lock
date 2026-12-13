@@ -4417,6 +4417,7 @@ dependencies = [
 name = "rc-runtime"
 version = "0.1.0"
 dependencies = [
+ "libc",
  "memmap2",
  "rc-abi",
  "rc-pe",
