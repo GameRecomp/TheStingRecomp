@@ -443,7 +443,8 @@ pub(crate) fn touch(
         let phase = match t.phase {
             TouchPhase::Started => crate::touch::Phase::Start,
             TouchPhase::Moved => crate::touch::Phase::Move,
-            TouchPhase::Ended | TouchPhase::Canceled => crate::touch::Phase::End,
+            TouchPhase::Ended => crate::touch::Phase::End,
+            TouchPhase::Canceled => crate::touch::Phase::Cancel,
         };
         if crate::touch::finger(
             t.id,

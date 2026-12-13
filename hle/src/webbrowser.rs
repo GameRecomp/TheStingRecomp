@@ -823,6 +823,16 @@ fn window_size(id: u32) -> Option<(u32, u32)> {
     Some((w.w.max(1) as u32, w.h.max(1) as u32))
 }
 
+/// The controls on the screen with a page in them (x, y, width, height in the screen's pixels).
+pub fn shown() -> Vec<(i32, i32, u32, u32)> {
+    let windows: Vec<u32> = {
+        let b = BROWSERS.lock().expect("webbrowser");
+        let with_page = b.1.values().filter(|b| b.hwnd != 0 && b.page.is_some());
+        with_page.map(|b| b.hwnd).collect()
+    };
+    windows.into_iter().filter_map(visible_rect).collect()
+}
+
 /// The screen rectangle of a window if it and its parents are visible.
 fn visible_rect(h: u32) -> Option<(i32, i32, u32, u32)> {
     let (w, hh) = {

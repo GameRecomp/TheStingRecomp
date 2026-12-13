@@ -195,7 +195,7 @@ export async function run({ runtime, code, fs, present, presentCanvas, pointer, 
     button: (b, down) => ex.rc_button(b, down ? 1 : 0),
     wheel: (dz) => ex.rc_wheel(dz),
     cursor: (x, y) => ex.rc_cursor(x, y),
-    /* A finger (phase 0 down, 1 moved, 2 lifted): true when the game's touch layout took it. */
+    /* A finger (phase 0 down, 1 moved, 2 lifted, 3 taken away): true when the game's gestures took it. */
     finger: (id, phase, x, y) => ex.rc_finger(id, phase, x, y) !== 0,
     touchUsed: (on) => ex.rc_touch_used(on ? 1 : 0),
     pad: (buttons, x, y) => ex.rc_pad(buttons, x, y),

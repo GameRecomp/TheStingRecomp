@@ -44,6 +44,18 @@ readable names, the picture as a PNG in base64; in a plan who does what when, wi
 **The action menu** (talk, use, look, while the mouse button is held on something) is at least twice as large, and grows
 with the screen; the original's is 122 pixels wide in every resolution.
 
+**Touch screens** (Android, iOS, the Switch, a browser, a touch screen on a desktop):
+
+| Finger | Does |
+|---|---|
+| Tap | walks there, clicks |
+| Hold (half a second), then onto a symbol | the action menu, larger and above the finger |
+| Draw one finger, or two side by side | turns the camera |
+| Two fingers apart or together | zooms |
+| Two fingers held still | looks through Matt's eyes; drawn, they look around |
+| Tap CASH, tap with two fingers, Android's Back | the menu; in one, a step back (the last two) |
+| In menus and on the bar | the mouse: things are dragged and dropped, sliders drawn |
+
 Also: a hardware cursor, smoothed and as large as it should be, the window kept as it was left (size, maximized, full
 screen), a click ends a video, figures have their shadows at their feet, not all over the street, and the ground no
 longer disappears at some camera angles.

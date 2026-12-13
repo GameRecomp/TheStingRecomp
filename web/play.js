@@ -450,15 +450,14 @@ function hookInput(canvas) {
     const y = Math.floor(((e.clientY - r.top) * canvas.height) / r.height);
     return [Math.max(0, Math.min(canvas.width - 1, x)), Math.max(0, Math.min(canvas.height - 1, y))];
   };
-  /* A finger goes to the game's touch layout first (the directional pad, the action, the
-   * buttons while it is played); what it does not take is the mouse, as in its menus. */
+  /* A finger goes to the runtime (its gestures); what that does not take is the mouse. */
   const fingers = new Set();
   const finger = (e, phase) => {
     if (e.pointerType !== 'touch') return false;
     const [x, y] = pos(e);
     const taken = player.finger(e.pointerId, phase, x, y);
     if (taken && phase === 0) fingers.add(e.pointerId);
-    if (phase === 2) fingers.delete(e.pointerId);
+    if (phase >= 2) fingers.delete(e.pointerId);
     return taken || (phase !== 0 && fingers.has(e.pointerId));
   };
   canvas.addEventListener('pointermove', (e) => {
@@ -479,7 +478,7 @@ function hookInput(canvas) {
   };
   canvas.addEventListener('pointerdown', button(true));
   canvas.addEventListener('pointerup', button(false));
-  canvas.addEventListener('pointercancel', (e) => { if (player) finger(e, 2); });
+  canvas.addEventListener('pointercancel', (e) => { if (player) finger(e, 3); });
   canvas.addEventListener('wheel', (e) => {
     if (!player) return;
     e.preventDefault();

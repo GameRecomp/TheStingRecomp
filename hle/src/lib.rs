@@ -360,6 +360,7 @@ pub(crate) fn frame_done(c: &mut Cpu) {
     fps_trace(n);
     profile::frame_end(n);
     scripted_input(n);
+    rc_platform::gestures::tick();
     if let Some(limit) = rc_runtime::host::env("RC_FRAMES").and_then(|v| v.parse::<u64>().ok()) {
         if n >= limit {
             rc_runtime::log!("[hle] {n} frames shown: the scripted run ends");

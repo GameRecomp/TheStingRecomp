@@ -57,6 +57,19 @@ fn scale(height: u32) -> f32 {
     (height as f32 / 360.0).max(2.0)
 }
 
+/// How much larger still the menu is for a finger.
+const FINGER: f32 = 1.25;
+
+/// The menu's middle with the menu clear of the finger that holds (at the height `finger`).
+fn above(middle: (i32, i32), finger: Option<i32>, scale: f32, height: u32) -> (i32, i32) {
+    let half = (SIZE.1 as f32 * scale / 2.0) as i32;
+    let clear = |y: i32| y - half - height as i32 / 24;
+    (
+        middle.0,
+        finger.map_or(middle.1, |y| middle.1.min(clear(y))),
+    )
+}
+
 /// Where the middle of the menu `scale` times as large goes: where the game has it, as far as the
 /// menu fits on the screen (`margin`: how far that goes on beyond the game's at each side).
 fn place(middle: (i32, i32), scale: f32, (w, h): (u32, u32), margin: i32) -> (i32, i32) {
@@ -79,7 +92,7 @@ fn mouse_for(mouse: (i32, i32), middle: (i32, i32), placed: (i32, i32), scale: f
 }
 
 /// The game's screen without the margins, and its margin.
-fn screen(m: Mem) -> Option<((u32, u32), i32)> {
+pub fn screen(m: Mem) -> Option<((u32, u32), i32)> {
     let dst = m.ld32(build().screen);
     let ox = rc_hle::ddraw::margin_of(m, dst);
     let (_, w, h, _, _) = rc_hle::ddraw::surface_of(m, dst)?;
@@ -92,7 +105,9 @@ pub fn draw(c: &mut Cpu) {
     let Some((size, margin)) = screen(m) else {
         return call_original(c, b.action_menu);
     };
-    let scale = scale(size.1);
+    // A finger covers what it holds: the menu goes above it, and is larger.
+    let finger = rc_platform::gestures::held().map(|(_, y)| y as i32);
+    let scale = scale(size.1) * if finger.is_some() { FINGER } else { 1.0 };
     let middle = {
         let mut menu = MENU.lock().expect("action menu");
         menu.drawing = true;
@@ -103,7 +118,12 @@ pub fn draw(c: &mut Cpu) {
     let at = b.action_mouse;
     let mouse = (m.ld32(at) as i32, m.ld32(at + 4) as i32);
     if let Some(middle) = middle {
-        let seen = mouse_for(mouse, middle, place(middle, scale, size, margin), scale);
+        let seen = mouse_for(
+            mouse,
+            middle,
+            place(above(middle, finger, scale, size.1), scale, size, margin),
+            scale,
+        );
         m.st32(at, seen.0 as u32);
         m.st32(at + 4, seen.1 as u32);
     }
@@ -124,7 +144,7 @@ pub fn draw(c: &mut Cpu) {
     let mut key = DefaultHasher::new();
     pixels.hash(&mut key);
     *SHOWN.lock().expect("action menu") = Some(Shown {
-        middle: place(middle, scale, size, margin),
+        middle: place(above(middle, finger, scale, size.1), scale, size, margin),
         scale,
         key: key.finish(),
         pixels: Arc::new(pixels),
@@ -290,6 +310,13 @@ mod tests {
         assert_eq!(place((60, 30), 2.0, (640, 480), 0), (122, 60));
         assert_eq!(place((60, 450), 2.0, (640, 480), 106), (60, 420));
         assert_eq!(place((580, 240), 2.0, (640, 480), 0), (518, 240));
+    }
+
+    #[test]
+    fn it_is_above_the_finger_that_holds() {
+        assert_eq!(above((300, 240), None, 2.5, 480), (300, 240));
+        assert_eq!(above((300, 240), Some(250), 2.5, 480), (300, 155));
+        assert_eq!(above((300, 100), Some(250), 2.5, 480), (300, 100));
     }
 
     #[test]

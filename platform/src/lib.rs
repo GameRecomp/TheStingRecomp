@@ -22,6 +22,7 @@ mod bevy_screen;
 /// The Nintendo Switch: its own Bevy host in the place of the one on winit.
 #[cfg(all(feature = "bevy", target_os = "horizon"))]
 pub use horizon::bevy_app;
+pub mod gestures;
 #[cfg(feature = "gpu")]
 pub mod gpu;
 #[cfg(all(feature = "bevy", target_os = "horizon"))]
@@ -144,6 +145,8 @@ pub mod touch {
         Start,
         Move,
         End,
+        /// Taken away (a gesture of the system's).
+        Cancel,
     }
 
     /// The directional pad on the left half: where it was put down, where the finger is, the
@@ -225,8 +228,13 @@ pub mod touch {
     /// button holds it, on the left half the directional pad (it appears where the finger is put
     /// down, eight directions as the arrows, and follows a finger going past its edge), on the
     /// right half's free part the action (held while it lies). Returns whether the layout took
-    /// the finger; the others are the mouse's (the menus).
+    /// the finger; the others are the mouse's (the menus). A game that has the fingers make
+    /// gestures (`gestures::set`) has them all there.
     pub fn finger(id: u64, phase: Phase, x: f32, y: f32, width: f32) -> bool {
+        if crate::gestures::on() {
+            crate::gestures::finger(id, phase, x, y);
+            return true;
+        }
         let mut l = LAYOUT.lock().expect("touch layout");
         let held_bits = |l: &Layout| l.on_buttons.iter().fold(0, |m, (_, b)| m | 1 << b);
         match phase {
@@ -287,7 +295,7 @@ pub mod touch {
                 }
                 true
             }
-            Phase::End => {
+            Phase::End | Phase::Cancel => {
                 if let Some(i) = l.on_buttons.iter().position(|(f, _)| *f == id) {
                     l.on_buttons.remove(i);
                     set_held(held_bits(&l));
@@ -833,7 +841,8 @@ pub mod render {
     /// whole pixels when it is halved.
     pub fn margin_for(width: u32, height: u32) -> u32 {
         let (ow, oh) = output();
-        let wanted = widescreen() || crate::touch::in_use();
+        let buttons = crate::touch::in_use() && !crate::gestures::on();
+        let wanted = widescreen() || buttons;
         if !wanted || width == 0 || height == 0 || ow == 0 || oh == 0 {
             return 0;
         }

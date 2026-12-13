@@ -32,6 +32,8 @@ use std::sync::{Mutex, OnceLock};
 
 #[path = "action_menu.rs"]
 mod action_menu;
+#[path = "fingers.rs"]
+mod fingers;
 #[path = "information.rs"]
 mod information;
 #[path = "language_slider.rs"]
@@ -207,6 +209,11 @@ struct Build {
     /// the mouse is at; the globals with the mouse's place (x, then y).
     action_menu: u32,
     action_mouse: u32,
+    /// The global with the list of the interface's rectangles (left, top, right, bottom in the
+    /// screen's pixels), how many there are after it; the globals that are not 0 while a window is
+    /// open.
+    interface: u32,
+    windows: [u32; 2],
     /// The global with the surface it draws onto (the screen's back buffer).
     screen: u32,
     /// The global with the table of the world's objects, by their numbers; how many there are
@@ -242,6 +249,8 @@ const BUILDS: [Build; 5] = [
         sprite: 0x49f010,
         action_menu: 0x482db0,
         action_mouse: 0x578bb8,
+        interface: 0x5793b0,
+        windows: [0x579a40, 0x576ec8],
         loading: 0x48d920,
         loading_start: 0x579418,
         loading_drawn: 0x579a64,
@@ -265,6 +274,8 @@ const BUILDS: [Build; 5] = [
         sprite: 0x4a2f20,
         action_menu: 0x4863f0,
         action_mouse: 0x57e370,
+        interface: 0x57eb80,
+        windows: [0x57f234, 0x57c664],
         loading: 0x491480,
         loading_start: 0x57ebe8,
         loading_drawn: 0x57f260,
@@ -288,6 +299,8 @@ const BUILDS: [Build; 5] = [
         sprite: 0x4a2e80,
         action_menu: 0x486390,
         action_mouse: 0x57e370,
+        interface: 0x57eb80,
+        windows: [0x57f234, 0x57c664],
         loading: 0x491420,
         loading_start: 0x57ebe8,
         loading_drawn: 0x57f260,
@@ -311,6 +324,8 @@ const BUILDS: [Build; 5] = [
         sprite: 0x4a2f60,
         action_menu: 0x486480,
         action_mouse: 0x57e220,
+        interface: 0x57ea30,
+        windows: [0x57f0e4, 0x57c514],
         loading: 0x491510,
         loading_start: 0x57ea98,
         loading_drawn: 0x57f110,
@@ -334,6 +349,8 @@ const BUILDS: [Build; 5] = [
         sprite: 0x4a2fb0,
         action_menu: 0x486480,
         action_mouse: 0x57e380,
+        interface: 0x57eb90,
+        windows: [0x57f244, 0x57c674],
         loading: 0x491510,
         loading_start: 0x57ebf8,
         loading_drawn: 0x57f270,
@@ -718,6 +735,7 @@ fn frame(c: &mut Cpu) {
     IN_MENU.store(true, Ordering::Relaxed);
     call_original(c, w.frame);
     IN_MENU.store(false, Ordering::Relaxed);
+    fingers::menu_shown(m.ld32(this + language_slider::SHOWN));
     name_native(m, this);
     let hide = |off: u32| {
         if let Some(e) = element(m, this, off) {
@@ -1151,7 +1169,9 @@ fn smooth_pointer(i: rc_platform::cursor::Image) -> rc_platform::cursor::Image {
 /// The sprite blit's pointer taken as the hardware cursor, if this is it (`a`: the blit's
 /// arguments). While the game draws none (videos, looking around) there is no cursor either.
 fn pointer(m: Mem, a: &[i32; 7]) -> bool {
-    if !rc_platform::cursor::enabled() || a[3] != 0 || a[4] != 0 {
+    // (A touch screen has none, whoever draws it.)
+    let touch = rc_platform::touch::in_use();
+    if !(rc_platform::cursor::enabled() || touch) || a[3] != 0 || a[4] != 0 {
         return false;
     }
     let Some(s) = rc_hle::ddraw::info(m, a[0] as u32) else {
@@ -1171,7 +1191,7 @@ fn pointer(m: Mem, a: &[i32; 7]) -> bool {
     let mut known = POINTER.lock().expect("pointer");
     let yes = is_pointer(&mut known, &image, (a[1], a[2]), rc_hle::user32::cursor());
     // None while the middle button holds the hero's view.
-    if yes && !rc_hle::dinput::mouse_button_down(2) {
+    if yes && !touch && !rc_hle::dinput::mouse_button_down(2) {
         rc_platform::cursor::show(image);
     }
     yes
@@ -1270,6 +1290,18 @@ pub fn object_name(number: u32) -> Option<Vec<u8>> {
     (!name.is_empty()).then_some(name)
 }
 
+/// Before a frame is shown: what the fingers find on it, and the action menu over it.
+fn over_frame(
+    m: Mem,
+    list: &mut Vec<rc_platform::overlay::OverlayImage>,
+    w: u32,
+    h: u32,
+    scale: f32,
+) {
+    fingers::scene(m);
+    action_menu::over(m, list, w, h, scale);
+}
+
 /// Installs the hooks for the executable `exe`. Called once before the game's entry point runs.
 pub fn register(exe: &[u8]) {
     load_settings();
@@ -1306,7 +1338,8 @@ pub fn register(exe: &[u8]) {
     hook(w.make_slider, make_slider);
     hook(w.sprite, sprite);
     hook(w.action_menu, action_menu::draw);
-    rc_hle::ddraw::set_overlay_fn(action_menu::over);
+    rc_hle::ddraw::set_overlay_fn(over_frame);
+    fingers::register();
     hook(w.loading, loading);
 }
 

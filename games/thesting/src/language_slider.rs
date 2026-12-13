@@ -10,7 +10,7 @@ use crate::languages;
 /// the one clicked in this frame, the page shown and the main page's entry for the game's settings.
 const APPLY: u32 = 0x60;
 const CLICKED: u32 = 0x6c;
-const SHOWN: u32 = 0x74;
+pub const SHOWN: u32 = 0x74;
 const GAME_ENTRY: u32 = 0x84;
 /// The page of the game's settings: its number and its mask.
 const GAME_PAGE: u32 = 3;

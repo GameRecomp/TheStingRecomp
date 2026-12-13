@@ -613,6 +613,13 @@ fn keyboard(
         if !back && k.state == ButtonState::Pressed {
             crate::touch::set_in_use(false);
         }
+        // (With gestures it is the game's own way: its menu, or a step back in one.)
+        if back && crate::gestures::on() {
+            if k.state == ButtonState::Pressed && !k.repeat {
+                crate::gestures::back();
+            }
+            continue;
+        }
         let code = if back { KeyCode::Escape } else { k.key_code };
         if let Some((scan, vk)) = key_codes(code) {
             let pressed = k.state == ButtonState::Pressed;
