@@ -110,7 +110,7 @@ const DDSD_PIXELFORMAT: u32 = 0x1000;
 const DDSD_REFRESHRATE: u32 = 0x40000;
 
 /// One surface: its pixels in guest memory and how they are laid out.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Copy, Default)]
 struct Surface {
     width: u32,
     height: u32,
@@ -156,16 +156,35 @@ fn default_masks(bpp: u32) -> [u32; 4] {
 
 /// A surface by its guest object, for the renderer.
 pub fn info(m: Mem, obj: u32) -> Option<SurfaceInfo> {
-    let s = surface(com::id_of(m, obj))?;
-    Some(SurfaceInfo {
-        buf: s.buf,
-        width: s.width,
-        height: s.height,
-        pitch: s.pitch,
-        bpp: s.bpp,
-        masks: s.masks,
-        src_key: s.src_key,
-    })
+    Some(surface(com::id_of(m, obj))?.info())
+}
+
+/// What a draw needs to know of its textures and its target (`drawn_with`).
+#[cfg(feature = "gpu")]
+pub struct DrawnWith {
+    /// Of the first two stages, with their version.
+    pub textures: [Option<(SurfaceInfo, u32)>; 2],
+    /// The target's size, whether it has an alpha channel and a z-buffer.
+    pub size: (u32, u32),
+    pub alpha: bool,
+    pub zbuffer: bool,
+}
+
+#[cfg(feature = "gpu")]
+pub fn drawn_with(m: Mem, textures: [Option<u32>; 2], target: u32) -> DrawnWith {
+    let (textures, target) = (
+        textures.map(|t| t.map(|t| com::id_of(m, t))),
+        com::id_of(m, target),
+    );
+    let all = st();
+    let get = |id: u32| all.surfaces.get(&id);
+    let target = get(target);
+    DrawnWith {
+        textures: textures.map(|t| t.and_then(get).map(|s| (s.info(), s.version))),
+        size: target.map_or((0, 0), |t| (t.width, t.height)),
+        alpha: target.is_some_and(|t| t.masks[3] != 0),
+        zbuffer: target.is_some_and(|t| t.zbuffer.and_then(get).is_some()),
+    }
 }
 
 /// The z-buffer attached to the surface object `obj`.
@@ -184,6 +203,18 @@ pub fn zbuffer_info(m: Mem, obj: u32) -> Option<SurfaceInfo> {
 }
 
 impl Surface {
+    fn info(&self) -> SurfaceInfo {
+        SurfaceInfo {
+            buf: self.buf,
+            width: self.width,
+            height: self.height,
+            pitch: self.pitch,
+            bpp: self.bpp,
+            masks: self.masks,
+            src_key: self.src_key,
+        }
+    }
+
     fn bytes(&self) -> u32 {
         self.bpp / 8
     }
@@ -194,8 +225,34 @@ impl Surface {
     }
 }
 
+/// The surfaces by their number, which count up and are not given again: looked up several times for
+/// each of a frame's thousands of draws.
+struct Surfaces(Vec<Option<Surface>>);
+
+impl Surfaces {
+    fn get(&self, id: &u32) -> Option<&Surface> {
+        self.0.get(*id as usize)?.as_ref()
+    }
+
+    fn get_mut(&mut self, id: &u32) -> Option<&mut Surface> {
+        self.0.get_mut(*id as usize)?.as_mut()
+    }
+
+    fn insert(&mut self, id: u32, s: Surface) {
+        let id = id as usize;
+        if self.0.len() <= id {
+            self.0.resize(id + 1, None);
+        }
+        self.0[id] = Some(s);
+    }
+
+    fn values_mut(&mut self) -> impl Iterator<Item = &mut Surface> {
+        self.0.iter_mut().flatten()
+    }
+}
+
 struct State {
-    surfaces: BTreeMap<u32, Surface>,
+    surfaces: Surfaces,
     next: u32,
     mode: (u32, u32, u32),
     /// The screen surfaces' margin now (see [`margin`]).
@@ -203,7 +260,7 @@ struct State {
 }
 
 static STATE: Mutex<State> = Mutex::new(State {
-    surfaces: BTreeMap::new(),
+    surfaces: Surfaces(Vec::new()),
     next: 1,
     mode: (640, 480, 16),
     margin: 0,
@@ -323,7 +380,7 @@ fn st() -> std::sync::MutexGuard<'static, State> {
 }
 
 fn surface(id: u32) -> Option<Surface> {
-    st().surfaces.get(&id).cloned()
+    st().surfaces.get(&id).copied()
 }
 
 /// The pixel buffer and layout of the surface object `obj` (for `d3d`).
@@ -1628,7 +1685,7 @@ fn s_Flip(c: &mut Cpu) {
     // The frame's Direct3D commands go to the renderer once it exists (M5); for now they are
     // counted and dropped.
     let commands = crate::d3d::take_frame();
-    if rc_runtime::host::env("RC_TRACE").is_some_and(|v| v.contains("d3d")) {
+    if crate::traced("d3d") {
         rc_runtime::log!("[d3d] frame: {} commands", commands.len());
     }
     use crate::profile::{time, Section as S};

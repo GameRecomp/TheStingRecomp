@@ -8,7 +8,7 @@
 
 use super::*;
 use rc_platform::gpu::{self, Eye, Mesh, MeshVertex};
-use std::collections::HashMap;
+use rc_platform::quick::QuickMap;
 use std::sync::{Arc, Mutex};
 
 /// A draw seen in this many frames stands still.
@@ -30,7 +30,7 @@ struct Kept {
 #[derive(Default)]
 struct Still {
     /// Draws not known to stand still: the last frame, and how many they were seen in.
-    young: HashMap<u64, (u64, u32)>,
+    young: QuickMap<u64, (u64, u32)>,
     made: Option<crate::kept::Kept<u64, Arc<Kept>>>,
     /// How many were made, for `Mesh::id`.
     number: u64,
@@ -119,7 +119,7 @@ pub(super) fn key(
 
 /// The draw `key` as a mesh and the eye it is seen with, if it is known to stand still; then whether
 /// any of it can be on the screen.
-pub(super) fn find(m: Mem, st: &State, key: u64) -> Option<(Arc<Mesh>, Arc<Eye>, bool)> {
+pub(super) fn find(st: &State, size: (u32, u32), key: u64) -> Option<(Arc<Mesh>, Arc<Eye>, bool)> {
     let mut all = STILL_ONES.lock().expect("still");
     let all = all.as_mut()?;
     let kept = all
@@ -127,15 +127,26 @@ pub(super) fn find(m: Mem, st: &State, key: u64) -> Option<(Arc<Mesh>, Arc<Eye>,
         .as_mut()?
         .get(&key, rc_platform::frame_number())?
         .clone();
-    let size = ddraw::info(m, st.target).map_or((0, 0), |i| (i.width, i.height));
-    let seen = (st.view, st.projection, st.viewport, size);
-    if all.eye.as_ref().is_none_or(|e| e.0 != seen) {
+    let same = |(view, projection, port, s): &Seen| {
+        alike(view, &st.view)
+            && alike(projection, &st.projection)
+            && alike(port, &st.viewport)
+            && *s == size
+    };
+    if !all.eye.as_ref().is_some_and(|e| same(&e.0)) {
+        let seen = (st.view, st.projection, st.viewport, size);
         let (eye, edges) = eye(&seen);
         all.eye = Some((seen, Arc::new(eye), edges));
     }
     let (_, eye, edges) = all.eye.as_ref()?;
     let visible = on_screen(&kept, &eye.matrix, *edges);
     Some((kept.mesh.clone(), eye.clone(), visible))
+}
+
+/// Whether two lists are the same to the last bit (all looked at, which is several at a time).
+fn alike(a: &[f32], b: &[f32]) -> bool {
+    let differ = |(a, b): (&f32, &f32)| a.to_bits() ^ b.to_bits();
+    a.iter().zip(b).map(differ).fold(0, |all, d| all | d) == 0
 }
 
 /// The eye, and the screen's left, right, lower and upper edge in the clip space of `Eye::matrix` (a

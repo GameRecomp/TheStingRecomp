@@ -337,6 +337,27 @@ pub struct Stage {
     pub coords: u32,
 }
 
+/// The stages in use, in their order (two at most).
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Stages {
+    all: [Stage; 2],
+    n: usize,
+}
+
+impl Stages {
+    pub fn push(&mut self, s: Stage) {
+        self.all[self.n] = s;
+        self.n += 1;
+    }
+}
+
+impl std::ops::Deref for Stages {
+    type Target = [Stage];
+    fn deref(&self) -> &[Stage] {
+        &self.all[..self.n]
+    }
+}
+
 /// A corner of a triangle of a [`Mesh`]: where it and the two after it round the triangle are in the
 /// world (the vertex shader needs all three, for the rims), and what is the same in each frame.
 #[repr(C)]
@@ -389,7 +410,7 @@ pub struct Draw {
     /// Instead of them a mesh in the world, and from where it is seen (natively only).
     pub mesh: Option<(Arc<Mesh>, Arc<Eye>)>,
     pub textures: [Option<Texture>; 2],
-    pub stages: Vec<Stage>,
+    pub stages: Stages,
     pub factor: [f32; 4],
     pub specular_add: bool,
     /// Colour-keyed texels are discarded.

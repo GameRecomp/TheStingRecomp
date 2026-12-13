@@ -32,6 +32,7 @@ pub mod ios;
 pub mod overlay;
 #[cfg(all(feature = "bevy", target_os = "linux", not(target_os = "android")))]
 mod pulse;
+pub mod quick;
 #[cfg(windows)]
 pub mod windows;
 

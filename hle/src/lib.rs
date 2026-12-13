@@ -83,6 +83,14 @@ fn place_cursor(x: i32, y: i32) {
     }
 }
 
+/// Whether `RC_TRACE` asks for `what`: for what is asked often, as the environment is read once.
+pub(crate) fn traced(what: &str) -> bool {
+    static TRACE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    TRACE
+        .get_or_init(|| rc_runtime::host::env("RC_TRACE").unwrap_or_default())
+        .contains(what)
+}
+
 /// A gamepad's button as a key, for a game that knows no gamepad: the button (`rc_platform::pad`),
 /// the key's DirectInput scan code and Windows virtual key.
 pub type PadKey = (u16, u8, u32);

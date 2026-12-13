@@ -3,7 +3,7 @@
 //! of bytes, beyond which those used longest ago go. What was used lately stays even then: thrown
 //! away, it would be made anew for the next frame, and again for the one after it.
 
-use std::collections::HashMap;
+use rc_platform::quick::QuickMap;
 use std::hash::Hash;
 
 /// Frames for which a thing stays after its last use, whatever the limit.
@@ -17,7 +17,7 @@ struct Entry<V> {
 }
 
 pub struct Kept<K, V> {
-    map: HashMap<K, Entry<V>>,
+    map: QuickMap<K, Entry<V>>,
     bytes: usize,
     limit: usize,
     /// No look for what can go before this frame: the last one found too little.
@@ -28,7 +28,7 @@ impl<K: Hash + Eq + Copy, V> Kept<K, V> {
     /// Keeps about `limit` bytes.
     pub fn new(limit: usize) -> Self {
         Kept {
-            map: HashMap::new(),
+            map: QuickMap::default(),
             bytes: 0,
             limit,
             next: 0,

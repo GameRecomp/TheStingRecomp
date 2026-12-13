@@ -114,7 +114,8 @@ pub enum Command {
 }
 
 struct Device {
-    state: State,
+    /// (In a box: it is lent to each draw, see `record_draw`.)
+    state: Box<State>,
     /// The state the last draw saw, shared by the draws until it changes.
     snapshot: Option<Arc<State>>,
     /// While a state block is recorded.
@@ -382,12 +383,13 @@ fn dev_ComputeSphereVisibility(c: &mut Cpu) {
         wvp
     })
     .unwrap_or(IDENTITY);
+    let trace = crate::traced("d3d");
     for i in 0..n {
         let p = centres + 12 * i;
         let centre = (read_f32(m, p), read_f32(m, p + 4), read_f32(m, p + 8));
         let r = read_f32(m, radii + 4 * i) * scale;
         let v = sphere_visibility(&wvp, centre, r);
-        if rc_runtime::host::env("RC_TRACE").is_some_and(|t| t.contains("d3d")) {
+        if trace {
             rc_runtime::log!("[d3d] sphere {centre:?} r {r} = {v:#x}, wvp {wvp:?}");
         }
         m.st32(out + 4 * i, v);
@@ -398,7 +400,7 @@ fn dev_ComputeSphereVisibility(c: &mut Cpu) {
 fn dev_BeginStateBlock(c: &mut Cpu) {
     with_dev(c, |d| {
         d.recording = Some(Recording {
-            before: d.state.clone(),
+            before: (*d.state).clone(),
             lit: d.lit.clone(),
             set: StateBlock::default(),
         });
@@ -413,7 +415,7 @@ fn dev_EndStateBlock(c: &mut Cpu) {
     let b = with_dev(c, |d| {
         let mut r = d.recording.take()?;
         let b = r.end(&d.state);
-        d.state = r.before;
+        *d.state = r.before;
         d.lit = r.lit;
         Some(b)
     })
@@ -439,7 +441,7 @@ fn dev_ApplyStateBlock(c: &mut Cpu) {
 
 fn dev_CaptureStateBlock(c: &mut Cpu) {
     let h = c.arg(1);
-    let state = with_dev(c, |d| d.state.clone());
+    let state = with_dev(c, |d| (*d.state).clone());
     if let (Some(s), Some(b)) = (state, BLOCKS.lock().expect("state blocks").1.get_mut(&h)) {
         b.capture(&s);
     }
@@ -1702,7 +1704,7 @@ fn d3d_CreateDevice(c: &mut Cpu) {
     g().devices.insert(
         id,
         Device {
-            state,
+            state: Box::new(state),
             snapshot: None,
             lit: None,
             recording: None,
@@ -1765,15 +1767,22 @@ pub fn fvf_stride(fvf: u32) -> u32 {
     n
 }
 
-fn snapshot(d: &mut Device) -> Arc<State> {
-    if let Some(s) = &d.snapshot {
-        return s.clone();
-    }
+/// The lights that are on.
+fn lit(d: &mut Device) -> Lights {
     let st = &d.state;
     let lit = d.lit.get_or_insert_with(|| {
         let on = st.lights.iter().filter(|(_, (_, on))| *on);
         Arc::new(on.map(|(k, v)| (*k, *v)).collect())
     });
+    lit.clone()
+}
+
+fn snapshot(d: &mut Device) -> Arc<State> {
+    if let Some(s) = &d.snapshot {
+        return s.clone();
+    }
+    let lit = lit(d);
+    let st = &d.state;
     // Everything but the lights that are off (copied for each change of state, so cheap).
     let s = Arc::new(State {
         render: st.render.clone(),
@@ -1784,7 +1793,7 @@ fn snapshot(d: &mut Device) -> Arc<State> {
         projection: st.projection,
         viewport: st.viewport,
         material: st.material,
-        lights: lit.clone(),
+        lights: lit,
         target: st.target,
     });
     d.snapshot = Some(s.clone());
@@ -1837,11 +1846,11 @@ fn stretch_fade(vertices: &mut [u8], stride: usize, size: (u32, u32), ox: u32) -
 }
 
 /// Move a draw into a widescreen target's middle (`ddraw::margin`): pre-transformed vertices by
-/// their screen position, others by the viewport.
-fn widen(m: Mem, state: Arc<State>, fvf: u32, vertices: &mut [u8]) -> Arc<State> {
+/// their screen position, others by the viewport, which is to go so much to the right.
+fn widen(m: Mem, state: &State, fvf: u32, vertices: &mut [u8]) -> u32 {
     let ox = ddraw::margin_of(m, state.target);
     if ox == 0 || WHOLE.load(std::sync::atomic::Ordering::Relaxed) {
-        return state;
+        return 0;
     }
     if fvf & 0xe == 0x4 {
         // D3DFVF_XYZRHW: x is the first float.
@@ -1849,18 +1858,16 @@ fn widen(m: Mem, state: Arc<State>, fvf: u32, vertices: &mut [u8]) -> Arc<State>
         if state.textures[0].is_none() && WIDE_FADES.load(Ordering::Relaxed) {
             let (w, h, _) = ddraw::display_mode();
             if stretch_fade(vertices, stride, (w, h), ox) {
-                return state;
+                return 0;
             }
         }
         for v in vertices.chunks_exact_mut(stride) {
             let x = f32::from_le_bytes([v[0], v[1], v[2], v[3]]) + ox as f32;
             v[..4].copy_from_slice(&x.to_le_bytes());
         }
-        return state;
+        return 0;
     }
-    let mut s = (*state).clone();
-    s.viewport[0] += ox as f32;
-    Arc::new(s)
+    ox
 }
 
 fn record(c: &Cpu, primitive: u32, fvf: u32, vertices: Vec<u8>, indices: Vec<u16>) {
@@ -1873,12 +1880,44 @@ fn record_draw(c: &Cpu, primitive: u32, fvf: u32, mut vertices: Vec<u8>, indices
     let m = c.mem();
     let id = com::id_of(m, c.arg(0));
     let mut s = g();
+    let captured = s.captured.is_some();
     let Some(d) = s.devices.get_mut(&id) else {
         return;
     };
+    #[cfg(feature = "gpu")]
+    if !captured && batch::available() {
+        // The device's own state is lent for the draw's time, with its lights and its viewport as
+        // the draw is to see them: to copy its two kilobytes, for nearly each draw, took longer
+        // than to find a mesh that is on the GPU already.
+        static SPARE: Mutex<Option<Box<State>>> = Mutex::new(None);
+        let t = rc_runtime::host::Stamp::now();
+        let lit = lit(d);
+        let spare = SPARE.lock().expect("spare").take().unwrap_or_default();
+        let mut state = std::mem::replace(&mut d.state, spare);
+        drop(s);
+        let all = std::mem::replace(&mut state.lights, lit);
+        let x = state.viewport[0];
+        state.viewport[0] += widen(m, &state, fvf, &mut vertices) as f32;
+        if let Some(d) = crate::raster::gpu_draw(m, &state, primitive, fvf, &vertices, &indices) {
+            batch::push(m, state.target, rc_platform::gpu::Command::Draw(d));
+        }
+        (state.lights, state.viewport[0]) = (all, x);
+        if let Some(d) = g().devices.get_mut(&id) {
+            let spare = std::mem::replace(&mut d.state, state);
+            *SPARE.lock().expect("spare") = Some(spare);
+        }
+        read_again(vertices, indices);
+        crate::RASTER_NS.fetch_add(t.elapsed_ns(), std::sync::atomic::Ordering::Relaxed);
+        return;
+    }
     let mut state = snapshot(d);
-    if s.captured.is_none() {
-        state = widen(m, state, fvf, &mut vertices);
+    if !captured {
+        let ox = widen(m, &state, fvf, &mut vertices);
+        if ox != 0 {
+            let mut s = (*state).clone();
+            s.viewport[0] += ox as f32;
+            state = Arc::new(s);
+        }
     }
     if let Some(list) = s.captured.as_mut() {
         list.push(Draw {
@@ -1891,16 +1930,6 @@ fn record_draw(c: &Cpu, primitive: u32, fvf: u32, mut vertices: Vec<u8>, indices
         return;
     }
     let t = rc_runtime::host::Stamp::now();
-    #[cfg(feature = "gpu")]
-    if batch::available() {
-        let target = state.target;
-        drop(s);
-        if let Some(d) = crate::raster::gpu_draw(m, &state, primitive, fvf, &vertices, &indices) {
-            batch::push(m, target, rc_platform::gpu::Command::Draw(d));
-        }
-        crate::RASTER_NS.fetch_add(t.elapsed_ns(), std::sync::atomic::Ordering::Relaxed);
-        return;
-    }
     // The software renderer draws now, into the target in guest memory.
     crate::raster::draw(m, &state, primitive, fvf, &vertices, &indices);
     crate::RASTER_NS.fetch_add(t.elapsed_ns(), std::sync::atomic::Ordering::Relaxed);
@@ -1913,14 +1942,26 @@ fn record_draw(c: &Cpu, primitive: u32, fvf: u32, mut vertices: Vec<u8>, indices
     });
 }
 
+/// What the last draw's vertices and indices were read into, for the next one's.
+static READ: Mutex<(Vec<u8>, Vec<u16>)> = Mutex::new((Vec::new(), Vec::new()));
+
+#[cfg(feature = "gpu")]
+fn read_again(vertices: Vec<u8>, indices: Vec<u16>) {
+    *READ.lock().expect("read") = (vertices, indices);
+}
+
 fn read_bytes(m: Mem, a: u32, n: u32) -> Vec<u8> {
-    let mut v = vec![0u8; n as usize];
+    let mut v = std::mem::take(&mut READ.lock().expect("read").0);
+    v.resize(n as usize, 0);
     m.read(a, &mut v);
     v
 }
 
 fn read_indices(m: Mem, a: u32, n: u32) -> Vec<u16> {
-    (0..n).map(|i| m.ld16(a + 2 * i)).collect()
+    let mut v = std::mem::take(&mut READ.lock().expect("read").1);
+    v.clear();
+    v.extend((0..n).map(|i| m.ld16(a + 2 * i)));
+    v
 }
 
 // --- IDirect3DDevice7 ----------------------------------------------------------------------
@@ -2456,7 +2497,7 @@ fn vb_ProcessVertices(c: &mut Cpu) {
     };
     let state = {
         let id = com::id_of(m, dev);
-        g().devices.get(&id).map(|d| d.state.clone())
+        g().devices.get(&id).map(|d| (*d.state).clone())
     };
     let Some(state) = state else {
         return ret_stdcall(c, D3DERR_INVALIDCALL, 8);

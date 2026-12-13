@@ -1448,8 +1448,9 @@ pub fn gpu_draw(
     use rc_platform::gpu;
     // A mesh that stands still is on the GPU already.
     let still = still::key(st, primitive, fvf, data, indices);
-    if let Some((mesh, eye, seen)) = still.and_then(|key| still::find(m, st, key)) {
-        return seen.then(|| finish(m, st, false, Vec::new(), Some((mesh, eye))));
+    let with = ddraw::drawn_with(m, [0, 1].map(|s| st.textures[s].map(|t| t.0)), st.target);
+    if let Some((mesh, eye, seen)) = still.and_then(|key| still::find(st, with.size, key)) {
+        return seen.then(|| finish(m, st, &with, false, Vec::new(), Some((mesh, eye))));
     }
     let mut verts = vertices(m, st, fvf, data);
     if verts.is_empty() {
@@ -1557,7 +1558,7 @@ pub fn gpu_draw(
         return None;
     }
     let flat = verts.iter().all(|v| v.clip.is_none());
-    Some(finish(m, st, flat, out, None))
+    Some(finish(m, st, &with, flat, out, None))
 }
 
 /// A draw of triangles on the screen (`flat`: put there by the game) or of a mesh, with its textures
@@ -1566,6 +1567,7 @@ pub fn gpu_draw(
 fn finish(
     m: Mem,
     st: &State,
+    with: &ddraw::DrawnWith,
     flat: bool,
     mut out: Vec<rc_platform::gpu::Vertex>,
     mesh: Option<(
@@ -1578,13 +1580,13 @@ fn finish(
     let mut enlarged = 1;
     for (s, slot) in textures.iter_mut().enumerate() {
         if let Some((obj, version)) = st.textures[s] {
-            if let Some(info) = ddraw::info(m, obj) {
+            if let Some((info, now)) = with.textures[s] {
                 let key = if rs(st, RS_COLORKEYENABLE, 0) != 0 {
                     info.src_key
                 } else {
                     None
                 };
-                let version = ddraw::version_of(m, obj).max(version);
+                let version = now.max(version);
                 // Smooth fonts: the glyphs this texture shows (stage 0's 2D quads) found out,
                 // then, if it is a font's page, the page with them redrawn.
                 let fonts = rc_platform::render::smooth_fonts() && crate::glyphs::any();
@@ -1638,7 +1640,7 @@ fn finish(
             }
         }
     }
-    let mut stages = Vec::new();
+    let mut stages = gpu::Stages::default();
     for s in 0..2 {
         let cop = tss(st, s, TSS_COLOROP);
         if cop == 1 {
@@ -1655,13 +1657,12 @@ fn finish(
         });
     }
     let keyed = rs(st, RS_COLORKEYENABLE, 0) != 0
-        && st
+        && with
             .textures
             .iter()
-            .take(2)
             .flatten()
-            .any(|(o, _)| ddraw::info(m, *o).is_some_and(|i| i.src_key.is_some()));
-    let zbuffer = rs(st, RS_ZENABLE, 1) != 0 && ddraw::zbuffer_info(m, st.target).is_some();
+            .any(|(i, _)| i.src_key.is_some());
+    let zbuffer = rs(st, RS_ZENABLE, 1) != 0 && with.zbuffer;
     let pixel_exact = textures[0].as_ref().is_some_and(|t| {
         let n = enlarged as f32;
         mark_texel_for_pixel(&mut out, t.width as f32 / n, t.height as f32 / n)
@@ -1670,7 +1671,7 @@ fn finish(
         mesh,
         pixel_exact,
         enlarged,
-        target_alpha: ddraw::info(m, st.target).is_some_and(|i| i.masks[3] != 0),
+        target_alpha: with.alpha,
         vertices: out,
         textures,
         stages,

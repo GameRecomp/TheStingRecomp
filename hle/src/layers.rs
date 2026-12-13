@@ -7,7 +7,7 @@
 //!
 //! Only what stands still is looked at: a mesh drawn at the same place in several frames.
 
-use std::collections::HashMap;
+use rc_platform::quick::QuickMap;
 use std::sync::{Arc, Mutex};
 
 /// What a layer is farther away: an eighth of a step of 16-bit depth, many of a float's.
@@ -56,9 +56,9 @@ pub type OfDraw = Option<Arc<[i8]>>;
 #[derive(Default)]
 struct Layers {
     /// Draws not yet known to stand still: the last frame, and how many they were seen in.
-    young: HashMap<u64, (u64, u32)>,
-    known: HashMap<u64, OfDraw>,
-    cells: HashMap<[i32; 3], Vec<(u32, Point)>>,
+    young: QuickMap<u64, (u64, u32)>,
+    known: QuickMap<u64, OfDraw>,
+    cells: QuickMap<[i32; 3], Vec<(u32, Point)>>,
     faces: Vec<Face>,
     /// The last frame something was compared in, and how many faces.
     spent: (u64, usize),

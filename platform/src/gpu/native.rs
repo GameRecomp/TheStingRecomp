@@ -5,8 +5,8 @@ use super::{Command, Draw, Mesh, MeshVertex, Texture, Vertex};
 
 #[path = "resident.rs"]
 mod resident;
+use crate::quick::QuickMap;
 pub use resident::read;
-use std::collections::HashMap;
 use wgpu::util::DeviceExt;
 
 #[repr(C)]
@@ -447,7 +447,7 @@ impl Special {
     /// For `d`, drawn `scaled` (larger than the screen) or not.
     fn of(d: &Draw, scaled: bool) -> Special {
         let mut stages = [None; 2];
-        for (to, s) in stages.iter_mut().zip(&d.stages) {
+        for (to, s) in stages.iter_mut().zip(d.stages.iter()) {
             *to = Some([s.cop, s.ca1, s.ca2, s.aop, s.aa1, s.aa2, s.coords]);
         }
         let textures = [0, 1].map(|i| stages[i].is_some() && d.textures[i].is_some());
@@ -585,13 +585,13 @@ pub struct Renderer {
     layout: wgpu::PipelineLayout,
     uniform_layout: wgpu::BindGroupLayout,
     texture_layout: wgpu::BindGroupLayout,
-    pipelines: HashMap<PipelineKey, wgpu::RenderPipeline>,
+    pipelines: QuickMap<PipelineKey, wgpu::RenderPipeline>,
     /// The game's textures on the GPU, by their key and whether they have mipmaps: the view, the
     /// frame it was last used in, its bytes.
-    textures: HashMap<TextureKey, (wgpu::TextureView, u64, u64)>,
+    textures: QuickMap<TextureKey, (wgpu::TextureView, u64, u64)>,
     /// The bytes of `textures` together (kept within `texture_budget`).
     texture_bytes: u64,
-    samplers: HashMap<SamplerKey, wgpu::Sampler>,
+    samplers: QuickMap<SamplerKey, wgpu::Sampler>,
     /// How many samples the GPU takes along a texture at most (1: it cannot).
     anisotropy: u16,
     white: wgpu::TextureView,
@@ -627,7 +627,7 @@ pub struct Renderer {
     belt: Option<(wgpu::util::StagingBelt, u64)>,
     /// Texture bind groups by the textures and samplers they hold, and the frame each was last
     /// used in (one made per draw before).
-    binds: HashMap<BindKey, (wgpu::BindGroup, u64)>,
+    binds: QuickMap<BindKey, (wgpu::BindGroup, u64)>,
     /// The target kept on the GPU (see `resident`).
     resident: Option<resident::Resident>,
 }
@@ -784,8 +784,8 @@ impl Renderer {
             layout,
             uniform_layout,
             texture_layout,
-            pipelines: HashMap::new(),
-            textures: HashMap::new(),
+            pipelines: QuickMap::default(),
+            textures: QuickMap::default(),
             texture_bytes: 0,
             uniform_buffer: None,
             vertex_buffer: None,
@@ -796,8 +796,8 @@ impl Renderer {
             index_buffer: None,
             indices: Vec::new(),
             belt: None,
-            binds: HashMap::new(),
-            samplers: HashMap::new(),
+            binds: QuickMap::default(),
+            samplers: QuickMap::default(),
             white,
             target: None,
             frame: 0,
@@ -1761,7 +1761,7 @@ impl Renderer {
 #[derive(Default)]
 struct Meshes {
     buffer: Option<wgpu::Buffer>,
-    held: HashMap<u64, (std::ops::Range<u32>, u64)>,
+    held: QuickMap<u64, (std::ops::Range<u32>, u64)>,
     /// How many vertices are in it.
     used: u32,
 }
@@ -1912,7 +1912,7 @@ fn steps(
             end += 1;
         }
         let mut groups: Vec<Vec<usize>> = Vec::new();
-        let mut by_state = HashMap::new();
+        let mut by_state = QuickMap::default();
         for (n, r) in runs[k..end].iter().enumerate() {
             let d = draws[r.draws.start];
             let textures = [0, 1].map(|i| {
