@@ -48,12 +48,20 @@ const IDENTITY: Matrix = [
     1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0,
 ];
 
+/// The values the game set of the render states, and of a texture stage's.
+pub type RenderStates = crate::table::Table<160>;
+pub type StageStates = crate::table::Table<32>;
+
+/// The lights by index: the 104-byte D3DLIGHT7, enabled. Shared by the copies of a state until
+/// one changes.
+type Lights = Arc<BTreeMap<u32, ([u8; 104], bool)>>;
+
 /// The fixed-function state a draw is made in.
 #[derive(Debug, Clone)]
 pub struct State {
-    pub render: BTreeMap<u32, u32>,
+    pub render: RenderStates,
     /// Texture stage states, `[stage][type]`.
-    pub stages: [BTreeMap<u32, u32>; 8],
+    pub stages: [StageStates; 8],
     /// The textures bound to the stages: the surface object and its version.
     pub textures: [Option<(u32, u32)>; 8],
     pub world: Matrix,
@@ -64,7 +72,7 @@ pub struct State {
     /// Diffuse, ambient, specular, emissive (RGBA each), power.
     pub material: [f32; 17],
     /// Light index → (the 104-byte D3DLIGHT7, enabled).
-    pub lights: BTreeMap<u32, ([u8; 104], bool)>,
+    pub lights: Lights,
     /// The render target surface object.
     pub target: u32,
 }
@@ -72,7 +80,7 @@ pub struct State {
 impl Default for State {
     fn default() -> Self {
         State {
-            render: BTreeMap::new(),
+            render: RenderStates::default(),
             stages: Default::default(),
             textures: [None; 8],
             world: IDENTITY,
@@ -80,7 +88,7 @@ impl Default for State {
             projection: IDENTITY,
             viewport: [0.0, 0.0, 640.0, 480.0, 0.0, 1.0],
             material: [0.0; 17],
-            lights: BTreeMap::new(),
+            lights: Lights::default(),
             target: 0,
         }
     }
@@ -113,7 +121,7 @@ struct Device {
     /// The lights that are on, for the draws' snapshots (`None`: to be found again after a
     /// light changed). A game may set lights at ever new indices (The Sting: thousands), all
     /// kept for `GetLight`; a draw needs the few that are on.
-    lit: Option<BTreeMap<u32, ([u8; 104], bool)>>,
+    lit: Option<Lights>,
 }
 
 /// A state block: the parts of the state it holds, with their values.
@@ -134,15 +142,15 @@ impl StateBlock {
     /// What differs between `before` and `after`, with the values of `after`.
     fn diff(before: &State, after: &State) -> StateBlock {
         let mut b = StateBlock::default();
-        for (k, v) in &after.render {
+        for (k, v) in after.render.iter() {
             if before.render.get(k) != Some(v) {
-                b.render.insert(*k, *v);
+                b.render.insert(k, v);
             }
         }
         for i in 0..8 {
-            for (k, v) in &after.stages[i] {
+            for (k, v) in after.stages[i].iter() {
                 if before.stages[i].get(k) != Some(v) {
-                    b.stages[i].insert(*k, *v);
+                    b.stages[i].insert(k, v);
                 }
             }
             if before.textures[i] != after.textures[i] {
@@ -154,7 +162,7 @@ impl StateBlock {
         b.projection = (before.projection != after.projection).then_some(after.projection);
         b.viewport = (before.viewport != after.viewport).then_some(after.viewport);
         b.material = (before.material != after.material).then_some(after.material);
-        for (k, v) in &after.lights {
+        for (k, v) in after.lights.iter() {
             if before.lights.get(k) != Some(v) {
                 b.lights.insert(*k, *v);
             }
@@ -168,10 +176,10 @@ impl StateBlock {
         let pixel = kind != 3;
         let vertex = kind != 2;
         if pixel || vertex {
-            b.render = s.render.clone();
+            b.render = s.render.iter().collect();
         }
         if pixel {
-            b.stages = s.stages.clone();
+            b.stages = std::array::from_fn(|i| s.stages[i].iter().collect());
             for (i, t) in s.textures.iter().enumerate() {
                 b.textures.insert(i, *t);
             }
@@ -182,7 +190,7 @@ impl StateBlock {
             b.projection = Some(s.projection);
             b.viewport = Some(s.viewport);
             b.material = Some(s.material);
-            b.lights = s.lights.clone();
+            b.lights = (*s.lights).clone();
         }
         b
     }
@@ -214,19 +222,19 @@ impl StateBlock {
         if let Some(v) = self.material {
             s.material = v;
         }
-        for (k, v) in &self.lights {
-            s.lights.insert(*k, *v);
+        if !self.lights.is_empty() {
+            Arc::make_mut(&mut s.lights).extend(self.lights.iter().map(|(k, v)| (*k, *v)));
         }
     }
 
     /// The parts this block holds, with the values `s` has now.
     fn capture(&mut self, s: &State) {
         for (k, v) in self.render.iter_mut() {
-            *v = s.render.get(k).copied().unwrap_or(*v);
+            *v = s.render.get(*k).unwrap_or(*v);
         }
         for i in 0..8 {
             for (k, v) in self.stages[i].iter_mut() {
-                *v = s.stages[i].get(k).copied().unwrap_or(*v);
+                *v = s.stages[i].get(*k).unwrap_or(*v);
             }
         }
         for (i, t) in self.textures.iter_mut() {
@@ -490,7 +498,9 @@ mod batch {
                 // Only depth clears: they wait for the next draw.
                 return;
             }
-            (b.0, std::mem::take(&mut b.1))
+            // The next batch is about as long.
+            let next = Vec::with_capacity(b.1.len());
+            (b.0, std::mem::replace(&mut b.1, next))
         };
         let Some(info) = crate::ddraw::info(m, target) else {
             return;
@@ -1269,6 +1279,18 @@ fn with_dev<R>(c: &Cpu, f: impl FnOnce(&mut Device) -> R) -> Option<R> {
     Some(f(d))
 }
 
+/// Set one of the states a game sets over and over: the snapshot stays when `f` says that
+/// nothing changed.
+fn set_state(c: &Cpu, f: impl FnOnce(&mut State) -> bool) {
+    let id = com::id_of(c.mem(), c.arg(0));
+    let mut s = g();
+    if let Some(d) = s.devices.get_mut(&id) {
+        if f(&mut d.state) {
+            d.snapshot = None;
+        }
+    }
+}
+
 fn read_f32(m: Mem, a: u32) -> f32 {
     f32::from_bits(m.ld32(a))
 }
@@ -1497,11 +1519,8 @@ fn snapshot(d: &mut Device) -> Arc<State> {
     }
     let st = &d.state;
     let lit = d.lit.get_or_insert_with(|| {
-        st.lights
-            .iter()
-            .filter(|(_, (_, on))| *on)
-            .map(|(k, v)| (*k, *v))
-            .collect()
+        let on = st.lights.iter().filter(|(_, (_, on))| *on);
+        Arc::new(on.map(|(k, v)| (*k, *v)).collect())
     });
     // Everything but the lights that are off (copied for each change of state, so cheap).
     let s = Arc::new(State {
@@ -1865,7 +1884,7 @@ fn dev_SetMaterial(c: &mut Cpu) {
     for (i, v) in x.iter_mut().enumerate() {
         *v = read_f32(m, p + 4 * i as u32);
     }
-    with_dev(c, |d| d.state.material = x);
+    set_state(c, |s| std::mem::replace(&mut s.material, x) != x);
     ret_stdcall(c, S_OK, 2);
 }
 
@@ -1883,6 +1902,10 @@ fn dev_GetMaterial(c: &mut Cpu) {
 /// (there are ever more of them the longer The Sting runs).
 fn light_changed(d: &mut Device, i: u32) {
     if let (Some(lit), Some(l)) = (&mut d.lit, d.state.lights.get(&i)) {
+        if !l.1 && !lit.contains_key(&i) {
+            return;
+        }
+        let lit = Arc::make_mut(lit);
         if l.1 {
             lit.insert(i, *l);
         } else {
@@ -1898,7 +1921,7 @@ fn dev_SetLight(c: &mut Cpu) {
     m.read(p, &mut l);
     with_dev(c, |d| {
         let on = d.state.lights.get(&i).is_some_and(|x| x.1);
-        d.state.lights.insert(i, (l, on));
+        Arc::make_mut(&mut d.state.lights).insert(i, (l, on));
         light_changed(d, i);
     });
     ret_stdcall(c, S_OK, 3);
@@ -1920,7 +1943,8 @@ fn dev_GetLight(c: &mut Cpu) {
 fn dev_LightEnable(c: &mut Cpu) {
     let (i, on) = (c.arg(1), c.arg(2) != 0);
     with_dev(c, |d| {
-        d.state.lights.entry(i).or_insert(([0; 104], false)).1 = on;
+        let lights = Arc::make_mut(&mut d.state.lights);
+        lights.entry(i).or_insert(([0; 104], false)).1 = on;
         light_changed(d, i);
     });
     ret_stdcall(c, S_OK, 3);
@@ -1936,16 +1960,14 @@ fn dev_GetLightEnable(c: &mut Cpu) {
 
 fn dev_SetRenderState(c: &mut Cpu) {
     let (k, v) = (c.arg(1), c.arg(2));
-    with_dev(c, |d| {
-        d.state.render.insert(k, v);
-    });
+    set_state(c, |s| s.render.insert(k, v));
     ret_stdcall(c, S_OK, 3);
 }
 
 fn dev_GetRenderState(c: &mut Cpu) {
     let m = c.mem();
     let (k, p) = (c.arg(1), c.arg(2));
-    let v = with_dev(c, |d| d.state.render.get(&k).copied())
+    let v = with_dev(c, |d| d.state.render.get(k))
         .flatten()
         .unwrap_or(0);
     m.st32(p, v);
@@ -1954,10 +1976,8 @@ fn dev_GetRenderState(c: &mut Cpu) {
 
 fn dev_SetTextureStageState(c: &mut Cpu) {
     let (stage, k, v) = (c.arg(1) as usize, c.arg(2), c.arg(3));
-    with_dev(c, |d| {
-        if let Some(s) = d.state.stages.get_mut(stage) {
-            s.insert(k, v);
-        }
+    set_state(c, |s| {
+        s.stages.get_mut(stage).is_some_and(|s| s.insert(k, v))
     });
     ret_stdcall(c, S_OK, 4);
 }
@@ -1965,11 +1985,9 @@ fn dev_SetTextureStageState(c: &mut Cpu) {
 fn dev_GetTextureStageState(c: &mut Cpu) {
     let m = c.mem();
     let (stage, k, p) = (c.arg(1) as usize, c.arg(2), c.arg(3));
-    let v = with_dev(c, |d| {
-        d.state.stages.get(stage).and_then(|s| s.get(&k).copied())
-    })
-    .flatten()
-    .unwrap_or(0);
+    let v = with_dev(c, |d| d.state.stages.get(stage).and_then(|s| s.get(k)))
+        .flatten()
+        .unwrap_or(0);
     m.st32(p, v);
     ret_stdcall(c, S_OK, 4);
 }
@@ -1982,10 +2000,10 @@ fn dev_SetTexture(c: &mut Cpu) {
     } else {
         0
     };
-    with_dev(c, |d| {
-        if let Some(t) = d.state.textures.get_mut(stage) {
-            *t = (tex != 0).then_some((tex, version));
-        }
+    let new = (tex != 0).then_some((tex, version));
+    set_state(c, |s| {
+        let old = s.textures.get_mut(stage).map(|t| std::mem::replace(t, new));
+        old.is_some_and(|old| old != new)
     });
     ret_stdcall(c, S_OK, 3);
 }

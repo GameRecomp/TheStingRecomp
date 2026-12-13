@@ -305,6 +305,10 @@ pub struct Renderer {
     /// frame's time on the CPU, the more so on the window's device).
     uniform_buffer: Option<(wgpu::Buffer, wgpu::BindGroup)>,
     vertex_buffer: Option<wgpu::Buffer>,
+    /// The memory their contents are put together in.
+    ubytes: Vec<u8>,
+    vbytes: Vec<u8>,
+    seen: Vec<Vertex>,
     /// Texture bind groups by the textures and samplers they hold, and the frame each was last
     /// used in (one made per draw before).
     binds: HashMap<BindKey, (wgpu::BindGroup, u64)>,
@@ -463,6 +467,9 @@ impl Renderer {
             textures: HashMap::new(),
             uniform_buffer: None,
             vertex_buffer: None,
+            ubytes: Vec::new(),
+            vbytes: Vec::new(),
+            seen: Vec::new(),
             binds: HashMap::new(),
             samplers: HashMap::new(),
             white,
@@ -851,9 +858,26 @@ impl Renderer {
                 }
             })
             .collect();
-        let mut ubytes = vec![0u8; 256 * draws.len().max(1)];
-        let mut vbytes: Vec<u8> = Vec::new();
-        let mut ranges = Vec::new();
+        // (Kept between frames, as the vertices: they are megabytes.)
+        let mut ubytes = std::mem::take(&mut self.ubytes);
+        let mut vbytes = std::mem::take(&mut self.vbytes);
+        ubytes.clear();
+        vbytes.clear();
+        // Draws one after the other in the same state are one draw to the GPU: the game draws its
+        // world a few triangles at a time, two thirds of the draws as the one before.
+        let mut runs: Vec<Run> = Vec::new();
+        // The draws a depth clear comes before: no run goes past one.
+        let mut cleared = std::collections::HashSet::new();
+        let mut n = 0;
+        for c in commands {
+            match c {
+                Command::Draw(_) => n += 1,
+                Command::ClearDepth(_) => {
+                    cleared.insert(n);
+                }
+            }
+        }
+        let mut uniforms = <Uniforms as bytemuck::Zeroable>::zeroed();
         for (k, d) in draws.iter().enumerate() {
             let mut u = Uniforms {
                 stage: [[0; 4]; 4],
@@ -899,19 +923,53 @@ impl Renderer {
                 | if d.keyed { 2 } else { 0 }
                 | if d.textures[0].is_some() { 4 } else { 0 }
                 | if d.textures[1].is_some() { 8 } else { 0 };
-            ubytes[256 * k..256 * k + std::mem::size_of::<Uniforms>()]
-                .copy_from_slice(bytemuck::bytes_of(&u));
-            let start = (vbytes.len() / std::mem::size_of::<Vertex>()) as u32;
-            vbytes.extend_from_slice(bytemuck::cast_slice(&d.vertices));
-            let end = start + d.vertices.len() as u32;
-            // Opaque 3D gets rims that close the gaps between meshes (`super::rims`).
-            let rim = if d.blend.is_none() && d.depth.is_some_and(|(_, write)| write) {
-                super::rims(&d.vertices, 0.5)
-            } else {
-                Vec::new()
-            };
-            vbytes.extend_from_slice(bytemuck::cast_slice(&rim));
-            ranges.push((start..end, end..end + rim.len() as u32));
+            let same_uniforms = k > 0 && bytemuck::bytes_of(&u) == bytemuck::bytes_of(&uniforms);
+            if !same_uniforms {
+                ubytes.resize(ubytes.len().next_multiple_of(256), 0);
+                ubytes.extend_from_slice(bytemuck::bytes_of(&u));
+                uniforms = u;
+            }
+            let joins = same_uniforms
+                && !cleared.contains(&k)
+                && runs.last().is_some_and(|r| joins(draws[r.draws.start], d));
+            match runs.last_mut() {
+                Some(r) if joins => r.draws.end = k + 1,
+                _ => runs.push(Run {
+                    draws: k..k + 1,
+                    uniforms: ((ubytes.len() - 1) / 256 * 256) as u32,
+                    own: 0..0,
+                    rim: 0..0,
+                }),
+            }
+        }
+        for r in &mut runs {
+            let here = |v: &Vec<u8>| (v.len() / std::mem::size_of::<Vertex>()) as u32;
+            let start = here(&vbytes);
+            for d in &draws[r.draws.clone()] {
+                for t in d.vertices.as_chunks::<3>().0 {
+                    if seen(t, view) {
+                        vbytes.extend_from_slice(bytemuck::cast_slice(t));
+                    }
+                }
+            }
+            r.own = start..here(&vbytes);
+            // Opaque 3D gets rims that close the gaps between meshes (`super::rims`), after all
+            // of the run: which of two opaque surfaces shows is the depth test's decision, not
+            // the order's.
+            if has_rims(draws[r.draws.start]) {
+                // Of the triangles just put there (a copy: they go behind them).
+                let size = std::mem::size_of::<Vertex>();
+                self.seen.clear();
+                self.seen
+                    .extend_from_slice(bytemuck::cast_slice(&vbytes[start as usize * size..]));
+                super::add_rims(&self.seen, 0.5, &mut |t| {
+                    vbytes.extend_from_slice(bytemuck::cast_slice(t));
+                });
+            }
+            r.rim = r.own.end..here(&vbytes);
+        }
+        if ubytes.is_empty() {
+            ubytes.resize(256, 0);
         }
         if vbytes.is_empty() {
             vbytes.resize(std::mem::size_of::<Vertex>(), 0);
@@ -960,12 +1018,17 @@ impl Renderer {
         let vbuf = self.vertex_buffer.clone().expect("made above");
         self.queue.write_buffer(&ubuf, 0, &ubytes);
         self.queue.write_buffer(&vbuf, 0, &vbytes);
-        // Per draw: its pipeline and texture bind group (made before the pass borrows them).
-        let mut per_draw = Vec::new();
-        for d in &draws {
+        self.ubytes = ubytes;
+        self.vbytes = vbytes;
+        // Per run: its pipeline and texture bind group (made before the pass borrows them).
+        let mut per_run = Vec::new();
+        for r in &runs {
+            let d = draws[r.draws.start];
             let key: PipelineKey = (d.blend, d.depth, samples, false, d.target_alpha);
             self.pipeline(key);
-            self.pipeline((d.blend, d.depth, samples, true, d.target_alpha));
+            if !r.rim.is_empty() {
+                self.pipeline((d.blend, d.depth, samples, true, d.target_alpha));
+            }
             let bkey: BindKey = [0, 1].map(|i| match &d.textures[i] {
                 Some(t) => (Some(t.key), (t.bilinear, t.clamp.0, t.clamp.1)),
                 None => (None, (false, false, false)),
@@ -1027,7 +1090,7 @@ impl Renderer {
                     v.1 = frame;
                 }
             }
-            per_draw.push((key, bind));
+            per_run.push((key, bind));
         }
         let mut enc = self
             .device
@@ -1052,8 +1115,9 @@ impl Renderer {
         // into the samples.
         let fresh = super::covers(commands, view);
         let blit = blit.filter(|_| !fresh);
-        // A render pass per run of draws between depth clears.
+        // A render pass per run of draws between depth clears: `k` runs and `drawn` draws done.
         let mut k = 0;
+        let mut drawn = 0;
         let mut i = 0;
         let mut depth_load = if fresh {
             wgpu::LoadOp::Clear(1.0)
@@ -1107,18 +1171,26 @@ impl Renderer {
                 }
                 first = false;
                 pass.set_vertex_buffer(0, vbuf.slice(..));
-                for _ in 0..n {
-                    let (key, bind) = &per_draw[k];
-                    pass.set_pipeline(&self.pipelines[key]);
-                    pass.set_bind_group(0, &ubind, &[256 * k as u32]);
-                    pass.set_bind_group(1, bind, &[]);
-                    let (own, rim) = &ranges[k];
-                    if !own.is_empty() {
-                        pass.draw(own.clone(), 0..1);
+                drawn += n;
+                // Only what changes from one draw to the next is set.
+                let (mut pipeline, mut uniforms, mut textures) = (None, None, None);
+                while let Some(r) = runs.get(k).filter(|r| r.draws.start < drawn) {
+                    let (key, bind) = &per_run[k];
+                    if uniforms.replace(r.uniforms) != Some(r.uniforms) {
+                        pass.set_bind_group(0, &ubind, &[r.uniforms]);
                     }
-                    if !rim.is_empty() {
-                        pass.set_pipeline(&self.pipelines[&(key.0, key.1, key.2, true, key.4)]);
-                        pass.draw(rim.clone(), 0..1);
+                    if textures.replace(bind) != Some(bind) {
+                        pass.set_bind_group(1, bind, &[]);
+                    }
+                    let rims = (key.0, key.1, key.2, true, key.4);
+                    for (key, range) in [(*key, &r.own), (rims, &r.rim)] {
+                        if range.is_empty() {
+                            continue;
+                        }
+                        if pipeline.replace(key) != Some(key) {
+                            pass.set_pipeline(&self.pipelines[&key]);
+                        }
+                        pass.draw(range.clone(), 0..1);
                     }
                     k += 1;
                 }
@@ -1214,6 +1286,43 @@ impl Renderer {
         ];
         Some(result)
     }
+}
+
+/// Draws one after the other that are one to the GPU: which, their uniforms' offset, their
+/// vertices and those of their rims.
+struct Run {
+    draws: std::ops::Range<usize>,
+    uniforms: u32,
+    own: std::ops::Range<u32>,
+    rim: std::ops::Range<u32>,
+}
+
+/// Whether any of a triangle can be on a screen of `view` pixels (its rim, at most a pixel
+/// wide, with it). The game draws a good part of its world beside the screen.
+fn seen(t: &[Vertex; 3], view: (u32, u32)) -> bool {
+    let out = |i: usize, size: u32| {
+        let (a, b, c) = (t[0].pos[i], t[1].pos[i], t[2].pos[i]);
+        let end = size as f32 + 2.0;
+        (a < -2.0 && b < -2.0 && c < -2.0) || (a > end && b > end && c > end)
+    };
+    !out(0, view.0) && !out(1, view.1)
+}
+
+/// Whether a draw gets rims (`super::rims`): opaque 3D.
+fn has_rims(d: &Draw) -> bool {
+    d.blend.is_none() && d.depth.is_some_and(|(_, write)| write)
+}
+
+/// Whether draw `b` can go to the GPU in one with `a` before it, their uniforms being the same.
+/// With rims only under a depth test that keeps the nearest (`D3DCMP_LESS` 2, `LESSEQUAL` 4):
+/// `b`'s triangles then come before `a`'s rims.
+fn joins(a: &Draw, b: &Draw) -> bool {
+    let texture = |t: &Option<Texture>| t.as_ref().map(|t| (t.key, t.bilinear, t.clamp));
+    a.blend == b.blend
+        && a.depth == b.depth
+        && a.target_alpha == b.target_alpha
+        && (!has_rims(a) || a.depth.is_some_and(|(test, _)| matches!(test, 2 | 4)))
+        && (0..2).all(|i| texture(&a.textures[i]) == texture(&b.textures[i]))
 }
 
 /// A screen drawn larger: the screen's pixel centres are at whole coordinates (Direct3D), so

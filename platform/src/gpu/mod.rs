@@ -391,10 +391,17 @@ fn covered(rects: &[[f32; 4]], area: [f32; 4]) -> bool {
 /// shows. A rim is the triangle grown by `d` (depth, texture coordinates and colours along its
 /// planes, within the triangle's own ranges), drawn after it with its depth pushed back: it
 /// fills a gap, but loses against any surface drawn there itself, the triangle too.
+#[cfg_attr(not(target_family = "wasm"), allow(dead_code))]
 pub(crate) fn rims(tris: &[Vertex], d: f32) -> Vec<Vertex> {
+    let mut out = Vec::with_capacity(tris.len());
+    add_rims(tris, d, &mut |v| out.extend_from_slice(v));
+    out
+}
+
+/// [`rims`], each grown triangle handed to `out`.
+pub(crate) fn add_rims(tris: &[Vertex], d: f32, out: &mut impl FnMut(&[Vertex; 3])) {
     let cross = |a: [f32; 2], b: [f32; 2]| a[0] * b[1] - a[1] * b[0];
     let sub = |a: [f32; 2], b: [f32; 2]| [a[0] - b[0], a[1] - b[1]];
-    let mut out = Vec::new();
     'tri: for t in tris.as_chunks::<3>().0 {
         if t.iter().any(|v| v.exact != 0.0) {
             continue;
@@ -406,7 +413,7 @@ pub(crate) fn rims(tris: &[Vertex], d: f32) -> Vec<Vertex> {
         }
         // The corners' attributes (colours, coordinates, eye distance) and their ranges, and
         // the least rhw, once a triangle (not once an attribute and grown corner).
-        let attrs = |v: &Vertex| -> [f32; 13] {
+        let attrs = |v: &Vertex| -> [f32; 16] {
             [
                 v.diffuse[0],
                 v.diffuse[1],
@@ -421,13 +428,17 @@ pub(crate) fn rims(tris: &[Vertex], d: f32) -> Vec<Vertex> {
                 v.uv1[0],
                 v.uv1[1],
                 v.eye,
+                // To four lanes of four.
+                0.0,
+                0.0,
+                0.0,
             ]
         };
         let a = [attrs(&t[0]), attrs(&t[1]), attrs(&t[2])];
-        let mut lo = [f32::INFINITY; 13];
-        let mut hi = [f32::NEG_INFINITY; 13];
+        let mut lo = [f32::INFINITY; 16];
+        let mut hi = [f32::NEG_INFINITY; 16];
         for corner in &a {
-            for k in 0..13 {
+            for k in 0..16 {
                 lo[k] = lo[k].min(corner[k]);
                 hi[k] = hi[k].max(corner[k]);
             }
@@ -489,14 +500,10 @@ pub(crate) fn rims(tris: &[Vertex], d: f32) -> Vec<Vertex> {
             // The attributes along the triangle (perspective-correct), within their corners'
             // range.
             let lw = [0, 1, 2].map(|c| l[c] * t[c].pos[3]);
-            let mut along = [0f32; 13];
-            for k in 0..13 {
-                let mut sum = -0.0f32;
-                for c in 0..3 {
-                    sum += lw[c] * a[c][k];
-                }
-                along[k] = (sum / rhw).clamp(lo[k], hi[k]);
-            }
+            let along: [f32; 16] = std::array::from_fn(|k| {
+                let sum = lw[0] * a[0][k] + lw[1] * a[1][k] + lw[2] * a[2][k];
+                (sum / rhw).max(lo[k]).min(hi[k])
+            });
             let mut v = t[i];
             v.pos = [
                 q[0],
@@ -516,9 +523,8 @@ pub(crate) fn rims(tris: &[Vertex], d: f32) -> Vec<Vertex> {
         }
         // The grown triangle (drawn after, its depth pushed back: where the triangle itself is
         // it loses, so only its rim shows; a band along each edge was six times the vertices).
-        out.extend(grown);
+        out(&grown);
     }
-    out
 }
 
 #[cfg(test)]

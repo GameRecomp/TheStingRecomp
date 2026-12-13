@@ -50,6 +50,7 @@ pub mod profile;
 pub mod raster;
 pub mod shell;
 pub mod small;
+mod table;
 pub mod upscale;
 pub mod user32;
 pub mod user32_ui;

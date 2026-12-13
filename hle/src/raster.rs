@@ -55,16 +55,16 @@ const TSS_MAGFILTER: u32 = 16;
 type Rgba = [f32; 4];
 
 fn rs(st: &State, k: u32, default: u32) -> u32 {
-    st.render.get(&k).copied().unwrap_or(default)
+    st.render.get(k).unwrap_or(default)
 }
 
 fn rsf(st: &State, k: u32, default: f32) -> f32 {
-    st.render.get(&k).map_or(default, |v| f32::from_bits(*v))
+    st.render.get(k).map_or(default, f32::from_bits)
 }
 
 fn tss(st: &State, stage: usize, k: u32) -> u32 {
-    if let Some(v) = st.stages[stage].get(&k) {
-        return *v;
+    if let Some(v) = st.stages[stage].get(k) {
+        return v;
     }
     match (stage, k) {
         (0, TSS_COLOROP) => 4,                        // MODULATE
@@ -136,6 +136,13 @@ fn lerp_vert(a: &Vert, b: &Vert, t: f32, vp: &[f32; 6]) -> Vert {
     v
 }
 
+/// Whether a triangle is in front of the near plane altogether (`clip_near` gives it back as it
+/// is; nearly all are, and need no list made).
+#[cfg(feature = "gpu")]
+fn in_front(t: &[Vert; 3]) -> bool {
+    t.iter().all(|v| v.clip.is_none_or(|c| c[2] >= 0.0)) || t.iter().any(|v| v.clip.is_none())
+}
+
 /// A triangle clipped at the near plane (z = 0 in clip space, as Direct3D clips): none, itself,
 /// or the pieces of the part in front, as a fan. Pre-transformed triangles are not clipped.
 fn clip_near(t: [Vert; 3], vp: &[f32; 6]) -> Vec<[Vert; 3]> {
@@ -168,19 +175,17 @@ fn clip_near(t: [Vert; 3], vp: &[f32; 6]) -> Vec<[Vert; 3]> {
 }
 
 fn transform(v: [f32; 4], mx: &[f32; 16]) -> [f32; 4] {
-    let mut r = [0f32; 4];
-    for (j, out) in r.iter_mut().enumerate() {
-        *out = (0..4).map(|k| v[k] * mx[4 * k + j]).sum();
-    }
-    r
+    // Written out, the compiler makes four lanes of it.
+    let row = |k: usize| [mx[4 * k], mx[4 * k + 1], mx[4 * k + 2], mx[4 * k + 3]];
+    let (a, b, c, d) = (row(0), row(1), row(2), row(3));
+    std::array::from_fn(|j| v[0] * a[j] + v[1] * b[j] + v[2] * c[j] + v[3] * d[j])
 }
 
 fn mul(a: &[f32; 16], b: &[f32; 16]) -> [f32; 16] {
     let mut r = [0f32; 16];
     for i in 0..4 {
-        for j in 0..4 {
-            r[4 * i + j] = (0..4).map(|k| a[4 * i + k] * b[4 * k + j]).sum();
-        }
+        let row = transform([a[4 * i], a[4 * i + 1], a[4 * i + 2], a[4 * i + 3]], b);
+        r[4 * i..4 * i + 4].copy_from_slice(&row);
     }
     r
 }
@@ -1265,38 +1270,27 @@ pub fn gpu_draw(
     if verts.is_empty() {
         return None;
     }
-    let idx: Vec<usize> = if indices.is_empty() {
-        (0..verts.len()).collect()
-    } else {
-        indices
-            .iter()
-            .map(|&i| usize::from(i))
-            .filter(|&i| i < verts.len())
-            .collect()
-    };
-    let mut tris = Vec::new();
-    match primitive {
-        4 => {
-            for t in idx.as_chunks::<3>().0 {
-                tris.push((t[0], t[1], t[2]));
+    let idx: Vec<usize> = indices
+        .iter()
+        .map(|&i| usize::from(i))
+        .filter(|&i| i < verts.len())
+        .collect();
+    let plain = indices.is_empty();
+    let n = if plain { verts.len() } else { idx.len() };
+    let at = |i: usize| if plain { i } else { idx[i] };
+    // The corners of triangle `i` of a list, strip or fan.
+    let (count, corners): (usize, fn(usize) -> [usize; 3]) = match primitive {
+        4 => (n / 3, |i| [3 * i, 3 * i + 1, 3 * i + 2]),
+        5 => (n.saturating_sub(2), |i| {
+            if i % 2 == 0 {
+                [i, i + 1, i + 2]
+            } else {
+                [i + 1, i, i + 2]
             }
-        }
-        5 => {
-            for i in 2..idx.len() {
-                if i % 2 == 0 {
-                    tris.push((idx[i - 2], idx[i - 1], idx[i]));
-                } else {
-                    tris.push((idx[i - 1], idx[i - 2], idx[i]));
-                }
-            }
-        }
-        6 => {
-            for i in 2..idx.len() {
-                tris.push((idx[0], idx[i - 1], idx[i]));
-            }
-        }
+        }),
+        6 => (n.saturating_sub(2), |i| [0, i + 1, i + 2]),
         _ => return None,
-    }
+    };
     let cull = rs(st, RS_CULLMODE, 3);
     let flat = rs(st, RS_SHADEMODE, 2) == 1;
     let gv = |v: &Vert, box0: [f32; 4]| gpu::Vertex {
@@ -1309,8 +1303,8 @@ pub fn gpu_draw(
         exact: 0.0,
         box0,
     };
-    let mut out = Vec::with_capacity(tris.len() * 3);
-    for (a, b, c) in tris {
+    let mut out = Vec::with_capacity(count * 3);
+    for [a, b, c] in (0..count).map(|i| corners(i).map(at)) {
         let (va, mut vb, mut vc) = (verts[a], verts[b], verts[c]);
         if flat {
             vb.diffuse = va.diffuse;
@@ -1319,15 +1313,21 @@ pub fn gpu_draw(
             vc.specular = va.specular;
         }
         let box0 = texel_box([va.uv[0], vb.uv[0], vc.uv[0]]);
-        for [va, vb, vc] in clip_near([va, vb, vc], &st.viewport) {
+        let mut push = |[va, vb, vc]: &[Vert; 3]| {
             let area = (vb.x - va.x) * (vc.y - va.y) - (vc.x - va.x) * (vb.y - va.y);
             if (cull == 2 && area > 0.0) || (cull == 3 && area < 0.0) {
-                continue;
+                return;
             }
             if va.rhw <= 0.0 || vb.rhw <= 0.0 || vc.rhw <= 0.0 {
-                continue;
+                return;
             }
-            out.extend([gv(&va, box0), gv(&vb, box0), gv(&vc, box0)]);
+            out.extend([gv(va, box0), gv(vb, box0), gv(vc, box0)]);
+        };
+        let t = [va, vb, vc];
+        if in_front(&t) {
+            push(&t);
+        } else {
+            clip_near(t, &st.viewport).iter().for_each(push);
         }
     }
     if out.is_empty() {
