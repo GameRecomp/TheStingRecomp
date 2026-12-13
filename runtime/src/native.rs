@@ -312,7 +312,7 @@ pub fn load(b: &[u8]) -> Result<Loaded, String> {
 
 /// [`load`] for development: the functions are also described to the debugger, where there is
 /// support for it (`gdb`), so that it names them and follows the call stack through them.
-#[cfg(not(target_family = "wasm"))]
+#[cfg(not(any(target_family = "wasm", target_os = "horizon")))]
 pub fn load_described(b: &[u8]) -> Result<Loaded, String> {
     let (loaded, code) = map(b)?;
     #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
@@ -328,7 +328,7 @@ pub fn load_described(b: &[u8]) -> Result<Loaded, String> {
 }
 
 /// The blob's code in executable memory, for good, and its functions in the dispatcher.
-#[cfg(not(target_family = "wasm"))]
+#[cfg(not(any(target_family = "wasm", target_os = "horizon")))]
 fn map(b: &[u8]) -> Result<(Loaded, &'static [u8]), String> {
     if b.len() < 48 {
         return Err("not native code from recomp".into());
