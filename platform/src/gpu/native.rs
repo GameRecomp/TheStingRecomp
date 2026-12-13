@@ -750,6 +750,11 @@ impl Renderer {
                             slope_scale: 2.0,
                             clamp: 0.0,
                         }
+                    } else if key.1.is_some_and(super::lies_on) {
+                        wgpu::DepthBiasState {
+                            constant: -super::LIES_ON,
+                            ..Default::default()
+                        }
                     } else {
                         wgpu::DepthBiasState::default()
                     },

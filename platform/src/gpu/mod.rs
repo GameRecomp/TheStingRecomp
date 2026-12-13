@@ -233,6 +233,21 @@ pub struct Vertex {
     pub box0: [f32; 4],
 }
 
+/// How far something drawn over what lies at the same depth is pulled forward (`lies_on`), in the
+/// steps of a float a little below 1: half a step of the 16-bit depth of the games' time. (The
+/// browser's renderer has both in web/gl.js.)
+#[cfg(not(target_family = "wasm"))]
+pub(crate) const LIES_ON: i32 = 128;
+
+/// Whether a draw with this depth test and write lies on what is there already: drawn where it is
+/// as near or nearer, without a depth of its own (a glow over a chosen thing, a shadow). A game may
+/// work its place out another way than that of the thing itself (The Sting does); the last digit
+/// then differs, which 16 bits of depth did not show, but ours would, as stripes that flicker.
+#[cfg(not(target_family = "wasm"))]
+pub(crate) fn lies_on((test, write): (u32, bool)) -> bool {
+    test == 4 && !write
+}
+
 /// [`Vertex::box0`] of a triangle sampled freely.
 pub const NO_BOX: [f32; 4] = [1.0, 1.0, 0.0, 0.0];
 

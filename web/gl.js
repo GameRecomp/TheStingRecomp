@@ -561,6 +561,13 @@ export function createGL(memory) {
         gl.enable(gl.DEPTH_TEST);
         gl.depthFunc(depthFn[dfn] ?? gl.LEQUAL);
         gl.depthMask(!!dwrite);
+        // What lies on what is there (gpu::lies_on) is pulled forward by half a 16-bit step.
+        if (dfn === 4 && !dwrite) {
+          gl.enable(gl.POLYGON_OFFSET_FILL);
+          gl.polygonOffset(0, -128);
+        } else {
+          gl.disable(gl.POLYGON_OFFSET_FILL);
+        }
       } else {
         gl.disable(gl.DEPTH_TEST);
         gl.depthMask(false);
@@ -578,6 +585,7 @@ export function createGL(memory) {
       p += 22 * m;
     }
     gl.colorMask(true, true, true, true);
+    gl.disable(gl.POLYGON_OFFSET_FILL);
   }
 
   const imports = {
