@@ -8,6 +8,7 @@
 //! A library, so that Android can load it (`libthesting.so`, tools/build-android, entered at
 //! [`android_main`]); `src/main.rs` is the desktop program around [`main`].
 
+mod languages;
 mod patches;
 #[cfg(all(target_os = "horizon", feature = "window"))]
 mod switch;
@@ -239,12 +240,15 @@ fn run(a: &Args) -> Result<ExitCode, String> {
                 .into(),
         );
     };
-    let dir = &dir;
+    // Of a package of several languages the one to run.
+    let place = languages::find(&dir);
+    let dir = &place.dir;
     let (exe_name, exe_path) = EXE_NAMES
         .iter()
         .find_map(|n| find(dir, n).map(|p| (*n, p)))
         .ok_or_else(|| format!("{}: no {}", dir.display(), EXE_NAMES.join(" or ")))?;
-    let exe_lower = exe_name.to_ascii_lowercase();
+    // What the executable's code is called in a package.
+    let exe_lower = (place.code.clone()).unwrap_or_else(|| exe_name.to_ascii_lowercase());
     let exe = std::fs::read(&exe_path).map_err(|e| format!("{}: {e}", exe_path.display()))?;
     let sha = sha256_hex(&exe);
     let code = match lifted().iter().find(|b| b.sha256 == sha) {
@@ -314,7 +318,12 @@ fn run(a: &Args) -> Result<ExitCode, String> {
     }
 
     rc_runtime::clock::init_from_env();
-    rc_runtime::vfs::init(dir, user_dir());
+    let user = user_dir().map(|d| place.user.iter().fold(d, |d, l| d.join(l)));
+    if let Some(d) = &user {
+        let _ = std::fs::create_dir_all(d);
+    }
+    rc_runtime::vfs::init(dir, user);
+    rc_runtime::vfs::set_shared(place.shared.clone());
     rc_runtime::vfs::set_exe_name(exe_name);
     rc_hle::register_all();
     patches::register(&exe);

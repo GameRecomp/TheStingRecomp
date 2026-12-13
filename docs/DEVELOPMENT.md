@@ -188,6 +188,16 @@ the shell built on that machine (CI builds the ARM64 ones on GitHub's `ubuntu-22
 runners); the converter itself compiles the code for any of them on any machine (Cranelift's targets
 `x86_64-sysv`, `x86_64-windows`, `arm64-linux`, `arm64-windows`, `arm64-apple`).
 
+**Several languages in one package.** `recomp convert` with several media (or `--download thesting --language all`, or
+`de,en`) makes one package of them; all seven are 4.0 GB for Linux, just below what one file of a zip or an AppImage
+may reach, so leave one out if it complains. The releases are different builds with different data, so each language
+is an install of its own (`data/game/lang/<language>/`), and only large files that several have in common are there once
+(`data/game/shared/`, where the file system looks last: `vfs::set_shared`). `recomp-languages.txt` names the languages
+and each one's code. The program takes the player's choice ("Game settings"), else the system's language
+(`RC_SYSTEM_LANGUAGE` for trials), else English (`games/thesting/src/languages.rs`). Saved games are kept for each
+language by itself, in a folder of the user directory. iOS and the Switch hold one language: the code is a part of the
+program there. For development `--game-dir orig/thesting` with its `cd-<language>` folders is such a package.
+
 **Linux: AppStream and the desktop entry.** `games/thesting/linux/` holds both in the seven languages, named by the
 application id `io.github.gamerecomp.thestingrecomp` (Android's package too; the window gives it to the desktop as
 Wayland's app id and X11's `WM_CLASS`, `thesting::APP_ID`). `recomp template --runtime … --icon …` puts them into the

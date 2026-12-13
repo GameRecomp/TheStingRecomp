@@ -354,6 +354,13 @@ pub struct Template<'a> {
 }
 
 /// A target by its name in a template's `targets`.
+impl Template<'_> {
+    /// Whether the game's code is written into the program itself (iOS), which has room for one.
+    pub fn code_in_program(&self) -> bool {
+        self.ios
+    }
+}
+
 pub fn target_named(name: &str) -> Option<Target> {
     Target::from_name(name)
 }

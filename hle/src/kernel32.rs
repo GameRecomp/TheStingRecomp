@@ -1334,8 +1334,7 @@ fn FindFirstFileA(c: &mut Cpu) {
     } else {
         dir.to_string()
     };
-    let mut found: Vec<std::path::PathBuf> = vfs::host_path(&dir)
-        .and_then(|d| host::read_dir_paths(&d))
+    let mut found: Vec<std::path::PathBuf> = vfs::list(&dir)
         .map(|rd| {
             rd.into_iter()
                 .filter(|p| {

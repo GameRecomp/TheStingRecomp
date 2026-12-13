@@ -328,6 +328,9 @@ Binary treatment (German; the others in TARGETS):
       seen in all seven releases, the limit and the display tried in German; the limit does nothing in the browser, which paces its frames itself)
 - [x] The information page (the program's version, build and commit, the system, the game's version, the picture's
       size): an entry of ours on the options menu's main page (`information.rs`; all seven releases)
+- [x] Several languages in one package, started in the system's language (`languages.rs`; all seven in one AppImage,
+      each install compared file by file with `recomp extract`'s); the converter page makes packages of one
+- [x] The language chosen in the game, for the next start ("Game settings"): another language is another executable
 - [ ] Gamepad and touch: the game is mouse-driven (point and click), so a pointer on the stick and buttons for the
       accomplices (1–4)
 - [x] Smooth textures (four times as large, by the shared scaler), a switch on the video page, off at first; with

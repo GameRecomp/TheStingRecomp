@@ -257,24 +257,59 @@ fn templates_beside_program() -> Result<std::path::PathBuf, String> {
         .join("templates"))
 }
 
-/// `recomp convert MEDIA --system SYSTEM [--templates DIR] [--out FILE]` (or `--template T.zip`):
-/// a GOG installer or the Saga's zip into a build for a system, without a compiler, as the
-/// converter page does: the game's code compiled to native code into the shell template of the
-/// game for that system (from DIR, by default the templates folder beside `recomp`), with the
-/// game's files, as a zip or, for Android, an APK.
-pub fn convert_package(
-    media: &Path,
-    system: Option<&str>,
-    templates: Option<&Path>,
-    template: Option<&Path>,
-    out: Option<&Path>,
-) -> Result<ExitCode, String> {
-    use std::io::Write as _;
-    let t0 = std::time::Instant::now();
-    if let Some(s) = system.filter(|s| !SYSTEMS.contains(s)) {
-        return Err(format!("unknown system {s}: one of {}", SYSTEMS.join(", ")));
+/// What a package holds: one release, or several languages.
+enum Game {
+    One(Box<rc_convert::install::Install>),
+    Several(Box<rc_convert::install::Multi>),
+}
+
+impl Game {
+    fn manifest(&self) -> &rc_convert::rc_manifest::Manifest {
+        match self {
+            Game::One(i) => &i.manifest,
+            Game::Several(m) => m.manifest(),
+        }
     }
-    let ms = rc_convert::lift::manifests()?;
+    fn release(&self) -> String {
+        match self {
+            Game::One(i) => i.variant.clone(),
+            Game::Several(m) => m.languages().join(", "),
+        }
+    }
+    fn plan(&self) -> rc_convert::Listing {
+        match self {
+            Game::One(i) => i.plan(),
+            Game::Several(m) => m.plan(),
+        }
+    }
+    fn files(&mut self, sink: &mut dyn rc_convert::rc_media::Sink) -> Result<(), String> {
+        match self {
+            Game::One(i) => i.files(sink),
+            Game::Several(m) => m.files(sink),
+        }
+    }
+    /// The programs to compile, and what their code is called in the package.
+    fn programs(
+        &self,
+        ms: &[rc_convert::rc_manifest::Manifest],
+    ) -> Result<Vec<(String, rc_convert::lift::Program)>, String> {
+        match self {
+            Game::One(i) => Ok(i
+                .programs(ms)?
+                .into_iter()
+                .map(|p| (p.exe.to_ascii_lowercase(), p))
+                .collect()),
+            Game::Several(m) => m.programs(ms),
+        }
+    }
+}
+
+/// A medium opened as an install: identified, with its supplements from beside it and the CD's
+/// folders.
+fn open_medium(
+    ms: &[rc_convert::rc_manifest::Manifest],
+    media: &Path,
+) -> Result<rc_convert::install::Install, String> {
     // A CD image packed for archiving (tar, 7z, split into parts) is taken out once.
     let image = rc_convert::rc_media::unpack_path(media)
         .map_err(|e| format!("{}: {e}", media.display()))?;
@@ -298,7 +333,7 @@ pub fn convert_package(
         let Ok(f) = fs::File::open(&p) else { break };
         slices.push(Box::new(std::io::BufReader::with_capacity(1 << 20, f)));
     }
-    let mut inst = rc_convert::install::Install::open_with(reader, slices, &ms)
+    let mut inst = rc_convert::install::Install::open_with(reader, slices, ms)
         .map_err(|e| format!("{}: {e}", media.display()))?;
     // Supplements from beside the medium (where `recomp download` puts them), then the CD's
     // own folders from the medium read as a disc.
@@ -320,17 +355,49 @@ pub fn convert_package(
     }
     inst.add_cd(open_medium()?)?;
     inst.add_audio(open_medium()?)?;
-    let listing = inst.plan();
+    Ok(inst)
+}
+
+/// `recomp convert MEDIA --system SYSTEM [--templates DIR] [--out FILE]` (or `--template T.zip`):
+/// a GOG installer or the Saga's zip into a build for a system, without a compiler, as the
+/// converter page does: the game's code compiled to native code into the shell template of the
+/// game for that system (from DIR, by default the templates folder beside `recomp`), with the
+/// game's files, as a zip or, for Android, an APK. Several media: their languages in one package.
+pub fn convert_package(
+    media: &[std::path::PathBuf],
+    system: Option<&str>,
+    templates: Option<&Path>,
+    template: Option<&Path>,
+    out: Option<&Path>,
+) -> Result<ExitCode, String> {
+    use std::io::Write as _;
+    let t0 = std::time::Instant::now();
+    if let Some(s) = system.filter(|s| !SYSTEMS.contains(s)) {
+        return Err(format!("unknown system {s}: one of {}", SYSTEMS.join(", ")));
+    }
+    let ms = rc_convert::lift::manifests()?;
+    // One medium: its release. Several: their languages in one package.
+    let mut installs = Vec::new();
+    for m in media {
+        installs.push(open_medium(&ms, m)?);
+    }
+    let mut game = if installs.len() > 1 {
+        eprintln!("comparing the releases' files");
+        Game::Several(Box::new(rc_convert::install::Multi::new(installs)?))
+    } else {
+        Game::One(Box::new(installs.pop().ok_or("convert needs a medium")?))
+    };
+    let listing = game.plan();
     let files = &listing.1;
     let game_bytes: u64 = files.iter().map(|f| f.1).sum();
     eprintln!(
         "{} ({}): {} files, {:.0} MiB",
-        inst.manifest.game.title,
-        inst.variant,
+        game.manifest().game.title,
+        game.release(),
         files.len(),
         game_bytes as f64 / (1u64 << 20) as f64
     );
-    let stem = rc_convert::stem(&inst.manifest.game.id);
+    let stem = rc_convert::stem(&game.manifest().game.id);
     let (tpath, default_out) = match (template, system) {
         (Some(t), _) => (t.to_path_buf(), None),
         (None, Some(s)) => {
@@ -342,7 +409,7 @@ pub fn convert_package(
             if !t.is_file() {
                 return Err(format!(
                     "no template for {} on {s}: {} is missing",
-                    inst.manifest.game.title,
+                    game.manifest().game.title,
                     t.display()
                 ));
             }
@@ -357,18 +424,21 @@ pub fn convert_package(
         (None, Some(o)) => o.with_extension(extension(&tpl)),
         (None, None) => return Err("convert --template needs --out FILE".into()),
     };
-    let progs = inst.programs(&ms)?;
+    if matches!(game, Game::Several(_)) && tpl.code_in_program() {
+        return Err("a package for this system holds one language: the game's code is a part of the program".into());
+    }
+    let progs = game.programs(&ms)?;
     eprintln!(
         "lifted {} programs ({:.1} s)",
         progs.len(),
         t0.elapsed().as_secs_f64()
     );
     let mut blobs = Vec::new();
-    for p in &progs {
+    for (name, p) in &progs {
         for &t in &tpl.targets {
-            blobs.push((t, p.exe.to_ascii_lowercase(), compile(t, p)?));
+            blobs.push((t, name.clone(), compile(t, p)?));
             eprintln!(
-                "compiled {} for {} ({:.1} s)",
+                "compiled {} ({name}) for {} ({:.1} s)",
                 p.exe,
                 t.name(),
                 t0.elapsed().as_secs_f64()
@@ -383,7 +453,7 @@ pub fn convert_package(
         &tpl,
         &blobs,
         Some(&listing),
-        &mut |sink| inst.files(sink),
+        &mut |sink| game.files(sink),
         None,
         &mut |n| {
             done += n;

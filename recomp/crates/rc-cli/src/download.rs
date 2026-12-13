@@ -54,14 +54,30 @@ fn languages(m: &Manifest) -> String {
         .join(", ")
 }
 
-/// Download `game`'s medium for `language` into `dest` (a folder); its path. A file already there
-/// with the right hash is kept.
-pub fn download(games: &Path, game: &str, language: &str, dest: &Path) -> Result<PathBuf, String> {
+/// Download `game`'s medium for `language` into `dest` (a folder); its path. Several languages
+/// (`de,en`, or `all`): each one's. A file already there with the right hash is kept.
+pub fn download(
+    games: &Path,
+    game: &str,
+    language: &str,
+    dest: &Path,
+) -> Result<Vec<PathBuf>, String> {
     let ms = manifests(games)?;
     let m = ms.iter().find(|m| m.game.id == game).ok_or_else(|| {
         let ids: Vec<_> = ms.iter().map(|m| m.game.id.as_str()).collect();
         format!("unknown game {game:?} (known: {})", ids.join(", "))
     })?;
+    let all: Vec<&str> = m.variants.iter().map(|v| v.language.as_str()).collect();
+    let wanted = match language {
+        "all" => all,
+        l => l.split(',').collect(),
+    };
+    let each = wanted.into_iter().map(|l| download_one(m, l, dest));
+    each.collect()
+}
+
+fn download_one(m: &Manifest, language: &str, dest: &Path) -> Result<PathBuf, String> {
+    let game = &m.game.id;
     let v = m
         .variants
         .iter()

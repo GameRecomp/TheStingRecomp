@@ -175,8 +175,8 @@ fn length_out(cd: &Cd, sectors: u32) -> u32 {
 }
 
 fn track_pcm(number: u32) -> Option<Arc<mixer::Pcm>> {
-    let dir = vfs::get().cd_dir?;
-    let data = host::read(&dir.join("tracks").join(format!("{number:02}.wav"))).ok()?;
+    let path = format!("{}:\\tracks\\{number:02}.wav", vfs::CD_DRIVE);
+    let data = host::read(&vfs::host_path(&path)?).ok()?;
     mixer::decode_wav(&data).map(Arc::new)
 }
 

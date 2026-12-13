@@ -7,6 +7,8 @@
 //! - Names match case-insensitively, `\` and `/` both separate.
 //! - Files the game writes (settings, saves) go to the user directory, mirroring the
 //!   install's layout; reads look there first.
+//! - Files the install shares with others (a package of several languages) are in a folder of
+//!   their own with the same layout ([`set_shared`]); reads look there last.
 
 use crate::host;
 use std::path::{Path, PathBuf};
@@ -44,6 +46,7 @@ pub struct Vfs {
     pub game_dir: PathBuf,
     pub cd_dir: Option<PathBuf>,
     pub user_dir: Option<PathBuf>,
+    pub shared_dir: Option<PathBuf>,
     pub cd_label: String,
     /// The guest's current directory, a full Windows path.
     pub cwd: String,
@@ -64,9 +67,17 @@ pub fn init(game_dir: &Path, user_dir: Option<PathBuf>) {
         game_dir: game_dir.to_path_buf(),
         cd_dir,
         user_dir,
+        shared_dir: None,
         cd_label,
         cwd: GAME_ROOT.to_string(),
     });
+}
+
+/// Where the files are that the install shares with others, after [`init`].
+pub fn set_shared(dir: Option<PathBuf>) {
+    if let Some(v) = VFS.write().expect("vfs").as_mut() {
+        v.shared_dir = dir;
+    }
 }
 
 pub fn get() -> Vfs {
@@ -168,7 +179,7 @@ fn walk(root: &Path, parts: &[String], allow_new: bool) -> Option<PathBuf> {
     Some(p)
 }
 
-/// The host file a guest path reads from (the user's copy first), if it exists.
+/// The host file a guest path reads from (the user's copy first, a shared one last), if it exists.
 pub fn host_path(path: &str) -> Option<PathBuf> {
     let full = absolute(path);
     let (root, parts, is_game) = split(&full)?;
@@ -179,7 +190,27 @@ pub fn host_path(path: &str) -> Option<PathBuf> {
             }
         }
     }
-    walk(&root, &parts, false)
+    walk(&root, &parts, false).or_else(|| shared(&parts, is_game))
+}
+
+/// A file the install shares with others.
+fn shared(parts: &[String], is_game: bool) -> Option<PathBuf> {
+    let dir = get().shared_dir?;
+    let dir = if is_game { dir } else { dir.join("cd") };
+    walk(&dir, parts, false)
+}
+
+/// The names in a guest folder: the one [`host_path`] finds, and the shared files.
+pub fn list(dir: &str) -> Option<Vec<PathBuf>> {
+    let mut out = host::read_dir_paths(&host_path(dir)?)?;
+    let (_, parts, is_game) = split(&absolute(dir))?;
+    let more = shared(&parts, is_game).and_then(|d| host::read_dir_paths(&d));
+    for p in more.into_iter().flatten() {
+        if !out.iter().any(|o| o.file_name() == p.file_name()) {
+            out.push(p);
+        }
+    }
+    Some(out)
 }
 
 /// The host file a guest path writes to: in the user directory for the install (created as
