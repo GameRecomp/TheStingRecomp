@@ -150,6 +150,9 @@ German `Clou2.exe` V1.0d (the plain 2.x builds alike):
   (0x578bb8, 0x578bbc), through the blit that draws the interface's pictures too (0x49f010), unless a flag hides
   it. Looking around with the mouse keeps its place and puts it back with `SetCursorPos` (0x478710). The two
   monochrome cursors among the resources are not the game's pointer.
+- **The camera**: the right button held turns it, the middle one held looks through the hero's eyes, the wheel moves it
+  nearer and farther. The buttons and the wheel are window messages (`WM_MBUTTONDOWN`, `WM_MOUSEWHEEL`, ...), the
+  turning DirectInput's movements.
 
 ### The 2.x builds (seen in runs of the French V2.0j)
 

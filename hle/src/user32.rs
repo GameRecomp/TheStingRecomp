@@ -60,6 +60,9 @@ pub const WM_LBUTTONUP: u32 = 0x0202;
 pub const WM_LBUTTONDBLCLK: u32 = 0x0203;
 pub const WM_RBUTTONDOWN: u32 = 0x0204;
 pub const WM_RBUTTONUP: u32 = 0x0205;
+pub const WM_MBUTTONDOWN: u32 = 0x0207;
+pub const WM_MBUTTONUP: u32 = 0x0208;
+pub const WM_MOUSEWHEEL: u32 = 0x020a;
 pub const WM_PARENTNOTIFY: u32 = 0x0210;
 
 const WS_CHILD: u32 = 0x4000_0000;
@@ -244,14 +247,31 @@ pub fn post_input(m: Msg) {
             let button = match m.msg {
                 WM_LBUTTONDOWN | WM_LBUTTONUP => Some(0x01),
                 WM_RBUTTONDOWN | WM_RBUTTONUP => Some(0x02),
+                WM_MBUTTONDOWN | WM_MBUTTONUP => Some(0x04),
                 _ => None,
             };
             if let Some(vk) = button {
-                s.keys[vk] = matches!(m.msg, WM_LBUTTONDOWN | WM_RBUTTONDOWN);
+                s.keys[vk] = matches!(m.msg, WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN);
             }
             m.hwnd = if s.capture != 0 { s.capture } else { main };
-            // MK_LBUTTON, MK_RBUTTON, MK_SHIFT, MK_CONTROL in wparam.
-            m.wparam = u32::from(s.keys[1])
+            // The wheel: how far in wparam's high word; to the window with the keys, its point
+            // the screen's.
+            let mut wheel = 0;
+            if m.msg == WM_MOUSEWHEEL {
+                wheel = m.wparam & 0xffff_0000;
+                m.hwnd = [s.focus, s.active, main]
+                    .into_iter()
+                    .find(|&h| h != 0)
+                    .unwrap_or(0);
+                drop(s);
+                let (ox, oy) = origin(main);
+                m.lparam = (((cy + oy) as u32) << 16) | ((cx + ox) as u32 & 0xffff);
+                s = st();
+            }
+            // MK_LBUTTON, MK_RBUTTON, MK_SHIFT, MK_CONTROL, MK_MBUTTON in wparam.
+            m.wparam = wheel
+                | u32::from(s.keys[1])
+                | (u32::from(s.keys[4]) << 4)
                 | (u32::from(s.keys[2]) << 1)
                 | (u32::from(s.keys[0x10]) << 2)
                 | (u32::from(s.keys[0x11]) << 3);

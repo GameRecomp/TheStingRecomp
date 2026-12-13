@@ -122,8 +122,14 @@ fn on_input(i: rc_platform::Input) {
             // Over a WebBrowser control of ours it scrolls the page.
             let (x, y) = user32::cursor();
             let wp = u32::from(dz.clamp(-32768, 32767) as i16 as u16) << 16;
-            if !webbrowser::input(0x020a, wp, x, y) {
+            if !webbrowser::input(user32::WM_MOUSEWHEEL, wp, x, y) {
                 dinput::mouse_motion(0, 0, dz);
+                user32::post_input(user32::Msg {
+                    hwnd: HWND,
+                    msg: user32::WM_MOUSEWHEEL,
+                    wparam: wp,
+                    lparam: 0,
+                });
             }
         }
         Input::MouseButton { button, down } => {
@@ -134,6 +140,8 @@ fn on_input(i: rc_platform::Input) {
                 (0, false) => user32::WM_LBUTTONUP,
                 (1, true) => user32::WM_RBUTTONDOWN,
                 (1, false) => user32::WM_RBUTTONUP,
+                (2, true) => user32::WM_MBUTTONDOWN,
+                (2, false) => user32::WM_MBUTTONUP,
                 _ => return,
             };
             let (x, y) = user32::cursor();
@@ -484,6 +492,25 @@ fn scripted_input(frame: u64) {
                 lparam: (y << 16) | (x & 0xffff),
             });
             continue;
+        }
+        // The mouse as the window tells of it: `press@b` and `release@b` (0 left, 1 right, 2
+        // middle), `wheel@n` (120 a notch, towards the screen positive), `turn@dx,dy` (a raw
+        // movement; the pointer stays).
+        if let Some((kind, args)) = what.split_once('@') {
+            let v: Vec<i32> = args.split(',').map(|a| a.parse().unwrap_or(0)).collect();
+            let event = match (kind, v[..].as_ref()) {
+                ("press" | "release", &[b]) => Some(rc_platform::Input::MouseButton {
+                    button: b as u8,
+                    down: kind == "press",
+                }),
+                ("wheel", &[dz]) => Some(rc_platform::Input::Wheel { dz }),
+                ("turn", &[dx, dy]) => Some(rc_platform::Input::MouseMotion { dx, dy }),
+                _ => None,
+            };
+            if let Some(event) = event {
+                on_input(event);
+                continue;
+            }
         }
         if let Some(pos) = what.strip_prefix("click@") {
             let (x, y) = pos.split_once(',').unwrap_or(("0", "0"));
