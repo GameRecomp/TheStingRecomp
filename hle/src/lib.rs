@@ -352,6 +352,7 @@ pub(crate) fn frame_done(c: &mut Cpu) {
     if rc_runtime::clock::is_virtual() {
         rc_runtime::clock::advance_ms(16);
     }
+    amstream::frame_shown();
     audio_dump::frame();
     let n = rc_platform::frame_number();
     measure_fps();

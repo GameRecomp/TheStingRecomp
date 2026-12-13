@@ -64,6 +64,8 @@ struct Stream {
     start_time: f64,
     /// When the game last asked for a picture.
     asked: Option<host::Stamp>,
+    /// The frames the game has shown since.
+    unasked: u32,
 }
 
 impl Stream {
@@ -158,6 +160,22 @@ pub fn playing() -> bool {
     let s = STREAMS.lock().expect("amstream");
     let asked = |s: &Stream| s.asked.is_some_and(|t| t.elapsed_secs() < 0.5);
     s.1.values().any(|s| s.running && !s.ended && asked(s))
+}
+
+/// The game has shown a frame. One that shows frames without asking for the video's pictures has
+/// left it: The Sting does when Escape ends a video, without stopping the stream or letting go of
+/// it, and its sound would go on to the video's end. (A game that only halts shows no frames.)
+pub fn frame_shown() {
+    let mut g = STREAMS.lock().expect("amstream");
+    for s in g.1.values_mut().filter(|s| s.running && s.sound.is_some()) {
+        s.unasked += 1;
+        if s.unasked >= 10 && s.asked.is_some_and(|t| t.elapsed_secs() > 0.5) {
+            s.start_time = s.time();
+            mixer::stop(VOICE);
+            s.started = Some(host::Stamp::now());
+            s.sound = None;
+        }
+    }
 }
 
 /// The picture size of an MPEG-1 system or video stream (its first sequence header).
@@ -472,7 +490,10 @@ fn smp_Update(c: &mut Cpu) {
     let m = c.mem();
     let (this, sid) = (c.arg(0), id(c));
     let surface = m.ld32(this + 12);
-    with(sid, |s| s.asked = Some(host::Stamp::now()));
+    with(sid, |s| {
+        s.asked = Some(host::Stamp::now());
+        s.unasked = 0;
+    });
     // Wait for the next picture (as DirectShow's synchronous Update), in short sleeps.
     loop {
         let wait = with(sid, |s| {
