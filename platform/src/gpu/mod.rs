@@ -64,18 +64,28 @@ pub fn share(s: Shared) {
     let _ = SHARED.set(s);
 }
 
-/// The window's GPU: waited for (a few seconds at most) when a window is to give one.
+/// The window's GPU: waited for when a window is to give one, up to a minute. A device of the
+/// renderer's own would not do meanwhile: its textures handed to the window's device are other
+/// textures there (the ids of another wgpu instance: on the Switch, where Bevy took over five
+/// seconds to start, a copy from a 1 × 1 texture, and the program ended).
 #[cfg(not(target_family = "wasm"))]
 pub(crate) fn shared() -> Option<&'static Shared> {
     if !EXPECT_SHARED.load(std::sync::atomic::Ordering::Relaxed) {
         return None;
     }
-    for _ in 0..500 {
+    let start = std::time::Instant::now();
+    let mut told = false;
+    while start.elapsed() < std::time::Duration::from_secs(60) {
         if let Some(s) = SHARED.get() {
             return Some(s);
         }
+        if !told && start.elapsed() > std::time::Duration::from_secs(5) {
+            told = true;
+            eprintln!("[gpu] waiting for the window's GPU");
+        }
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
+    eprintln!("[gpu] the window gave no GPU in a minute: one of the renderer's own");
     None
 }
 
