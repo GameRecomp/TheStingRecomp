@@ -28,7 +28,6 @@ pub struct Languages {
 static LANGUAGES: OnceLock<Languages> = OnceLock::new();
 
 /// The languages, if the package has several.
-#[allow(dead_code)]
 pub fn get() -> Option<&'static Languages> {
     LANGUAGES.get().filter(|l| l.list.len() > 1)
 }

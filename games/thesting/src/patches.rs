@@ -15,7 +15,8 @@
 //! into them, the interface and videos stay 4:3 (docs/PLAN.md, decision log). The game cuts its
 //! pointer to the 4:3 screen: on a margin it is drawn there by us.
 //!
-//! The menu's information page is in `information.rs`.
+//! The menu's information page is in `information.rs`, the choice of the language in
+//! `language_slider.rs`.
 //!
 //! With a window (or a page) the pointer is a hardware cursor instead (`pointer`): the game's
 //! picture of it becomes the system's mouse cursor, and the game's blit of it is left out.
@@ -31,6 +32,9 @@ use std::sync::{Mutex, OnceLock};
 
 #[path = "information.rs"]
 mod information;
+#[cfg(not(target_family = "wasm"))]
+#[path = "language_slider.rs"]
+mod language_slider;
 
 /// Our section of the settings (`config.json` in the user directory, `rc_hle::config`; the game's
 /// own settings are its section `registry`): `renderer` ("auto" or "opengl", the window's
@@ -675,6 +679,8 @@ fn frame(c: &mut Cpu) {
         show_switches(m, this);
     }
     read_sliders(m, this);
+    #[cfg(not(target_family = "wasm"))]
+    language_slider::read(m, this);
 }
 
 /// The page's boxes as our switches are.
@@ -866,6 +872,8 @@ fn add_rows(c: &mut Cpu) {
         }
     }
     information::add(c, this, &line);
+    #[cfg(not(target_family = "wasm"))]
+    language_slider::add(c, this, &line, at);
     rc_runtime::vm::heap_free(at);
     MADE.store(0, Ordering::Relaxed);
     *ROWS.lock().expect("rows") = Some(Rows {
@@ -974,7 +982,10 @@ fn name_in_dictionary(m: Mem) -> bool {
 
 /// The menu found out what was clicked in this frame (`this` in esi).
 fn clicked(c: &mut Cpu) {
-    information::clicked(c.mem(), c.r[ESI]);
+    let this = c.r[ESI];
+    information::clicked(c.mem(), this);
+    #[cfg(not(target_family = "wasm"))]
+    language_slider::clicked(c, this);
 }
 
 /// The page opened: its boxes show our switches, not the game's, and our sliders their settings.
