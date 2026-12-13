@@ -18,6 +18,7 @@ export const GAMES = {
     full: 'The Sting! (Der Clou! 2)',
     stem: 'TheSting',
     size: '800 MiB',
+    sizeAll: '2.4 GiB', // all the languages together
     web: 'thesting',
     icon: 'thesting.svg',
     // Which executable runs each language: docs/PLAN.md, "Versions".

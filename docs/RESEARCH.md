@@ -239,4 +239,7 @@ same chunks (8 KiB on average, cut by content) kept once:
 - **The music** (1,980 → 330 MiB) is one recording: the tracks begin up to some thousand bytes earlier or later, and
   a few blocks differ. The German tracks are shorter, and all in the others'.
 - **The worlds** (`.wld`, 597 → 115 MiB): the 2.x releases' are nearly the same, the German one is another.
-- **The videos** (1,780 → 1,760 MiB) are encoded anew for each language, their pictures too; there is nothing to share.
+- **The videos** (1,780 → 1,760 MiB) are different for each language, not only encoded anew: the narrator speaks it
+  (a speech recogniser heard the release's own language in each of the seven `Movie1.mpg`), and the titles are part of the
+  picture ("Wieder im Geschäft", "back to business"; the Russian one even has other lettering on a tin). Where nobody
+  speaks, the sound is the same recording.

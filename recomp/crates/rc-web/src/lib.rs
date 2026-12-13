@@ -9,14 +9,19 @@
 //!   medium in parts comes joined (the page makes one file of them); a packed one (tar, 7z) has
 //!   its CD image taken out into memory.
 //! - `plan_web` and `convert_web`: for playing in the browser, the game's files and the
-//!   WebAssembly module of its code, handed to callbacks that store them.
+//!   WebAssembly module of its code, handed to callbacks that store them. The store is laid out
+//!   as a package of several languages is (`rc_convert::install::Multi`) and holds one at first:
+//!   each conversion adds its language, what it has in common with the others is not stored again.
 //! - `recompile_web`: the code again from a stored game, when the converter makes different code.
+//! - `package_store`: a package of all the languages of a store. Made that way, one after the
+//!   other, they never are in memory together (seven CDs at once need 6 GB).
 
 use std::io::{self, Read, Seek, SeekFrom, Write};
 
 use js_sys::{Function, Reflect, Uint8Array};
-use rc_convert::install::Install;
+use rc_convert::install::{Install, Placed, language_dir};
 use rc_convert::lift::{Program, compile_native, compile_wasm, manifests};
+use rc_convert::pieces::{Cutter, Pieces};
 use rc_convert::rc_media::packed::Image;
 use wasm_bindgen::prelude::*;
 
@@ -326,25 +331,32 @@ fn json_str(s: &str) -> String {
 }
 
 /// The game in the installer of `size` bytes read by `read(offset, length)`, as JSON:
-/// `{"id", "title", "variant", "dirs": [path...], "files": [[path, size]...]}` with paths under
-/// `game/`. The page creates the files with it before `convert_web` fills them.
+/// `{"id", "title", "variant", "language", "code", "dirs": [path...], "files": [[path, size]...]}`
+/// with the paths in a store (`game/lang/<language>/…`) and the name of its code, the same for
+/// releases that run the same program. The page creates the files with it before `convert_web`
+/// fills them; what is stored of them then is less when other languages are there.
 #[wasm_bindgen]
 pub fn plan_web(size: f64, read: Function, extra: JsValue) -> Result<String, JsValue> {
     let inst = open_install(size, &read, &extra)?;
     let (dirs, files) = inst.plan();
-    let dirs: Vec<String> = dirs
-        .iter()
-        .map(|d| json_str(&format!("game/{d}")))
+    let at = format!("game/{}", language_dir(inst.language()));
+    let dirs: Vec<String> = ["game".into(), "game/lang".into()]
+        .into_iter()
+        .chain([at.trim_end_matches('/').to_string()])
+        .chain(dirs.iter().map(|d| format!("{at}{d}")))
+        .map(|d: String| json_str(&d))
         .collect();
     let files: Vec<String> = files
         .iter()
-        .map(|(p, n)| format!("[{},{n}]", json_str(&format!("game/{p}"))))
+        .map(|(p, n)| format!("[{},{n}]", json_str(&format!("{at}{p}"))))
         .collect();
     Ok(format!(
-        "{{\"id\":{},\"title\":{},\"variant\":{},\"dirs\":[{}],\"files\":[{}]}}",
+        "{{\"id\":{},\"title\":{},\"variant\":{},\"language\":{},\"code\":{},\"dirs\":[{}],\"files\":[{}]}}",
         json_str(&inst.manifest.game.id),
         json_str(&inst.manifest.game.title),
         json_str(&inst.variant),
+        json_str(inst.language()),
+        json_str(&inst.code_id()),
         dirs.join(","),
         files.join(",")
     ))
@@ -425,24 +437,47 @@ fn web_module(progs: &[Program], progress: &Function) -> Result<Vec<u8>, JsValue
     Ok(module)
 }
 
-/// Convert the installer for playing in the browser: the game's code as a WebAssembly module for
-/// the web shell, handed to `sink.code(bytes)`, and the game's files to the sink's `dir`,
-/// `begin`, `write` and `end` (see `plan_web`). `progress(stage, done, total)` hears `identify`,
+/// Convert the installer for playing in the browser, as a language of a store: its files go to the
+/// sink's `dir`, `begin`, `write` and `end` (see `plan_web`), and with `code` the game's code as a
+/// WebAssembly module for the web shell to `sink.code(bytes)`. `index` is what the last conversion
+/// into this store gave to `sink.index(bytes)` (none: an empty store). The store's list of the
+/// files made of pieces is written as a file too. `progress(stage, done, total)` hears `identify`,
 /// `lift`, `compile` and `package`. Returns a line describing the result.
 #[wasm_bindgen]
+#[allow(clippy::too_many_arguments)]
 pub fn convert_web(
     size: f64,
     read: Function,
     extra: JsValue,
     progress: Function,
     sink: JsValue,
+    code: bool,
+    index: Option<Vec<u8>>,
 ) -> Result<String, JsValue> {
-    let code = method(&sink, "code")?;
-    let (mut inst, progs) = open(size, read, &extra, &progress)?;
-    let module = web_module(&progs, &progress)?;
-    let arr = Uint8Array::new_with_length(module.len() as u32);
-    arr.copy_from(&module);
-    code.call1(&sink, &arr)?;
+    let mut pieces = match index {
+        Some(data) => Pieces::load(&data).map_err(err)?,
+        None => Pieces::default(),
+    };
+    let (keep_code, keep_index) = (method(&sink, "code")?, method(&sink, "index")?);
+    let bytes = |data: &[u8]| {
+        let arr = Uint8Array::new_with_length(data.len() as u32);
+        arr.copy_from(data);
+        arr
+    };
+    let (mut inst, what) = if code {
+        let (inst, progs) = open(size, read, &extra, &progress)?;
+        let module = web_module(&progs, &progress)?;
+        keep_code.call1(&sink, &bytes(&module))?;
+        let what = format!(
+            ", {} functions as WebAssembly ({:.1} MB)",
+            progs[0].functions.len(),
+            module.len() as f64 / 1e6
+        );
+        (inst, what)
+    } else {
+        tell(&progress, "identify", 0.0, 1.0);
+        (open_install(size, &read, &extra)?, String::new())
+    };
 
     let (_, files) = inst.plan();
     let mut js = JsSink {
@@ -450,21 +485,207 @@ pub fn convert_web(
         begin: method(&sink, "begin")?,
         write: method(&sink, "write")?,
         end: method(&sink, "end")?,
-        sink,
+        sink: sink.clone(),
         progress: progress.clone(),
         written: 0,
         last: 0,
         total: files.iter().map(|f| f.1 as f64).sum(),
     };
-    inst.files(&mut js).map_err(err)?;
+    let dir = language_dir(inst.language());
+    let to = &mut Cutter::new(&mut pieces, &mut js);
+    inst.files(&mut Placed { to, dir }).map_err(err)?;
+    {
+        use rc_convert::rc_media::Sink as _;
+        let table = pieces.table();
+        js.begin(rc_convert::pieces::FILE, table.len() as u64)
+            .and_then(|()| js.write(table.as_bytes()))
+            .and_then(|()| js.end())
+            .map_err(|e| err(e.to_string()))?;
+    }
+    keep_index.call1(&sink, &bytes(&pieces.save()))?;
     tell(&progress, "package", js.total, js.total);
     Ok(format!(
-        "{} ({}): {} files, {} functions as WebAssembly ({:.1} MB)",
+        "{} ({}): {} files{what}",
         inst.manifest.game.title,
         inst.variant,
         files.len(),
-        progs[0].functions.len(),
-        module.len() as f64 / 1e6
+    ))
+}
+
+/// The main program of an install whose files `read(name)` gives.
+fn main_program(read: &mut dyn FnMut(&str) -> Option<Vec<u8>>) -> Result<Program, JsValue> {
+    let ms = manifests().map_err(err)?;
+    let (game, variant, progs) = rc_convert::lift::lift_install(&ms, read).map_err(err)?;
+    let main = ms
+        .iter()
+        .find(|m| m.game.id == game)
+        .and_then(|m| {
+            m.binaries.iter().find(|b| {
+                matches!(b.role, rc_convert::rc_manifest::Role::Main)
+                    && b.variants.contains(&variant)
+            })
+        })
+        .map(|b| b.name.to_ascii_lowercase());
+    let (mut main, others): (Vec<Program>, Vec<Program>) = progs
+        .into_iter()
+        .partition(|p| Some(p.exe.to_ascii_lowercase()) == main);
+    main.extend(others);
+    main.into_iter()
+        .next()
+        .ok_or_else(|| err("no program to compile".into()))
+}
+
+/// The files of a store as its `info.json` lists them, read by `read(path, offset, length)`.
+struct Store {
+    files: Vec<(String, u64)>,
+    read: Function,
+}
+
+impl Store {
+    fn part(&self, path: &str, at: u64, len: u64) -> Result<Vec<u8>, JsValue> {
+        let v = self.read.call3(
+            &JsValue::NULL,
+            &JsValue::from_str(path),
+            &JsValue::from_f64(at as f64),
+            &JsValue::from_f64(len as f64),
+        )?;
+        let data = Uint8Array::new(&v).to_vec();
+        if data.len() as u64 != len {
+            return Err(err(format!("{path}: short read")));
+        }
+        Ok(data)
+    }
+
+    /// The whole file `path` (in any case), if there is one. Not one made of pieces.
+    fn whole(&self, path: &str) -> Option<Vec<u8>> {
+        let path = path.replace('\\', "/");
+        let (p, n) = self
+            .files
+            .iter()
+            .find(|f| f.0.eq_ignore_ascii_case(&path))?;
+        self.part(p, 0, *n).ok()
+    }
+}
+
+/// A package of a store's game, with all its languages, for the shell template `template`, handed
+/// out through `output(chunk)`. `dirs` and `files` (`[[path, size]...]`) are the store's below
+/// `game/`, `read(path, offset, length)` gives their bytes. `progress(stage, done, total)` hears
+/// `lift`, `compile` and `package`. Returns a line describing the result.
+#[wasm_bindgen]
+pub fn package_store(
+    dirs: Vec<String>,
+    files: js_sys::Array,
+    read: Function,
+    template: Vec<u8>,
+    progress: Function,
+    output: Function,
+) -> Result<String, JsValue> {
+    let tpl = rc_convert::template(&template).map_err(err)?;
+    if tpl.code_in_program() {
+        return Err(err("a package for this system holds one language".into()));
+    }
+    let files = files
+        .iter()
+        .map(|f| {
+            let path = Reflect::get_u32(&f, 0)?.as_string();
+            let size = Reflect::get_u32(&f, 1)?.as_f64();
+            let path = path.ok_or_else(|| err("a file without a name".into()))?;
+            Ok((path, size.unwrap_or(0.0) as u64))
+        })
+        .collect::<Result<Vec<_>, JsValue>>()?;
+    let store = Store { files, read };
+    let list = store
+        .whole(rc_convert::install::LANGUAGES_FILE)
+        .ok_or_else(|| err("the store lists no languages".into()))?;
+    let list = String::from_utf8_lossy(&list).into_owned();
+    let languages: Vec<(&str, &str)> = list.lines().filter_map(|l| l.split_once(' ')).collect();
+    // Each code once, by the first language that runs it; one program in memory at a time.
+    let mut codes: Vec<(&str, &str)> = Vec::new();
+    for (language, code) in &languages {
+        if !codes.iter().any(|c| c.0 == *code) {
+            codes.push((code, language));
+        }
+    }
+    let (mut blobs, mut functions) = (Vec::new(), 0);
+    let steps = (codes.len() * tpl.targets.len()) as f64;
+    for (code, language) in &codes {
+        tell(&progress, "lift", blobs.len() as f64, steps);
+        let dir = language_dir(language);
+        let p = main_program(&mut |name| store.whole(&format!("{dir}{name}")))?;
+        functions += p.functions.len();
+        let all = p.functions.len() as f64;
+        for &t in &tpl.targets {
+            let (before, mut done) = (blobs.len() as f64, 0);
+            let blob = compile_native(t, &p, &mut |k| {
+                done += k;
+                if done.is_multiple_of(200) {
+                    let at = (before + done as f64 / all) / steps;
+                    tell(
+                        &progress,
+                        "compile",
+                        (at * all * steps).floor(),
+                        all * steps,
+                    );
+                }
+            })
+            .map_err(err)?;
+            blobs.push((t, code.to_string(), blob));
+        }
+    }
+    tell(&progress, "compile", 1.0, 1.0);
+
+    let game: f64 = store.files.iter().map(|f| f.1 as f64).sum();
+    let listing = (dirs, store.files.clone());
+    let (mut written, mut last) = (0u64, 0u64);
+    let mut w = rc_convert::package(
+        JsWriter {
+            output,
+            buf: Vec::with_capacity(9 << 20),
+        },
+        &tpl,
+        &blobs,
+        Some(&listing),
+        &mut |sink| {
+            let failed = |e: rc_convert::rc_media::Error| e.to_string();
+            for d in &listing.0 {
+                sink.dir(d).map_err(failed)?;
+            }
+            for (path, size) in &store.files {
+                sink.begin(path, *size).map_err(failed)?;
+                let mut at = 0;
+                while at < *size {
+                    let n = BLOCK.min(*size - at);
+                    let data = store.part(path, at, n).map_err(|e| format!("{e:?}"))?;
+                    sink.write(&data).map_err(failed)?;
+                    at += n;
+                }
+                sink.end().map_err(failed)?;
+            }
+            Ok(())
+        },
+        None,
+        &mut |k| {
+            written += k;
+            if written - last >= 4 << 20 {
+                last = written;
+                tell(&progress, "package", written as f64, game);
+            }
+        },
+    )
+    .map_err(err)?;
+    w.flush().map_err(|e| err(e.to_string()))?;
+    tell(&progress, "package", game, game);
+    let names: Vec<&str> = languages.iter().map(|l| l.0).collect();
+    let targets: Vec<&str> = tpl.targets.iter().map(|t| t.name()).collect();
+    Ok(format!(
+        "{} ({}): {} files, {functions} functions for {}",
+        manifests()
+            .map_err(err)?
+            .first()
+            .map_or("", |m| &m.game.title),
+        names.join(", "),
+        listing.1.len(),
+        targets.join(" and ")
     ))
 }
 
@@ -476,11 +697,10 @@ pub fn code_version() -> String {
 }
 
 /// Compile the game's code for the browser again from its stored files: `file(name)` returns a
-/// file of the game directory (any case) as a Uint8Array, or null. `progress(stage, done,
+/// file of its language's folder (any case) as a Uint8Array, or null. `progress(stage, done,
 /// total)` hears `lift` and `compile`. Returns the WebAssembly module.
 #[wasm_bindgen]
 pub fn recompile_web(file: Function, progress: Function) -> Result<Vec<u8>, JsValue> {
-    let ms = manifests().map_err(err)?;
     let mut read = |name: &str| -> Option<Vec<u8>> {
         let v = file.call1(&JsValue::NULL, &JsValue::from_str(name)).ok()?;
         if v.is_null() || v.is_undefined() {
@@ -489,20 +709,9 @@ pub fn recompile_web(file: Function, progress: Function) -> Result<Vec<u8>, JsVa
         Some(Uint8Array::new(&v).to_vec())
     };
     tell(&progress, "lift", 0.0, 1.0);
-    let (game, variant, mut progs) = rc_convert::lift::lift_install(&ms, &mut read).map_err(err)?;
-    let main = ms
-        .iter()
-        .find(|m| m.game.id == game)
-        .and_then(|m| {
-            m.binaries.iter().find(|b| {
-                matches!(b.role, rc_convert::rc_manifest::Role::Main)
-                    && b.variants.contains(&variant)
-            })
-        })
-        .map(|b| b.name.to_ascii_lowercase());
-    progs.sort_by_key(|p| Some(p.exe.to_ascii_lowercase()) != main);
+    let program = main_program(&mut read)?;
     tell(&progress, "lift", 1.0, 1.0);
-    web_module(&progs, &progress)
+    web_module(&[program], &progress)
 }
 
 /// The version of the converter, for the page to show.

@@ -194,7 +194,7 @@ data, so each language is an install of its own (`data/game/lang/<language>/`), 
 stored once: they are cut into chunks by their contents, a file keeps at its place only the bytes no earlier file has,
 and `recomp-pieces.txt` says what it is made of (`rc_convert::pieces`; read by `rc_runtime::pieces` below
 `host::File`, so nothing else knows). `recomp-languages.txt` names the languages and each one's code. Making it this way
-needs 6 GB of memory (the packed CDs are unpacked there). The program takes the player's choice ("Game settings"), else the system's language
+needs 6 GB of memory (the packed CDs are unpacked there); the converter page takes one language after the other. The program takes the player's choice ("Game settings"), else the system's language
 (`RC_SYSTEM_LANGUAGE` for trials), else English (`games/thesting/src/languages.rs`). Saved games are kept for each
 language by itself, in a folder of the user directory. iOS and the Switch hold one language: the code is a part of the
 program there. For development `--game-dir orig/thesting` with its `cd-<language>` folders is such a package.
@@ -280,7 +280,12 @@ tools/build-web out/site templates            # rc-web and thesting-web for wasm
 python3 -m http.server -d out/site 8000       # then http://localhost:8000/
 ```
 
-The page converts in a worker and stores the game in the browser (OPFS); `play.html` plays it. Before it starts,
+The page converts in a worker and stores the game in the browser (OPFS); `play.html` plays it. The store is laid out as
+a package of several languages (`thesting/game/lang/<language>/`, `recomp-pieces.txt`; `code-<id>.wasm` once for
+releases that run the same program; `index-<n>`, the chunks the next language is compared with), so a language
+converted later joins those there. "All languages" does that for each, in a worker of its own. A package of several
+languages is made from such a store too (`thesting-package`, removed afterwards; `rc_web::package_store`). The player
+page offers the languages and begins with the one `languages::find` would take. Before the game starts,
 `play.html` has the worker make the game's code again from the stored files when the site's converter makes
 different code (`code_version`; a new version, new hooks). The game's mouse pointer is the canvas's cursor there
 (`cursor_js`). Settings in the player's address are the runtime's (`?RC_TRACE=fps`, `?RC_RENDERER=soft`).
@@ -303,7 +308,10 @@ With `hashes=1` the test page writes a hash of every frame to `out/hashes` (a li
 
 Node needs version 24 (JSPI behind `--experimental-wasm-jspi`), Firefox 139 or later. `tools/web-test/flow.html`
 (started by `tools/web-test/flow SITE OUT "lang=en&RC_FRAMES=…"`) runs the page's own flow from a built site: the release from `orig/` converted by `worker.js` into the browser's
-storage, then `play.html` started in a frame (serve the site with `tools/web-test/serve.py SITE GAME OUT PORT`).
+storage, then `play.html` started in a frame. With `PAGE=page.html` it uses the converter page itself, buttons and
+all: `RC_ORIG=DIR PAGE=page.html tools/web-test/flow SITE OUT "system=web&langs=all&play=de,en&shot=60"` (DIR: the
+releases' files, named as in `web/games.js`; all of them take 7 GB in the profile, so set `TMPDIR` or `PROFILE` to a
+disk) (serve the site with `tools/web-test/serve.py SITE GAME OUT PORT`).
 
 ## VS Code (CMake)
 

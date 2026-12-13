@@ -1,0 +1,99 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: MIT -->
+<!-- The converter page used as a visitor uses it: the system chosen, the note accepted, the
+     language buttons pressed, the downloads answered from orig/ (serve.py) instead of archive.org.
+     system=web|linux|…, langs=all|de,en (one after the other); a package goes to OUT_DIR as
+     "append_package". For the browser the player page is then opened for each of play=de,en with
+     the settings in this page's address (RC_…), its canvas posted shot= seconds after its start. -->
+<meta charset="utf-8">
+<body>
+<iframe id="f" width="1000" height="900"></iframe>
+<script type="module">
+const post = (path, body) => fetch(path, { method: 'POST', body });
+const log = (t) => post('/log', String(t));
+window.onunhandledrejection = (e) => log(`rejection: ${e.reason && (e.reason.stack || e.reason)}`);
+const params = new URLSearchParams(location.search);
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+const frame = document.getElementById('f');
+async function open(url) {
+  frame.src = url;
+  await new Promise((r) => { frame.onload = r; });
+  const win = frame.contentWindow;
+  win.onerror = (m, s, l) => { log(`page error: ${m} ${s}:${l}`); };
+  win.onunhandledrejection = (e) => log(`page rejection: ${e.reason && (e.reason.stack || e.reason)}`);
+  return [win, (id) => win.document.getElementById(id)];
+}
+const system = params.get('system') || 'web';
+const langs = (params.get('langs') || '').split(',').filter(Boolean);
+if (langs.length) {
+  const [win, $] = await open('/index.html?lang=en');
+  const real = win.fetch.bind(win);
+  win.fetch = (url, how) => {
+    const m = /^https:\/\/archive\.org\/.*\/([^/]+)$/.exec(String(url));
+    if (!m) return real(url, how);
+    const name = decodeURIComponent(m[1]).replace(/^.*\//, '');
+    log(`download ${name}`);
+    return real(`/orig/${encodeURIComponent(name)}`, how);
+  };
+  // No dialog: the package comes as a blob.
+  win.showSaveFilePicker = undefined;
+  await wait(1500);
+  const radio = win.document.querySelector(`input[name=system][value=${system}]`);
+  if (radio.disabled) log(`error: ${system} is off`);
+  for (const lang of langs) {
+    if (!$('stored').hidden) $('reconvert').click();
+    radio.click();
+    if (!$('risk').hidden) $('accept-risk').click();
+    const button = win.document.querySelector(lang === 'all' ? '.language.all' : `.language[data-code=${lang}]`);
+    log(`${button.textContent} (${button.title})${button.disabled ? ' is off' : ''}`);
+    const t0 = performance.now();
+    button.click();
+    let bar = '';
+    for (;;) {
+      await wait(500);
+      if (!$('error').hidden) { log(`error: ${$('error').textContent}`); break; }
+      // A package: Convert, once everything is downloaded.
+      if (system !== 'web' && !$('start').disabled && $('result').hidden && $('download-note').textContent.includes('Convert')) {
+        log(`note: ${$('download-note').textContent} | ${$('convert-note').textContent}`);
+        $('download-note').textContent = '';
+        $('start').click();
+      }
+      const now = $('bar-label').textContent.replace(/^\d+ % ?/, '');
+      if (now !== bar) { bar = now; log(`step ${bar} at ${((performance.now() - t0) / 1000).toFixed(0)} s`); }
+      if (!$('result').hidden) break;
+    }
+    log(`result: ${$('result-summary').textContent} in ${((performance.now() - t0) / 1000).toFixed(0)} s; stored: ${$('stored-info').textContent}; cache: ${$('cache-size').textContent}`);
+    const e = await navigator.storage.estimate();
+    log(`storage: ${(e.usage / 2 ** 20).toFixed(0)} of ${(e.quota / 2 ** 20).toFixed(0)} MiB`);
+    if (system !== 'web' && $('download').href) {
+      const blob = await (await real($('download').href)).blob();
+      for (let at = 0; at < blob.size; at += 64 << 20) await post('/append_package', blob.slice(at, at + (64 << 20)));
+      log(`package: ${$('download').download}, ${blob.size} bytes`);
+    }
+  }
+}
+const rc = [...params].filter(([k]) => k.startsWith('RC_')).map(([k, v]) => `${k}=${encodeURIComponent(v)}`).join('&');
+for (const lang of (params.get('play') || '').split(',').filter(Boolean)) {
+  const [win, $] = await open(`/play.html?game=thesting&lang=en&${rc}`);
+  win.console.log = (...a) => log(a.join(' '));
+  for (let i = 0; i < 100 && $('start').hidden; i += 1) await wait(100);
+  log(`player: ${$('status').textContent}; language ${$('language').value} of ${[...$('language').options].map((o) => o.text)}`);
+  if (lang !== 'first') $('language').value = lang;
+  $('start').click();
+  while (!$('overlay').hidden && $('error').hidden) await wait(200);
+  if (!$('error').hidden) { log(`error: ${$('error').textContent}`); continue; }
+  await wait(1000 * Number(params.get('shot') || 60));
+  const canvas = $('canvas');
+  const c = document.createElement('canvas');
+  c.width = canvas.width; c.height = canvas.height;
+  c.getContext('2d').drawImage(canvas, 0, 0);
+  const px = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+  const head = new TextEncoder().encode(`P6\n${c.width} ${c.height}\n255\n`);
+  const out = new Uint8Array(head.length + c.width * c.height * 3);
+  out.set(head);
+  for (let i = 0; i < c.width * c.height; i += 1) out.set(px.subarray(4 * i, 4 * i + 3), head.length + 3 * i);
+  await post(`/shot-${lang}.ppm`, out);
+  log(`shot of ${lang}: ${c.width}x${c.height}`);
+}
+log('exit');
+</script>

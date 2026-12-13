@@ -11,7 +11,8 @@ Russian) start, reach their menus and the first rooms; how far each has been tri
 ### How to get it
 
 - **In the browser**: the [converter page](https://gamerecomp.github.io/TheStingRecomp/). Choose a system and a
-  language; the page downloads the release and converts it. It keeps the downloaded CD images for the next time, until
+  language, or all languages at once; the page downloads the releases and converts them. Languages can be added to a
+  game stored in the browser later. It keeps the downloaded CD images for the next time, until
   you remove them.
 - **With the converter program**: `recomp convert --download thesting --language de --system linux` (`windows`,
   `linux-arm64`, `windows-arm64`, `macos`, `android`, `ios`, `switch`). `--language all`, or `de,en`, makes one package
@@ -33,7 +34,8 @@ On the game's own options pages, in its seven languages:
   frame rate shown, also with where a frame's time goes.
 - **Game settings**: the language, in a package of several; it begins with the next start. The first start takes the
   system's language. Each language keeps its own saved games.
-- **Information**: the program's version, build and commit, the system, the game's version, the picture's size.
+- **Information**: the program's version, build and commit, the system, the game's version (no longer in the corner of
+  the menu), the picture's size.
 
 Also: a hardware cursor that is as large as it should be, the window kept as it was left (size, maximized, full
 screen), and a click ends a video.
@@ -43,8 +45,8 @@ screen), and a click ends a video.
 - Not played through; saving and loading have been tried in German only.
 - Systems other than Linux are built, but no start on a real one is recorded.
   The Switch package was not tried on a console.
-- In the browser the frame rate limit, antialiasing and anisotropic filtering do nothing, and packages hold one
-  language.
+- In the browser the frame rate limit, antialiasing and anisotropic filtering do nothing.
+- Packages for iOS and the Switch hold one language.
 - Gamepads do little yet: Start (+ on the Switch) opens the menu, circle (A) is Escape.
 
 Bugs of the original game: [ORIGINAL-BUGS.md](ORIGINAL-BUGS.md).
@@ -52,6 +54,9 @@ Bugs of the original game: [ORIGINAL-BUGS.md](ORIGINAL-BUGS.md).
 ### Fixes
 
 - A bug of the original: where drawing the loading screen took long, loading never ended.
+- The German release ended in the city ("not a lifted function", issue #1): two of its functions were not translated.
+- A video's sound went on after Escape had ended the video (issue #1).
+- All releases but the German one began with 640x480 at their first start, whatever the window.
 - Packages made by the converter had no music; the English one had no game code; the Polish one could not be made;
   the Polish and the Russian one asked for the CD and ended.
 

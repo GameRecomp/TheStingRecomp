@@ -176,6 +176,8 @@ body.player { background: #000; color: #e8ecee; color-scheme: dark; overflow: hi
   border: 1px solid rgba(0, 0, 0, 0.25);
   border-radius: 2px;
 }
+.language.all { font-weight: 600; }
+.language.there::after { content: "\2713"; font-weight: 700; }
 details.own {
   margin-top: 1rem;
 }

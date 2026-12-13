@@ -121,6 +121,15 @@ export async function cacheSize() {
   return total;
 }
 
+/* Forget the download of `item` (the browser's storage is short). */
+export async function forget(item) {
+  const dir = await mediaCache();
+  if (!dir) return;
+  for (const name of [`${item.sha256}.ok`, item.sha256]) {
+    try { await dir.removeEntry(name); } catch (_) { /* not there */ }
+  }
+}
+
 /* Empty the cache. */
 export async function clearCache() {
   const root = await navigator.storage.getDirectory();

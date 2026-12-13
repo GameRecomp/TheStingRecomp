@@ -90,8 +90,37 @@ async function findGame() {
   const root = await navigator.storage.getDirectory();
   const top = await root.getDirectoryHandle(GAME.id);
   const info = JSON.parse(await (await (await top.getFileHandle('info.json')).getFile()).text());
-  const code = await (await top.getFileHandle('code.wasm')).getFile();
-  return { root, top, info, code };
+  return { root, top, info };
+}
+
+/* The game's code for `language` (none: a store of one language, from before there were several). */
+async function codeOf(g, language) {
+  const l = language && g.info.languages.find((x) => x.code === language);
+  return (await (await g.top.getFileHandle(l ? `code-${l.id}.wasm` : 'code.wasm')).getFile()).arrayBuffer();
+}
+
+/* The settings the game keeps (config.json), and the language in them: the player's choice here
+ * or in the game's own menu (games/thesting/src/languages.rs). */
+async function readSettings(root) {
+  try {
+    const dir = await root.getDirectoryHandle(USER_DIR);
+    return JSON.parse(await (await (await dir.getFileHandle('config.json')).getFile()).text()) || {};
+  } catch (_) { return {}; }
+}
+async function chooseLanguage(root, language) {
+  const settings = await readSettings(root);
+  settings.game = { ...settings.game, language };
+  const dir = await root.getDirectoryHandle(USER_DIR, { create: true });
+  const w = await (await dir.getFileHandle('config.json', { create: true })).createWritable();
+  await w.write(`${JSON.stringify(settings, null, 2)}\n`);
+  await w.close();
+}
+
+/* The language to begin with: the player's, the browser's, English, the first there is. */
+function firstLanguage(info, settings) {
+  const there = info.languages.map((l) => l.code);
+  const wanted = [settings.game?.language, (navigator.language || '').slice(0, 2).toLowerCase(), 'en'];
+  return wanted.find((l) => there.includes(l)) || there[0];
 }
 
 /* Everything the game wrote before: path below /user → bytes. */
@@ -460,7 +489,7 @@ function hookInput(canvas) {
 
 /* The converter (worker.js) makes the game's code again from the stored game if this site's
  * version makes different code; resolves when the stored code is current. */
-function updateCode() {
+function updateCode(language) {
   return new Promise((resolve, reject) => {
     const worker = new Worker(new URL('./worker.js', import.meta.url), { type: 'module' });
     worker.onmessage = (e) => {
@@ -477,15 +506,18 @@ function updateCode() {
       }
     };
     worker.onerror = (e) => { worker.terminate(); reject(new Error(e.message || 'the converter failed')); };
-    worker.postMessage({ mode: 'update', game: GAME.id });
+    worker.postMessage({ mode: 'update', game: GAME.id, language });
   });
 }
 
 async function start() {
   $('start').disabled = true;
   $('status').textContent = t('starting');
+  const language = game.info.languages ? $('language').value : null;
+  $('language').disabled = true;
   try {
-    if (await updateCode()) game = await findGame();
+    if (language) await chooseLanguage(game.root, language);
+    if (await updateCode(language)) game = await findGame();
     $('status').textContent = t('starting');
     const r = await fetch('player/thesting.wasm');
     if (!r.ok) throw new Error(`This site has no player for ${GAME.name} yet (player/thesting.wasm: ${r.status}).`);
@@ -500,7 +532,7 @@ async function start() {
     const ctx = canvas.getContext('2d');
     let image = null;
     const params = new URLSearchParams(location.search);
-    const env = {};
+    const env = language ? { RC_LANGUAGE: language } : {};
     // ?trace=imports,files,fps (as RC_TRACE) logs to the console; RC_… settings in the address
     // are the runtime's as natively (RC_INPUT, RC_FRAMES, RC_RENDERER=soft, for tests).
     if (params.get('trace')) env.RC_TRACE = params.get('trace');
@@ -508,7 +540,7 @@ async function start() {
     startAudio();
     player = await run({
       runtime,
-      code: await game.code.arrayBuffer(),
+      code: await codeOf(game, language),
       fs,
       env,
       present(rgba, w, h) {
@@ -582,9 +614,19 @@ async function main() {
     return;
   }
   $('title').textContent = game.info.title;
+  const { languages } = game.info;
+  const name = (l) => GAME.languages.find((x) => x.code === l.code)?.label || l.code;
   $('status').textContent = t('converted_on', {
-    release: game.info.release, when: new Date(game.info.converted).toLocaleDateString(),
+    release: languages ? languages.map(name).join(', ') : game.info.release,
+    when: new Date(game.info.converted).toLocaleDateString(),
   });
+  if (languages && languages.length > 1) {
+    $('language').replaceChildren(...languages.map((l) => new Option(name(l), l.code)));
+    $('language-choice').hidden = false;
+  } else if (languages) {
+    $('language').replaceChildren(new Option(name(languages[0]), languages[0].code));
+  }
+  if (languages) $('language').value = firstLanguage(game.info, await readSettings(game.root));
   $('start').hidden = false;
   navigator.storage?.persist?.().catch(() => {});
 }
