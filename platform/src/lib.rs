@@ -15,10 +15,17 @@ use std::sync::{Mutex, OnceLock};
 
 #[cfg(all(feature = "bevy", target_os = "android"))]
 pub mod android;
-#[cfg(feature = "bevy")]
+#[cfg(all(feature = "bevy", not(target_os = "horizon")))]
 pub mod bevy_app;
+#[cfg(feature = "bevy")]
+mod bevy_screen;
+/// The Nintendo Switch: its own Bevy host in the place of the one on winit.
+#[cfg(all(feature = "bevy", target_os = "horizon"))]
+pub use horizon::bevy_app;
 #[cfg(feature = "gpu")]
 pub mod gpu;
+#[cfg(all(feature = "bevy", target_os = "horizon"))]
+pub mod horizon;
 #[cfg(all(feature = "bevy", target_os = "ios"))]
 pub mod ios;
 pub mod overlay;

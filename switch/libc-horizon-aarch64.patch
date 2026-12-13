@@ -1,0 +1,71 @@
+SPDX-License-Identifier: MIT
+
+The libc crate (the version std pins) for the Switch. Its newlib definitions know the 3DS (32-bit
+Horizon) only: for aarch64 Horizon they stop with "unsupported target", and their sizes would be
+wrong. These are devkitA64 newlib's, checked against its headers with sizeof and offsetof:
+dev_t and ino_t are shorts; off_t, blksize_t and blkcnt_t longs (struct stat is 104 bytes);
+pthread_condattr_t has 8 bytes; O_CLOEXEC is 0x40000. tools/build-switch applies this to std's
+copy of libc (docs/PLAN.md, decision log).
+
+--- a/src/unix/newlib/mod.rs
++++ b/src/unix/newlib/mod.rs
+@@ -1,7 +1,14 @@
+ use crate::prelude::*;
+ 
+-pub type blkcnt_t = i32;
+-pub type blksize_t = i32;
++cfg_if! {
++    if #[cfg(all(target_os = "horizon", target_arch = "aarch64"))] {
++        pub type blkcnt_t = c_long;
++        pub type blksize_t = c_long;
++    } else {
++        pub type blkcnt_t = i32;
++        pub type blksize_t = i32;
++    }
++}
+ 
+ cfg_if! {
+     if #[cfg(target_os = "rtems")] {
+@@ -12,7 +19,11 @@
+ }
+ 
+ cfg_if! {
+-    if #[cfg(any(target_os = "espidf", target_os = "vita"))] {
++    if #[cfg(any(
++        target_os = "espidf",
++        target_os = "vita",
++        all(target_os = "horizon", target_arch = "aarch64")
++    ))] {
+         pub type dev_t = c_short;
+         pub type ino_t = c_ushort;
+         pub type off_t = c_long;
+@@ -423,6 +434,16 @@
+         pub const __SIZEOF_PTHREAD_RWLOCK_T: usize = 32;
+         pub const __SIZEOF_PTHREAD_RWLOCKATTR_T: usize = 8;
+         pub const __SIZEOF_PTHREAD_BARRIER_T: usize = 32;
++    } else if #[cfg(all(target_os = "horizon", target_arch = "aarch64"))] {
++        const __PTHREAD_INITIALIZER_BYTE: u8 = 0;
++        pub const __SIZEOF_PTHREAD_ATTR_T: usize = 56;
++        pub const __SIZEOF_PTHREAD_MUTEX_T: usize = 40;
++        pub const __SIZEOF_PTHREAD_MUTEXATTR_T: usize = 4;
++        pub const __SIZEOF_PTHREAD_COND_T: usize = 48;
++        pub const __SIZEOF_PTHREAD_CONDATTR_T: usize = 8;
++        pub const __SIZEOF_PTHREAD_RWLOCK_T: usize = 56;
++        pub const __SIZEOF_PTHREAD_RWLOCKATTR_T: usize = 8;
++        pub const __SIZEOF_PTHREAD_BARRIER_T: usize = 32;
+     } else {
+         const __PTHREAD_INITIALIZER_BYTE: u8 = 0;
+         pub const __SIZEOF_PTHREAD_ATTR_T: usize = 56;
+@@ -578,7 +599,11 @@
+ 
+ pub const O_ACCMODE: c_int = 3;
+ cfg_if! {
+-    if #[cfg(any(target_os = "espidf", target_os = "rtems"))] {
++    if #[cfg(any(
++        target_os = "espidf",
++        target_os = "rtems",
++        all(target_os = "horizon", target_arch = "aarch64")
++    ))] {
+         pub const O_CLOEXEC: c_int = 0x40000;
+     } else {
+         pub const O_CLOEXEC: c_int = 0x80000;

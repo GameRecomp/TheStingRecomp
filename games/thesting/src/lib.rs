@@ -9,6 +9,8 @@
 //! [`android_main`]); `src/main.rs` is the desktop program around [`main`].
 
 mod patches;
+#[cfg(all(target_os = "horizon", feature = "window"))]
+mod switch;
 
 use rc_platform::window::State;
 use std::path::{Path, PathBuf};
@@ -152,12 +154,14 @@ fn lifted() -> &'static [&'static rc_runtime::lifted::GeneratedBinary] {
     &[]
 }
 
-/// A converter package's `data/`: beside this program, or on Android unpacked from the app's
-/// assets.
+/// A converter package's `data/`: beside this program, on Android unpacked from the app's
+/// assets, on the Switch the program's RomFS.
 fn data_dir() -> Option<PathBuf> {
     #[cfg(all(target_os = "android", feature = "window"))]
     return rc_platform::android::bundled_data();
-    #[cfg(not(all(target_os = "android", feature = "window")))]
+    #[cfg(all(target_os = "horizon", feature = "window"))]
+    return Some(PathBuf::from(rc_platform::horizon::PACKAGE_DIR));
+    #[cfg(not(all(any(target_os = "android", target_os = "horizon"), feature = "window")))]
     std::env::current_exe()
         .ok()?
         .parent()
@@ -177,8 +181,10 @@ struct CodeSection([u8; 32 << 20]);
 #[link_section = "__TEXT,__rcode,regular,pure_instructions"]
 static CODE_SECTION: CodeSection = CodeSection([0; 32 << 20]);
 
-/// The game's code the converter put into the program (iOS), if any.
+/// The game's code the converter put into the program (iOS, the Switch), if any.
 fn code_in_program(exe: &str) -> Option<&'static [u8]> {
+    #[cfg(target_os = "horizon")]
+    return rc_runtime::native::section_blob(switch::code_section(), exe);
     #[cfg(target_os = "ios")]
     {
         // Read through a volatile pointer: the compiler sees zeros in the static, the program
@@ -190,7 +196,7 @@ fn code_in_program(exe: &str) -> Option<&'static [u8]> {
         };
         rc_runtime::native::section_blob(section, exe)
     }
-    #[cfg(not(target_os = "ios"))]
+    #[cfg(not(any(target_os = "ios", target_os = "horizon")))]
     {
         let _ = exe;
         None
@@ -255,6 +261,15 @@ fn run(a: &Args) -> Result<ExitCode, String> {
             );
             Code::Native
         }
+        // The Switch maps no code at run time: a program without code in it (the shell) has none.
+        #[cfg(target_os = "horizon")]
+        None => {
+            return Err(format!(
+                "{}: no game code in this program: convert the game with `recomp convert --system switch`",
+                exe_path.display()
+            ))
+        }
+        #[cfg(not(target_os = "horizon"))]
         None => {
             // A package: data/code-<target>-<exe>.bin beside the program. A build without the
             // lifted Rust: what `recomp lift --native host` compiled.
@@ -396,6 +411,18 @@ fn run(a: &Args) -> Result<ExitCode, String> {
 /// Where the game's settings and saves go: `$XDG_DATA_HOME/thestingrecomp` or the
 /// platform's equivalent.
 fn user_dir() -> Option<PathBuf> {
+    // The Switch: on the SD card (`rc_platform::horizon::USER_DIR`).
+    #[cfg(all(target_os = "horizon", feature = "window"))]
+    {
+        Some(rc_platform::horizon::user_dir())
+    }
+    #[cfg(not(all(target_os = "horizon", feature = "window")))]
+    user_dir_elsewhere()
+}
+
+/// [`user_dir`] on the other systems.
+#[cfg(not(all(target_os = "horizon", feature = "window")))]
+fn user_dir_elsewhere() -> Option<PathBuf> {
     #[cfg(all(target_os = "android", feature = "window"))]
     let app = rc_platform::android::internal_dir();
     #[cfg(not(all(target_os = "android", feature = "window")))]

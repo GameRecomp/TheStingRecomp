@@ -82,6 +82,8 @@ lifted = [
 gpu = ["rc-hle/gpu"]
 # The Bevy window (without it the program runs headless, as with --headless).
 window = ["rc-platform/bevy"]
+# The Switch program's icon (tools/build-switch puts it into the .nro).
+nro-info = ["dep:jpeg-encoder"]
 
 # The shell. tools/build-android builds it as a cdylib (`cargo rustc --crate-type cdylib`).
 [lib]
@@ -167,6 +169,8 @@ thesting-shard-63 = { path = "lifted/shard63", optional = true }
 rc-manifest.workspace = true
 # The Windows program's icon, drawn from the SVG (build_res.rs).
 resvg = { version = "0.50", default-features = false }
+# Only for nro-info: the Switch program's icon as JPEG.
+jpeg-encoder = { version = "0.6", optional = true }
 
 # The generated dispatch tables declare the shards' functions in unsafe extern blocks.
 [lints.rust]

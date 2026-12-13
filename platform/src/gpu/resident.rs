@@ -42,12 +42,25 @@ fn fetch(t: texture_2d<f32>, x: u32, y: u32) -> vec4<u32> {
     return px(textureLoad(t, vec2<i32>(i32(x), i32(y)), 0));
 }
 
+// `a / b` (b > 0, both below 2^24) without the GPU's integer division: on the Switch's GPU Mesa
+// compiles that to a call of a routine of its own (`JCAL`), which not everything that runs such
+// shaders knows. The float quotient is off by at most one there; corrected, exact.
+fn udiv(a: u32, b: u32) -> u32 {
+    var q = u32(f32(a) / f32(b));
+    if (q * b > a) {
+        q = q - 1u;
+    } else if ((q + 1u) * b <= a) {
+        q = q + 1u;
+    }
+    return q;
+}
+
 // A channel into `n` bits as the HLE packs it (rounded), and back as it reads it (truncated).
 fn quant1(v: u32, n: u32) -> u32 {
     if (n == 0u) { return 255u; }
     let m = (1u << n) - 1u;
     let c = (v * m + 127u) / 255u;
-    return c * 255u / m;
+    return udiv(c * 255u, m);
 }
 
 fn quant(v: vec4<u32>) -> vec4<u32> {
@@ -58,7 +71,7 @@ fn quant(v: vec4<u32>) -> vec4<u32> {
 // centre of a guest pixel.
 fn low(x: u32, size: u32, gsize: u32) -> u32 {
     if ((p.b.w & 1u) == 0u) { return x; }
-    return min(x * gsize / size, gsize - 1u);
+    return min(udiv(x * gsize, size), gsize - 1u);
 }
 
 fn centre(l: u32, size: u32, gsize: u32) -> u32 {

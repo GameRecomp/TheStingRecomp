@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: MIT
+# The Nintendo Switch build only (tools/build-switch runs cargo from this folder): Rust's std is
+# built for the Switch's target (aarch64-nintendo-switch-newlib.json) with -Zbuild-std, which needs
+# a nightly and its source; the nightly is pinned here. The workspace keeps stable (the root's
+# rust-toolchain.toml).
+[toolchain]
+channel = "nightly-2026-12-05"
+profile = "minimal"
+components = ["rust-src"]

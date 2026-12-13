@@ -1,0 +1,132 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: MIT
+# Build the Nintendo Switch shell: a homebrew program (.nro) without lifted code, holding the game
+# program, its icon and NACP, and an empty code section the converter fills with the game's native
+# code (`recomp template --system switch --shell OUT.nro`, then `recomp convert`).
+#
+#   tools/build-switch OUT.nro [CARGO_PROFILE]
+#   tools/build-switch check                     # cargo check for the Switch only
+#
+# Runs inside devkitPro's devkita64 Docker image (devkitA64, libnx, switch-mesa, elf2nro, nacptool;
+# pinned in docs/DEVELOPMENT.md, "Nintendo Switch"), with curl and a network:
+#   - rustup (installed into CARGO_HOME if missing) and the nightly of switch/rust-toolchain.toml;
+#   - Rust's std built for switch/aarch64-nintendo-switch-newlib.json (-Zbuild-std), from a copy
+#     of its source whose libc is patched for aarch64 Horizon (switch/libc-horizon-aarch64.patch;
+#     the same libc for the workspace's crates);
+#   - the game program as a static library (Bevy and wgpu on OpenGL ES, rc_platform::horizon),
+#     linked by devkitA64's gcc with Mesa's EGL and GLES, libnx and newlib; elf2nro makes the .nro.
+# No C of ours, no SDL: libnx, newlib and Mesa are the Switch's system libraries.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+root=$PWD
+out=${1:?output .nro, or check}
+profile=${2:-dist}
+: "${DEVKITPRO:?run inside the devkitpro/devkita64 image (docs/DEVELOPMENT.md, Nintendo Switch)}"
+export PATH=$DEVKITPRO/devkitA64/bin:$DEVKITPRO/tools/bin:$PATH
+export CARGO_HOME=${CARGO_HOME:-$HOME/.cargo}
+export PATH=$CARGO_HOME/bin:$PATH
+work=$root/build/switch
+mkdir -p "$work"
+
+# Rust: the pinned nightly (switch/rust-toolchain.toml, chosen by running cargo from switch/).
+if ! command -v rustup > /dev/null; then
+    curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none \
+        --no-modify-path > /dev/null
+fi
+cd "$root/switch"
+rustup toolchain install "$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)" \
+    --profile minimal --component rust-src > /dev/null
+sysroot=$(rustc --print sysroot)
+
+# std's source with libc patched for aarch64 Horizon. Cargo builds std from the source it is
+# pointed at (__CARGO_TESTS_ONLY_SRC_ROOT); [patch] in std's own workspace takes libc from here.
+std=$work/std
+lock=$sysroot/lib/rustlib/src/rust/library/Cargo.lock
+libc_version=$(awk '/^name = "libc"$/ { getline; gsub(/[^0-9.]/, ""); print; exit }' "$lock")
+libc_sum=$(awk '/^name = "libc"$/ { f = 1 } f && /^checksum/ { gsub(/[^0-9a-f]/, "", $3); print $3; exit }' "$lock")
+stamp="$sysroot $libc_version $(sha256sum "$root/switch/libc-horizon-aarch64.patch" | cut -d' ' -f1)"
+if [ "$(cat "$std/stamp" 2>/dev/null)" != "$stamp" ]; then
+    rm -rf "$std"
+    mkdir -p "$std"
+    cp -r "$sysroot/lib/rustlib/src/rust/library" "$std/library"
+    curl -fsSL -o "$std/libc.crate" "https://static.crates.io/crates/libc/libc-$libc_version.crate"
+    echo "$libc_sum  $std/libc.crate" | sha256sum -c --quiet
+    tar -xzf "$std/libc.crate" -C "$std"
+    mv "$std/libc-$libc_version" "$std/libc"
+    (cd "$std/libc" && patch -s -p1 < "$root/switch/libc-horizon-aarch64.patch")
+    # The library workspace's [patch.crates-io] is its last table: libc joins it.
+    awk '/^\[/ { t = $0 } END { exit t != "[patch.crates-io]" }' "$std/library/Cargo.toml"
+    echo 'libc = { path = "../libc" }' >> "$std/library/Cargo.toml"
+    echo "$stamp" > "$std/stamp"
+fi
+
+# wgpu and wgpu-core (the versions Cargo.lock pins) with their OpenGL ES backend on Horizon too
+# (switch/wgpu-horizon.patch), from crates.io, checked by Cargo.lock's checksums.
+crates=$work/crates
+stamp="$(sha256sum "$root/Cargo.lock" "$root/switch/wgpu-horizon.patch" | cut -d' ' -f1 | tr '\n' ' ')"
+if [ "$(cat "$crates/stamp" 2>/dev/null)" != "$stamp" ]; then
+    rm -rf "$crates"
+    mkdir -p "$crates"
+    for name in wgpu wgpu-core; do
+        version=$(awk -v n="$name" '$0 == "name = \"" n "\"" { getline; gsub(/[^0-9.]/, ""); print; exit }' "$root/Cargo.lock")
+        sum=$(awk -v n="$name" '$0 == "name = \"" n "\"" { f = 1 } f && /^checksum/ { gsub(/[^0-9a-f]/, "", $3); print $3; exit }' "$root/Cargo.lock")
+        curl -fsSL -o "$crates/$name.crate" "https://static.crates.io/crates/$name/$name-$version.crate"
+        echo "$sum  $crates/$name.crate" | sha256sum -c --quiet
+        tar -xzf "$crates/$name.crate" -C "$crates"
+    done
+    (cd "$crates" && patch -s -p1 < "$root/switch/wgpu-horizon.patch")
+    echo "$stamp" > "$crates/stamp"
+fi
+wgpu_dir=$(ls -d "$crates"/wgpu-[0-9]*)
+wgpu_core_dir=$(ls -d "$crates"/wgpu-core-[0-9]*)
+
+# The game program as a static library (the shell without lifted code; the icon from the build
+# script, feature nro-info). The workspace's crates use libc too: the patched copy for them as
+# well, through a lock file of its own, so the repository's Cargo.lock stays as it is.
+target=$root/switch/aarch64-nintendo-switch-newlib.json
+dir=$profile
+[ "$profile" = dev ] && dir=debug
+cp "$root/Cargo.lock" "$work/Cargo.lock"
+# async-io (Bevy's asset timer) is switch/async-io: the real one waits through rustix and polling,
+# which know no Horizon.
+# The getrandom crates (0.3, 0.4) know no Horizon: their random numbers come from libnx through
+# rc_platform::horizon (`__getrandom_v03_custom`).
+export RUSTFLAGS="${RUSTFLAGS:-} --cfg getrandom_backend=\"custom\""
+cargo_switch() {
+    RC_NO_GENERATED=1 __CARGO_TESTS_ONLY_SRC_ROOT=$std/library \
+        cargo --config "patch.crates-io.libc.path=\"$std/libc\"" \
+        --config "resolver.lockfile-path=\"$work/Cargo.lock\"" \
+        --config "patch.crates-io.async-io.path=\"$root/switch/async-io\"" \
+        --config "patch.crates-io.wgpu.path=\"$wgpu_dir\"" \
+        --config "patch.crates-io.wgpu-core.path=\"$wgpu_core_dir\"" "$@" \
+        --manifest-path "$root/Cargo.toml" -p thesting --lib --no-default-features --features window,gpu \
+        --target "$target" -Zjson-target-spec \
+        -Zbuild-std=std,panic_abort --target-dir "$root/target/switch"
+}
+if [ "$out" = check ]; then
+    cargo_switch check --profile "$profile" --features nro-info
+    exit
+fi
+case "$out" in /*) ;; *) out=$root/$out ;; esac
+cargo_switch rustc --profile "$profile" --crate-type staticlib --features nro-info \
+    --message-format=json-render-diagnostics > "$work/cargo.json"
+lib=$root/target/switch/aarch64-nintendo-switch-newlib/$dir/libthesting.a
+icon=$(python3 -c 'import json, sys
+for line in open(sys.argv[1]):
+    m = json.loads(line)
+    if m.get("reason") == "build-script-executed" and "/games/thesting#" in m["package_id"]:
+        print(m["out_dir"] + "/icon.jpg")' "$work/cargo.json")
+[ -f "$icon" ]
+cd "$root"
+
+# Linked with Mesa's EGL and GLES (over nouveau, C++ for its shader compiler), libnx and newlib;
+# then the .nro with the icon and the NACP.
+aarch64-none-elf-gcc -specs="$DEVKITPRO/libnx/switch.specs" \
+    -march=armv8-a+crc+crypto -mtune=cortex-a57 -mtp=soft -fPIE \
+    -o "$work/thesting.elf" -Wl,--start-group "$lib" \
+    -L"$DEVKITPRO/portlibs/switch/lib" -lEGL -lGLESv2 -lglapi -ldrm_nouveau -Wl,--end-group \
+    -lstdc++ -L"$DEVKITPRO/libnx/lib" -lnx -lm
+nacptool --create "The Sting!" "GameRecomp" "$(cat VERSION)" "$work/thesting.nacp" > /dev/null
+mkdir -p "$(dirname "$out")"
+elf2nro "$work/thesting.elf" "$out" --icon="$icon" --nacp="$work/thesting.nacp" > /dev/null
+echo "build-switch: $out ($(du -h "$out" | cut -f1))"

@@ -18,12 +18,12 @@ bevy = ["dep:bevy", "dep:blake3", "dep:wgpu", "dep:pollster", "dep:libloading", 
 
 [dependencies]
 bytemuck = { version = "1", optional = true, features = ["derive"] }
+# Bevy's renderer and window, on every system (the Switch too: `horizon`).
 bevy = { version = "0.20.1", optional = true, default-features = false, features = [
   "std",
   "async_executor",
   "multi_threaded",
   "bevy_asset",
-  "bevy_winit",
   "bevy_window",
   "bevy_render",
   "bevy_core_pipeline",
@@ -32,15 +32,7 @@ bevy = { version = "0.20.1", optional = true, default-features = false, features
   "bevy_image",
   "bevy_sprite",
   "bevy_sprite_render",
-  "bevy_audio",
-  "custom_cursor",
-  "keyboard",
-  "mouse",
-  "gamepad",
-  "bevy_gilrs",
   "touch",
-  "x11",
-  "wayland",
 ] }
 
 # Bevy's asset hashing: the portable Rust implementation, not the C and assembly one that
@@ -69,6 +61,21 @@ libloading = { version = "0.8", optional = true }
 [target.'cfg(windows)'.dependencies]
 winit = { version = "0.30", optional = true, default-features = false }
 
+# Bevy's window through winit, its audio (cpal) and gamepads (gilrs): everywhere but the Switch,
+# which none of them knows (`horizon` has its own window, input and audio on libnx).
+[target.'cfg(not(target_os = "horizon"))'.dependencies]
+bevy = { version = "0.20.1", optional = true, default-features = false, features = [
+  "bevy_winit",
+  "bevy_audio",
+  "custom_cursor",
+  "keyboard",
+  "mouse",
+  "gamepad",
+  "bevy_gilrs",
+  "x11",
+  "wayland",
+] }
+
 # Bevy's log (tracing to the console), but on iOS, where it goes to the system log through
 # tracing-oslog, which builds a C wrapper (Rust only, docs/PLAN.md).
 [target.'cfg(not(target_os = "ios"))'.dependencies]
@@ -88,3 +95,10 @@ bevy = { version = "0.20.1", optional = true, default-features = false, features
 ] }
 # Android's own APIs (the gamepads' vibrators) through JNI, from Rust.
 jni = "0.21"
+
+# The Nintendo Switch (`horizon`): libnx's window handed to Bevy and wgpu, and wgpu-hal's OpenGL ES
+# backend (wgpu-core enables it only on the systems it names; switch/wgpu-horizon.patch adds the
+# Switch to wgpu's and wgpu-core's list, built by tools/build-switch).
+[target.'cfg(target_os = "horizon")'.dependencies]
+raw-window-handle = "0.6"
+wgpu-hal = { version = "30.0.2", features = ["gles"] }

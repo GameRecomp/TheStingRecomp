@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: MIT
+# The Switch build's stand-in for the async-io crate (tools/build-switch patches it in; no other
+# build sees it). async-io waits through polling and rustix, which know no Horizon; of it Bevy
+# uses a timer (bevy_asset's wait for a file handle) and `block_on`.
+[package]
+name = "async-io"
+version = "2.6.0"
+edition = "2021"
+license = "MIT"
+publish = false
+
+[lib]
+path = "src/lib.rs"

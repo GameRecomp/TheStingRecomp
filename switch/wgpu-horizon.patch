@@ -1,0 +1,30 @@
+SPDX-License-Identifier: MIT
+
+The wgpu crates (the versions Cargo.lock pins) for the Switch: wgpu-hal builds its OpenGL ES backend
+on any system, but wgpu and wgpu-core enable it only on the systems they name, which Horizon is not
+among. This adds it (Mesa's EGL and GLES, rc_platform::horizon::egl). tools/build-switch applies it
+to copies of the two crates and patches them in for the Switch build only.
+
+diff -ru a/wgpu-30.0.2/build.rs b/wgpu-30.0.2/build.rs
+--- a/wgpu-30.0.2/build.rs
++++ b/wgpu-30.0.2/build.rs
+@@ -29,6 +29,8 @@
+             // The `gles` feature enables the OpenGL/GLES backend only on "native OpenGL" platforms, i.e. Windows, Linux, Android, and Emscripten.
+             // (Note that WebGL is also not included here!)
+             all(any(windows, target_os = "linux", target_os = "android", target_os = "freebsd", Emscripten), feature = "gles"),
++            // The Nintendo Switch: Mesa's OpenGL ES (TechnoMageRecomp's switch/wgpu-horizon.patch).
++            all(target_os = "horizon", feature = "gles"),
+             // On Apple platforms, however, we require the `angle` feature to explicitly opt-in to OpenGL
+             // since its meant to be used with ANGLE.
+             all(target_vendor = "apple", feature = "angle")
+diff -ru a/wgpu-core-30.0.2/build.rs b/wgpu-core-30.0.2/build.rs
+--- a/wgpu-core-30.0.2/build.rs
++++ b/wgpu-core-30.0.2/build.rs
+@@ -12,6 +12,7 @@
+         webgl: { all(target_arch = "wasm32", not(target_os = "emscripten"), feature = "webgl") },
+         gles: { any(
+             all(windows_linux_android, feature = "gles"), // Regular GLES
++            all(target_os = "horizon", feature = "gles"), // The Nintendo Switch: Mesa's GLES
+             all(webgl), // WebGL
+             all(target_os = "emscripten", feature = "gles"), // Emscripten GLES
+             all(target_vendor = "apple", feature = "angle") // ANGLE on Apple

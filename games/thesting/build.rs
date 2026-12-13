@@ -15,6 +15,15 @@ fn main() {
     if std::env::var("CARGO_CFG_TARGET_OS").is_ok_and(|os| os == "android") {
         println!("cargo:rustc-link-arg=-Wl,-Bsymbolic-functions");
     }
+    // The Switch (feature nro-info): the icon tools/build-switch puts into the .nro.
+    #[cfg(feature = "nro-info")]
+    if std::env::var("CARGO_CFG_TARGET_OS").is_ok_and(|os| os == "horizon") {
+        let svg = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tools/icons/thesting.svg");
+        println!("cargo:rerun-if-changed={}", svg.display());
+        let out = PathBuf::from(std::env::var("OUT_DIR").expect("OUT_DIR")).join("icon.jpg");
+        let svg = std::fs::read(&svg).expect("tools/icons/thesting.svg");
+        std::fs::write(out, nro_icon(&svg)).expect("icon.jpg");
+    }
     // Windows: the program's icon and file information.
     if std::env::var("CARGO_CFG_TARGET_OS").is_ok_and(|os| os == "windows") {
         let svg = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tools/icons/thesting.svg");
@@ -87,4 +96,36 @@ fn check_lift(root: &std::path::Path) {
         );
         std::process::exit(1);
     }
+}
+
+/// The Switch program's icon (feature `nro-info`): the SVG at 256 × 256 on white as a JPEG, as
+/// the homebrew menu shows it; `tools/build-switch` takes it from the build script's output
+/// folder for elf2nro.
+#[cfg(feature = "nro-info")]
+fn nro_icon(svg: &[u8]) -> Vec<u8> {
+    use resvg::{tiny_skia, usvg};
+    const SIZE: u32 = 256;
+    let tree = usvg::Tree::from_data(svg, &usvg::Options::default()).expect("the icon");
+    let size = tree.size();
+    let mut pixmap = tiny_skia::Pixmap::new(SIZE, SIZE).expect("pixmap");
+    let scale = SIZE as f32 / size.width().max(size.height());
+    resvg::render(
+        &tree,
+        tiny_skia::Transform::from_scale(scale, scale),
+        &mut pixmap.as_mut(),
+    );
+    // Premultiplied RGBA on white.
+    let rgb: Vec<u8> = pixmap
+        .data()
+        .chunks_exact(4)
+        .flat_map(|p| {
+            let a = u32::from(p[3]);
+            [0, 1, 2].map(|i| (u32::from(p[i]) + (255 - a)).min(255) as u8)
+        })
+        .collect();
+    let mut out = Vec::new();
+    jpeg_encoder::Encoder::new(&mut out, 92)
+        .encode(&rgb, SIZE as u16, SIZE as u16, jpeg_encoder::ColorType::Rgb)
+        .expect("the icon as JPEG");
+    out
 }

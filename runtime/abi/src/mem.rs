@@ -4,7 +4,10 @@
 //! On 64-bit hosts the full 4 GiB (plus a guard for an 8-byte access at the top) are reserved,
 //! so every guest address is valid host memory and the accessors need no bounds check; the
 //! host commits pages only when they are touched. On 32-bit hosts (the browser) the region is
-//! smaller and every access is checked.
+//! smaller and every access is checked. The Switch commits a program's memory as it is
+//! allocated (no pages on first touch): there the region is [`GUEST_TOP`] bytes, checked as on
+//! 32-bit hosts (the converter's native code, which does not check, stays inside it as the game
+//! does).
 
 use std::sync::OnceLock;
 
@@ -12,11 +15,18 @@ use std::sync::OnceLock;
 const GUARD: u64 = 16;
 const FULL: u64 = (1 << 32) + GUARD;
 
+/// Whether the whole 32-bit address space is reserved (see the module's text).
+const WHOLE: bool = cfg!(target_pointer_width = "64") && !cfg!(target_os = "horizon");
+
 /// The top of the guest memory the runtime hands out (heaps, stacks, the threads' and the
 /// process's information blocks), as on Windows (2 GiB) where the whole address space is
 /// reserved; in a browser below 768 MiB, so that guest memory fits the 4 GiB of WebAssembly
-/// memory beside the runtime.
-pub const GUEST_TOP: u32 = if cfg!(target_pointer_width = "64") {
+/// memory beside the runtime; on the Switch the browser's 768 MiB too, allocated at the start (the
+/// game's heap grows past 256 MiB over many levels, `binkw32.dll` lies at 256 MiB; the program
+/// must run with the whole memory, started over a game, not from the album).
+pub const GUEST_TOP: u32 = if cfg!(target_os = "horizon") {
+    0x3000_0000
+} else if cfg!(target_pointer_width = "64") {
     0x8000_0000
 } else {
     0x3000_0000
@@ -42,17 +52,15 @@ impl GuestMemory {
     }
 
     fn reserve(len: u64) -> GuestMemory {
-        let len = if cfg!(target_pointer_width = "64") {
-            FULL
-        } else {
-            len
-        };
+        let len = if WHOLE { FULL } else { len };
         // Alignment 16, not a page: then the allocator serves a zeroed block this large with
         // fresh anonymous pages (calloc → mmap) that the host commits on first touch, instead of
         // clearing 4 GiB. (Windows commits the whole block up front: a reserve/commit scheme
         // there is part of M3r.)
+        // A checked region has the guard behind it too.
+        let size = if WHOLE { len } else { len + GUARD };
         let layout =
-            std::alloc::Layout::from_size_align(len as usize, 16).expect("guest memory layout");
+            std::alloc::Layout::from_size_align(size as usize, 16).expect("guest memory layout");
         // SAFETY: the layout has a non-zero size.
         let base = unsafe { std::alloc::alloc_zeroed(layout) };
         assert!(
