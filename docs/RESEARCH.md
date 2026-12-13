@@ -121,6 +121,10 @@ German `Clou2.exe` V1.0d (the plain 2.x builds alike):
   state is the dword `+0x28`. The menu's frame (a virtual function) sets the video switches from three bytes of
   the game's settings when the page opens and writes them back when it is applied; the bytes come from and go to
   the registry values `Shadowmaps`, `MipMap` and `HighResTextures` (MFC's profile functions) at start and exit.
+  The page's builder makes a line with one function (text, place, alignment, four letter sizes), a box with another
+  (its two corners) and a slider with a third (its corners, the least and the greatest value, how many there are, two
+  flags), all returning the element's index; a line's height is at `+0x5c`, a slider's value a float at `+0x2c`; places are relative to the screen, the middle 0. Any number
+  of elements can be made, the builder's code is the same in all five builds.
   The addresses of each build are in `games/thesting/src/patches.rs`.
 - **Saves**: `Savegame\gameNNN.gam` with a folder `gameNNN_plans\`, and `data\~TempGame.tmp`, in the install's
   folder; the runtime puts them into the user directory.
