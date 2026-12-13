@@ -1112,6 +1112,26 @@ fn is_pointer(
     }
 }
 
+/// How many times larger the pointer is made each way before the backend brings it to its size.
+const POINTER_SMOOTH: u32 = 8;
+
+/// The pointer shown: the game's 17 by 19 pixels with smooth slopes (`rc_hle::upscale`), larger
+/// than any window needs it. What scales it down to its size averages the pixels, which makes the
+/// outline soft too: the scaler leaves a pixel there or not.
+fn smooth_pointer(i: rc_platform::cursor::Image) -> rc_platform::cursor::Image {
+    use rc_hle::upscale::{scale2x, scale4x};
+    let (w, h) = (i.width as usize, i.height as usize);
+    let four = scale4x(i.rgba.as_chunks::<4>().0, w, h);
+    let k = POINTER_SMOOTH;
+    rc_platform::cursor::Image {
+        width: i.width * k,
+        height: i.height * k,
+        hotspot: (i.hotspot.0 * k, i.hotspot.1 * k),
+        rgba: scale2x(&four, 4 * w, 4 * h).into_flattened(),
+        scale: i.scale * k,
+    }
+}
+
 /// The sprite blit's pointer taken as the hardware cursor, if this is it (`a`: the blit's
 /// arguments). While the game draws none (videos, looking around) there is no cursor either.
 fn pointer(m: Mem, a: &[i32; 7]) -> bool {
@@ -1248,6 +1268,7 @@ pub fn register(exe: &[u8]) {
         set: mode_set,
     });
     rc_platform::cursor::made_for(480);
+    rc_platform::cursor::set_finish(smooth_pointer);
     rc_hle::set_pad_keys(&PAD_KEYS);
     let Some(w) = stamp(exe).and_then(|s| BUILDS.iter().find(|w| w.stamp == s)) else {
         return;
@@ -1288,6 +1309,31 @@ mod tests {
             assert_eq!(level(s, Some("75")), 0);
             assert_eq!(level(s, None), 0);
         }
+    }
+
+    #[test]
+    fn the_smoothed_pointer_is_as_large_and_points_where_it_did() {
+        // A slope of white over nothing.
+        let rgba = (0..8 * 8)
+            .flat_map(|i| [if i % 8 <= i / 8 { 255 } else { 0 }; 4])
+            .collect();
+        let s = smooth_pointer(rc_platform::cursor::Image {
+            width: 8,
+            height: 8,
+            hotspot: (0, 3),
+            rgba,
+            scale: 1,
+        });
+        assert_eq!((s.width / s.scale, s.height / s.scale), (8, 8));
+        assert_eq!((s.hotspot.0 / s.scale, s.hotspot.1 / s.scale), (0, 3));
+        assert_eq!(s.rgba.len() as u32, 4 * s.width * s.height);
+        // The steps' corners are cut: a pixel row in the middle of a step ends elsewhere than the
+        // step's first.
+        let end = |y: usize| {
+            let row = &s.rgba[4 * 64 * y..4 * 64 * (y + 1)];
+            row.as_chunks::<4>().0.iter().filter(|p| p[3] != 0).count()
+        };
+        assert_ne!(end(32), end(39));
     }
 
     #[test]

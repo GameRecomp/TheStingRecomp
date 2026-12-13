@@ -40,7 +40,7 @@ On the game's own options pages, in its seven languages:
 **Saved games are JSON** (`Savegame/gameNNN.json`): everything the game keeps, under readable names, the picture as a PNG
 in base64. Saved games of the original (`.gam`) are read as before; saved again, the JSON takes their place.
 
-Also: a hardware cursor that is as large as it should be, the window kept as it was left (size, maximized, full
+Also: a hardware cursor, smoothed and as large as it should be, the window kept as it was left (size, maximized, full
 screen), and a click ends a video.
 
 ### Known issues

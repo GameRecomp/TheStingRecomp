@@ -38,7 +38,9 @@ the template the converter puts its Cranelift code beside; it runs a package's `
 ### The mouse pointer
 
 With a window the game's pointer is a hardware cursor (`patches::pointer`, `rc_platform::cursor`): the game's blit of
-it is left out of the frame, so `RC_SCREENSHOT` shows none but writes it as `<file>.cursor.pam` (RGBA).
+it is left out of the frame, so `RC_SCREENSHOT` shows none but writes it as `<file>.cursor.pam` (RGBA). It is always
+smoothed (`patches::smooth_pointer`): made eight times as large by the textures' scaler, which the file shows, then
+brought to its size by the window or the page.
 `RC_TRACE=cursor` counts its images. Headless runs have the pointer in the frame, as the game draws it.
 
 The right button turns the camera by the mouse's raw movements (DirectInput). A virtual machine's mouse tells
