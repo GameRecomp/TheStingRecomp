@@ -48,7 +48,8 @@ target/debug/thesting --game-dir orig/thesting/cd-de
 
 Compiling the lifted Rust is what takes long. Without the shell's `lifted` feature it is left out, and the program
 loads the code that Cranelift made (`rc-emit-native`, as in the converter's packages), found by the executable's hash.
-A clean `dev` build takes two and a half minutes instead, one after a change in the runtime 16 seconds. In CMake this
+A clean `dev` build takes nine minutes instead (the crates that are not ours are optimised in dev builds too, or the
+game runs at half its speed; they are compiled once), one after a change in the runtime or the HLE 18 seconds. In CMake this
 is `RC_CODE=native`, the `dev` preset. Both kinds keep their objects side by side in `target/`.
 
 gdb knows the functions by their guest addresses (`rc_runtime::gdb`, x86-64 Linux): `break f_0053fe41`, and the call

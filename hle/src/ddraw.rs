@@ -1144,20 +1144,14 @@ fn layer_drawn(m: Mem, lid: u32) -> bool {
     let Some(x) = surface(lid) else {
         return false;
     };
-    let key = layer_key(x.masks);
-    let bytes = x.bytes() as usize;
-    let mut row = vec![0u8; (x.width * x.bytes()) as usize];
-    for y in 0..x.height {
+    // Whole rows against an untouched one: this looks at all of the screen each frame.
+    let key = layer_key(x.masks).to_le_bytes();
+    let untouched = key[..x.bytes() as usize].repeat(x.width as usize);
+    let mut row = vec![0u8; untouched.len()];
+    (0..x.height).any(|y| {
         m.read(x.buf + y * x.pitch, &mut row);
-        for p in row.chunks_exact(bytes) {
-            let mut v = [0u8; 4];
-            v[..bytes].copy_from_slice(p);
-            if u32::from_le_bytes(v) != key {
-                return true;
-            }
-        }
-    }
-    false
+        row != untouched
+    })
 }
 
 fn s_GetDC(c: &mut Cpu) {

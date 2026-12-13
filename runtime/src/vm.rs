@@ -2,7 +2,7 @@
 //! Guest address space management: page regions (`VirtualAlloc`) and heaps (`HeapAlloc`,
 //! `malloc` underneath the CRT). Bookkeeping lives on the host, the blocks in guest memory.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Mutex;
 
 pub const PAGE: u32 = 0x1000;
@@ -16,14 +16,65 @@ struct Space {
     regions: BTreeMap<u32, u32>,
     /// Heap blocks: address → size; free blocks: address → size.
     used: BTreeMap<u32, u32>,
-    free: BTreeMap<u32, u32>,
+    free: Free,
     lo: u32,
+}
+
+/// The free heap blocks by address, and the addresses by the size's power of two: the first
+/// block that is large enough (the lowest address) without looking at each, of which a game that
+/// has loaded its world has thousands.
+struct Free {
+    blocks: BTreeMap<u32, u32>,
+    by_size: [BTreeSet<u32>; 32],
+}
+
+impl Free {
+    const fn new() -> Free {
+        Free {
+            blocks: BTreeMap::new(),
+            by_size: [const { BTreeSet::new() }; 32],
+        }
+    }
+
+    fn insert(&mut self, a: u32, n: u32) {
+        self.remove(a);
+        self.blocks.insert(a, n);
+        self.by_size[n.ilog2() as usize].insert(a);
+    }
+
+    fn remove(&mut self, a: u32) -> Option<u32> {
+        let n = self.blocks.remove(&a)?;
+        self.by_size[n.ilog2() as usize].remove(&a);
+        Some(n)
+    }
+
+    /// The last free block before address `a`.
+    fn before(&self, a: u32) -> Option<(u32, u32)> {
+        self.blocks.range(..a).next_back().map(|(&a, &n)| (a, n))
+    }
+
+    /// The first block of at least `want` bytes.
+    fn first_fit(&self, want: u32) -> Option<(u32, u32)> {
+        let class = want.ilog2() as usize;
+        // Any block of a higher class is large enough: the lowest of each class's first ones.
+        let sure = self.by_size[class + 1..]
+            .iter()
+            .filter_map(|s| s.first().copied())
+            .min();
+        // One of its own class may be, before that.
+        let own = self.by_size[class]
+            .range(..sure.unwrap_or(u32::MAX))
+            .copied()
+            .find(|a| self.blocks[a] >= want);
+        let a = own.or(sure)?;
+        Some((a, self.blocks[&a]))
+    }
 }
 
 static SPACE: Mutex<Space> = Mutex::new(Space {
     regions: BTreeMap::new(),
     used: BTreeMap::new(),
-    free: BTreeMap::new(),
+    free: Free::new(),
     lo: DYN_LO,
 });
 
@@ -93,12 +144,7 @@ const CHUNK: u32 = 0x0010_0000;
 pub fn heap_alloc(m: crate::mem::Mem, size: u32, zero: bool) -> u32 {
     let want = size.max(1).div_ceil(ALIGN) * ALIGN;
     let mut s = SPACE.lock().expect("vm");
-    let fit = s
-        .free
-        .iter()
-        .find(|(_, &n)| n >= want)
-        .map(|(&a, &n)| (a, n));
-    let (a, n) = match fit {
+    let (a, n) = match s.free.first_fit(want) {
         Some(f) => f,
         None => {
             drop(s);
@@ -113,7 +159,7 @@ pub fn heap_alloc(m: crate::mem::Mem, size: u32, zero: bool) -> u32 {
             (b, size)
         }
     };
-    s.free.remove(&a);
+    s.free.remove(a);
     if n > want {
         s.free.insert(a + want, n - want);
     }
@@ -135,15 +181,14 @@ pub fn heap_free(a: u32) -> bool {
     };
     let (mut start, mut len) = (a, n);
     // Merge with the free neighbours.
-    if let Some((&pa, &pn)) = s.free.range(..a).next_back() {
+    if let Some((pa, pn)) = s.free.before(a) {
         if pa + pn == a {
-            s.free.remove(&pa);
+            s.free.remove(pa);
             start = pa;
             len += pn;
         }
     }
-    if let Some(&nn) = s.free.get(&(a + n)) {
-        s.free.remove(&(a + n));
+    if let Some(nn) = s.free.remove(a + n) {
         len += nn;
     }
     s.free.insert(start, len);
@@ -192,5 +237,30 @@ mod tests {
         assert_eq!(c, a);
         let d = heap_realloc(m, b, 5000, false);
         assert!(d != 0 && heap_size(d).unwrap() >= 5000);
+    }
+
+    /// `first_fit` against going through all the blocks by address.
+    #[test]
+    fn first_fit_is_the_first_that_fits() {
+        let mut free = Free::new();
+        let mut x = 1u32;
+        let mut random = || {
+            x ^= x << 13;
+            x ^= x >> 17;
+            x ^= x << 5;
+            x
+        };
+        for _ in 0..20_000 {
+            let a = random() % 500 * 0x10000;
+            if random() % 3 == 0 {
+                free.remove(a);
+            } else {
+                free.insert(a, (1 + random() % (1 << (random() % 12))) * ALIGN);
+            }
+            let want = (1 + random() % (1 << (random() % 13))) * ALIGN;
+            let all = free.blocks.iter().find(|(_, &n)| n >= want);
+            assert_eq!(free.first_fit(want), all.map(|(&a, &n)| (a, n)));
+        }
+        assert_eq!(free.first_fit(1 << 31), None);
     }
 }

@@ -39,6 +39,18 @@ pub(crate) struct Bitmap {
     pub dib: bool,
     /// The BITMAPINFOHEADER of a DIB section, for `GetObject`.
     pub header: [u8; 40],
+    nearest: Nearest,
+}
+
+/// The palette entries found for colours so far (`Bitmap::nearest_index`): a picture drawn into
+/// an 8-bit bitmap has few colours and many pixels. A copy starts anew.
+#[derive(Debug, Default)]
+struct Nearest(std::cell::RefCell<std::collections::HashMap<u32, u8>>);
+
+impl Clone for Nearest {
+    fn clone(&self) -> Self {
+        Nearest::default()
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -198,6 +210,7 @@ fn st() -> MutexGuard<'static, State> {
                 palette: Vec::new(),
                 dib: false,
                 header: [0; 40],
+                nearest: Nearest::default(),
             }),
         );
     }
@@ -286,6 +299,7 @@ pub fn surface_dc(bits: u32, w: u32, h: u32, pitch: u32, bpp: u32, masks: [u32; 
         palette: Vec::new(),
         dib: false,
         header: [0; 40],
+        nearest: Nearest::default(),
     };
     let hb = insert(Obj::Bitmap(b));
     let mut dc = new_dc(0);
@@ -429,6 +443,11 @@ impl Bitmap {
     }
 
     fn nearest_index(&self, rgb: u32) -> u8 {
+        let mut found = self.nearest.0.borrow_mut();
+        *found.entry(rgb).or_insert_with(|| self.find_nearest(rgb))
+    }
+
+    fn find_nearest(&self, rgb: u32) -> u8 {
         let d = |p: u32| {
             let dr = ((p >> 16) & 0xff) as i32 - ((rgb >> 16) & 0xff) as i32;
             let dg = ((p >> 8) & 0xff) as i32 - ((rgb >> 8) & 0xff) as i32;
@@ -1469,6 +1488,7 @@ fn bitmap_from_info(m: Mem, bmi: u32, alloc: bool) -> Option<Bitmap> {
         palette: colors,
         dib: true,
         header,
+        nearest: Nearest::default(),
     })
 }
 
@@ -1499,6 +1519,7 @@ fn new_plain_bitmap(m: Mem, w: i32, h: i32, bpp: u32) -> Bitmap {
         palette: vec![0, 0xffffff],
         dib: false,
         header: [0; 40],
+        nearest: Nearest::default(),
     }
 }
 
@@ -1529,6 +1550,7 @@ fn CreateBitmap(c: &mut Cpu) {
     }
     if bpp == 1 {
         b.palette = vec![0, 0xffffff];
+        b.nearest = Nearest::default();
     }
     let hb = insert(Obj::Bitmap(b));
     ret_stdcall(c, hb, 5);

@@ -375,7 +375,7 @@ fn EnterCriticalSection(c: &mut Cpu) {
                 "EnterCriticalSection({p:#x}): held by thread {owner} for good"
             ));
         }
-        crate::yield_point(c);
+        crate::yield_waiting(c);
     }
     ret_stdcall(c, 0, 1);
 }
@@ -514,7 +514,7 @@ fn WaitForMultipleObjects(c: &mut Cpu) {
         if round > 1_000_000 {
             rc_runtime::dispatch::fatal("WaitForMultipleObjects would never return");
         }
-        crate::yield_point(c);
+        crate::yield_waiting(c);
     }
     unreachable!()
 }
@@ -927,6 +927,7 @@ fn GetShortPathNameA(c: &mut Cpu) {
 }
 
 fn CopyFileA(c: &mut Cpu) {
+    crate::msvcrt_io::flush_all();
     let m = c.mem();
     let (from, to, fail_if_exists) = (
         guest_str(m, arg(c, 0)),
@@ -944,6 +945,7 @@ fn CopyFileA(c: &mut Cpu) {
 }
 
 fn MoveFileA(c: &mut Cpu) {
+    crate::msvcrt_io::flush_all();
     let m = c.mem();
     let (from, to) = (guest_str(m, arg(c, 0)), guest_str(m, arg(c, 1)));
     let ok = match (vfs::host_path(&from), vfs::host_path_for_write(&to)) {

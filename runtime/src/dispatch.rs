@@ -147,6 +147,10 @@ fn resolve(addr: u32) -> Option<Callable> {
     if let Some(h) = r.hooks.iter().find(|h| h.0 == addr) {
         return Some(Callable::Rust(h.1));
     }
+    // No lifted function is at an import's address: not looked for among them all.
+    if addr >= crate::imports::IMPORT_BASE {
+        return r.resolver.and_then(|f| f(addr)).map(Callable::Rust);
+    }
     unhooked(&r, addr).or_else(|| r.resolver.and_then(|f| f(addr)).map(Callable::Rust))
 }
 

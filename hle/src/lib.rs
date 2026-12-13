@@ -290,6 +290,7 @@ mod audio_dump {
 }
 
 pub(crate) fn frame_done(c: &mut Cpu) {
+    msvcrt_io::flush_all();
     if rc_runtime::clock::is_virtual() {
         rc_runtime::clock::advance_ms(16);
     }
@@ -564,5 +565,13 @@ fn scripted_key(what: &str) -> Option<(u8, u32)> {
 /// Where a guest thread may give way to another (`Sleep`, waits, the message loop).
 pub(crate) fn yield_point(c: &mut Cpu) {
     mci::pump(c.mem());
-    profile::time(profile::Section::Yield, rc_runtime::threads::yield_now);
+    profile::time(profile::Section::Yield, || {
+        rc_runtime::threads::yield_now();
+    });
+}
+
+/// The same in a loop that waits for what another guest thread does.
+pub(crate) fn yield_waiting(c: &mut Cpu) {
+    mci::pump(c.mem());
+    profile::time(profile::Section::Yield, rc_runtime::threads::yield_waiting);
 }

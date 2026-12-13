@@ -76,6 +76,18 @@ opt-level = 2
 [profile.dev.package.rc-abi]
 opt-level = 2
 
+# The videos' decoder, and the renderer under the HLE layer.
+[profile.dev.package.rc-mpeg]
+opt-level = 2
+
+[profile.dev.package.rc-platform]
+opt-level = 2
+
+# Everything that is not ours (wgpu, Bevy, ...), compiled once: unoptimised, recording and
+# submitting a frame took a quarter of the loading time.
+[profile.dev.package."*"]
+opt-level = 2
+
 # The lifted shards at least at opt-level 1: a jump between lifted functions is `return f(c)`,
 # which only becomes a jump from opt-level 1 on. At 0 every one is a call, and a guest loop whose
 # blocks are separate functions (the decompressor) overflows the stack (decision log).

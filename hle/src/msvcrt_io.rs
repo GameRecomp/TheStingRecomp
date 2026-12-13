@@ -57,6 +57,12 @@ struct Fd {
     append: bool,
     /// Bytes read ahead from the handle and not yet handed out.
     ahead: Vec<u8>,
+    /// Bytes a stream wrote (`fwrite`, ...) that the handle has not got yet: the C runtime
+    /// buffers its streams, and a game may write a saved game a number at a time. Never both
+    /// this and `ahead`.
+    behind: Vec<u8>,
+    /// Where the handle stands, while nothing else has moved it (`ftell` without asking).
+    at: Option<u64>,
     /// Text mode met Ctrl-Z.
     eof: bool,
 }
@@ -81,9 +87,43 @@ fn ensure_std(io: &mut Io) {
                 text: true,
                 append: false,
                 ahead: Vec::new(),
+                behind: Vec::new(),
+                at: None,
                 eof: false,
             }));
         }
+    }
+}
+
+/// What a stream may hold back before it is written.
+const BEHIND: usize = 0x1_0000;
+
+impl Fd {
+    /// What the stream held back goes to the handle.
+    fn flush(&mut self) -> bool {
+        if self.behind.is_empty() {
+            return true;
+        }
+        let data = std::mem::take(&mut self.behind);
+        self.at = self.at.map(|p| p + data.len() as u64);
+        write_handle(self.handle, &data)
+    }
+
+    /// Where the next byte is read or written.
+    fn tell(&mut self) -> Option<u64> {
+        if self.at.is_none() {
+            self.at = seek_handle(self.handle, SeekFrom::Current(0));
+        }
+        Some(self.at? + self.behind.len() as u64 - self.ahead.len() as u64)
+    }
+}
+
+/// Everything the streams hold back is written: at each frame's end (nothing is lost if the
+/// program ends), and before a file is opened, copied or looked at another way.
+pub fn flush_all() {
+    let mut io = IO.lock().expect("msvcrt io");
+    for d in io.fds.iter_mut().flatten() {
+        d.flush();
     }
 }
 
@@ -229,10 +269,12 @@ fn seek_handle(h: u32, to: SeekFrom) -> Option<u64> {
 /// Read up to `n` bytes from descriptor `fd` (text mode translated). `None` if `fd` is bad.
 fn fd_read(fd: u32, n: usize) -> Option<Vec<u8>> {
     with_fd(fd, |d| {
+        d.flush();
         let mut out = Vec::with_capacity(n);
         while out.len() < n && !d.eof {
             if d.ahead.is_empty() {
                 let got = read_handle(d.handle, (n - out.len()).max(4096)).unwrap_or_default();
+                d.at = d.at.map(|p| p + got.len() as u64);
                 if got.is_empty() {
                     break;
                 }
@@ -254,6 +296,7 @@ fn fd_read(fd: u32, n: usize) -> Option<Vec<u8>> {
                     b'\r' if i + 1 == d.ahead.len() => {
                         // A CR at the end of what was read: look at the next byte first.
                         let next = read_handle(d.handle, 1).unwrap_or_default();
+                        d.at = d.at.map(|p| p + next.len() as u64);
                         if next.first() == Some(&b'\n') {
                             out.push(b'\n');
                             i += 1;
@@ -272,33 +315,46 @@ fn fd_read(fd: u32, n: usize) -> Option<Vec<u8>> {
     })
 }
 
+/// Write to descriptor `fd` at once (`_write`).
 fn fd_write(fd: u32, data: &[u8]) -> Option<bool> {
+    with_fd(fd, |d| put(d, data) && d.flush())
+}
+
+/// Write to a stream's descriptor, buffered but for the devices.
+fn stream_write(fd: u32, data: &[u8]) -> Option<bool> {
     with_fd(fd, |d| {
-        if d.append {
-            seek_handle(d.handle, SeekFrom::End(0));
-        }
-        if !d.ahead.is_empty() {
-            let back = d.ahead.len() as i64;
-            d.ahead.clear();
-            seek_handle(d.handle, SeekFrom::Current(-back));
-        }
-        if d.text {
-            let mut t = Vec::with_capacity(data.len() + data.len() / 16);
-            for &b in data {
-                if b == b'\n' {
-                    t.push(b'\r');
-                }
-                t.push(b);
-            }
-            write_handle(d.handle, &t)
-        } else {
-            write_handle(d.handle, data)
-        }
+        let device = matches!(d.handle, STD_INPUT | STD_OUTPUT | STD_ERROR);
+        put(d, data) && (!(device || d.append || d.behind.len() >= BEHIND) || d.flush())
     })
+}
+
+/// `data` (text mode translated) after what the descriptor holds back; false for a handle that
+/// is none.
+fn put(d: &mut Fd, data: &[u8]) -> bool {
+    if d.append {
+        d.at = seek_handle(d.handle, SeekFrom::End(0));
+    }
+    if !d.ahead.is_empty() {
+        let back = d.ahead.len() as i64;
+        d.ahead.clear();
+        d.at = seek_handle(d.handle, SeekFrom::Current(-back));
+    }
+    if !d.text {
+        d.behind.extend_from_slice(data);
+        return true;
+    }
+    for &b in data {
+        if b == b'\n' {
+            d.behind.push(b'\r');
+        }
+        d.behind.push(b);
+    }
+    true
 }
 
 fn fd_seek(fd: u32, to: SeekFrom) -> Option<u64> {
     with_fd(fd, |d| {
+        d.flush();
         let pending = d.ahead.len() as i64;
         d.ahead.clear();
         d.eof = false;
@@ -306,7 +362,8 @@ fn fd_seek(fd: u32, to: SeekFrom) -> Option<u64> {
             SeekFrom::Current(k) => SeekFrom::Current(k - pending),
             other => other,
         };
-        seek_handle(d.handle, to)
+        d.at = seek_handle(d.handle, to);
+        d.at
     })
     .flatten()
 }
@@ -314,9 +371,10 @@ fn fd_seek(fd: u32, to: SeekFrom) -> Option<u64> {
 fn fd_close(m: Mem, fd: u32) -> bool {
     let mut io = IO.lock().expect("msvcrt io");
     ensure_std(&mut io);
-    let Some(d) = io.fds.get_mut(fd as usize).and_then(Option::take) else {
+    let Some(mut d) = io.fds.get_mut(fd as usize).and_then(Option::take) else {
         return false;
     };
+    d.flush();
     if !matches!(d.handle, STD_INPUT | STD_OUTPUT | STD_ERROR) {
         handles::close(d.handle);
     }
@@ -367,6 +425,8 @@ fn open_fd(m: Mem, name: &str, oflag: u32) -> Result<u32, u32> {
             text,
             append: oflag & O_APPEND != 0,
             ahead: Vec::new(),
+            behind: Vec::new(),
+            at: None,
             eof: false,
         },
     ))
@@ -452,6 +512,8 @@ fn _open_osfhandle(c: &mut Cpu) {
             text: flags & O_TEXT != 0,
             append: flags & O_APPEND != 0,
             ahead: Vec::new(),
+            behind: Vec::new(),
+            at: None,
             eof: false,
         },
     );
@@ -459,7 +521,11 @@ fn _open_osfhandle(c: &mut Cpu) {
 }
 
 fn _get_osfhandle(c: &mut Cpu) {
-    let h = with_fd(arg(c, 0), |d| d.handle).unwrap_or(INVALID);
+    let h = with_fd(arg(c, 0), |d| {
+        d.flush();
+        d.handle
+    })
+    .unwrap_or(INVALID);
     ret_cdecl(c, h);
 }
 
@@ -588,7 +654,7 @@ fn fwrite(c: &mut Cpu) {
     let n = size.saturating_mul(count);
     let mut data = vec![0u8; n as usize];
     m.read(buf, &mut data);
-    let ok = fd_write(stream_fd(m, f), &data) == Some(true);
+    let ok = stream_write(stream_fd(m, f), &data) == Some(true);
     if !ok {
         set_flag(m, f, IOERR);
     }
@@ -610,7 +676,7 @@ fn fgetc(c: &mut Cpu) {
 fn fputc(c: &mut Cpu) {
     let m = c.mem();
     let (ch, f) = (arg(c, 0) as u8, arg(c, 1));
-    let ok = fd_write(stream_fd(m, f), &[ch]) == Some(true);
+    let ok = stream_write(stream_fd(m, f), &[ch]) == Some(true);
     ret_cdecl(c, if ok { u32::from(ch) } else { u32::MAX });
 }
 
@@ -646,7 +712,7 @@ fn fgets(c: &mut Cpu) {
 fn fputs(c: &mut Cpu) {
     let m = c.mem();
     let (s, f) = (bytes(m, arg(c, 0)), arg(c, 1));
-    let ok = fd_write(stream_fd(m, f), &s) == Some(true);
+    let ok = stream_write(stream_fd(m, f), &s) == Some(true);
     ret_cdecl(c, if ok { 0 } else { u32::MAX });
 }
 
@@ -663,11 +729,13 @@ fn fseek(c: &mut Cpu) {
 fn ftell(c: &mut Cpu) {
     let m = c.mem();
     let f = arg(c, 0);
-    let p = fd_seek(stream_fd(m, f), SeekFrom::Current(0));
+    let p = with_fd(stream_fd(m, f), Fd::tell).flatten();
     ret_cdecl(c, p.map_or(u32::MAX, |p| p as u32));
 }
 
+/// `fflush(stream)`; all of them for 0.
 fn fflush(c: &mut Cpu) {
+    flush_all();
     ret_cdecl(c, 0);
 }
 
@@ -688,7 +756,7 @@ fn fprintf(c: &mut Cpu) {
             p: c.r[ESP] + 12,
         },
     );
-    let ok = fd_write(stream_fd(m, f), &out) == Some(true);
+    let ok = stream_write(stream_fd(m, f), &out) == Some(true);
     ret_cdecl(c, if ok { out.len() as u32 } else { u32::MAX });
 }
 
@@ -701,9 +769,6 @@ fn printf(c: &mut Cpu) {
     let _ = fd_write(1, &out);
     ret_cdecl(c, out.len() as u32);
 }
-
-/// At `exit`: nothing is buffered on the guest's side; the host's writes are done.
-pub fn flush_all(_m: Mem) {}
 
 macro_rules! table {
     ($($f:ident),* $(,)?) => {
@@ -760,5 +825,70 @@ mod tests {
         assert_eq!(parse_mode(b"x"), None);
         assert_eq!(open_flags(O_WRONLY | O_CREAT | O_TRUNC), (true, 2));
         assert_eq!(open_flags(0), (false, 3));
+    }
+
+    /// A stream's reads, writes and seeks in any order, against the file as bytes in memory.
+    #[test]
+    fn streams_hold_back_what_they_write() {
+        let path = std::env::temp_dir().join(format!("rc-stream-{}", std::process::id()));
+        let how = rc_runtime::host::Open {
+            write: true,
+            create: true,
+            truncate: true,
+            ..Default::default()
+        };
+        let file = rc_runtime::host::File::open(&path, how).unwrap();
+        let handle = handles::insert(Object::File {
+            file,
+            path: path.clone(),
+        });
+        let mut io = IO.lock().unwrap();
+        ensure_std(&mut io);
+        let fd = io.fds.len() as u32;
+        io.fds.push(Some(Fd {
+            handle,
+            text: false,
+            append: false,
+            ahead: Vec::new(),
+            behind: Vec::new(),
+            at: None,
+            eof: false,
+        }));
+        drop(io);
+        let (mut want, mut at) = (Vec::<u8>::new(), 0usize);
+        let mut x = 1u32;
+        let mut random = |n: u32| {
+            x ^= x << 13;
+            x ^= x >> 17;
+            x ^= x << 5;
+            (x % n) as usize
+        };
+        for _ in 0..5000 {
+            match random(6) {
+                0..=2 => {
+                    let data: Vec<u8> = (0..1 + random(40)).map(|_| random(256) as u8).collect();
+                    assert_eq!(stream_write(fd, &data), Some(true));
+                    want.resize(want.len().max(at + data.len()), 0);
+                    want[at..at + data.len()].copy_from_slice(&data);
+                    at += data.len();
+                }
+                3 => {
+                    let n = 1 + random(60);
+                    let end = (at + n).min(want.len());
+                    assert_eq!(fd_read(fd, n).unwrap(), want[at..end]);
+                    at = end;
+                }
+                4 => {
+                    at = random(want.len() as u32 + 1);
+                    assert_eq!(fd_seek(fd, SeekFrom::Start(at as u64)), Some(at as u64));
+                }
+                _ => {}
+            }
+            assert_eq!(with_fd(fd, Fd::tell).flatten(), Some(at as u64));
+        }
+        flush_all();
+        assert_eq!(std::fs::read(&path).unwrap(), want);
+        handles::close(handle);
+        let _ = std::fs::remove_file(path);
     }
 }

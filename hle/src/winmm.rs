@@ -12,6 +12,7 @@ use rc_runtime::handles::{self, Object};
 use rc_runtime::imports::{self, ret_stdcall};
 use rc_runtime::mem::Mem;
 use std::io::SeekFrom;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Mutex;
 
 fn arg(c: &Cpu, n: u32) -> u32 {
@@ -352,6 +353,8 @@ struct Timer {
 
 static TIMERS: Mutex<Vec<Timer>> = Mutex::new(Vec::new());
 static NEXT_TIMER: Mutex<u32> = Mutex::new(1);
+/// The guest thread that calls them (0: not started).
+static TIMER_THREAD: AtomicU32 = AtomicU32::new(0);
 
 /// `timeSetEvent(delay, resolution, callback, user, flags)`: TIME_PERIODIC 1; TIME_CALLBACK_EVENT_SET
 /// 0x10 sets an event instead of calling. The callbacks run on a guest thread of their own, as
@@ -377,8 +380,10 @@ fn timeSetEvent(c: &mut Cpu) {
     let m = c.mem();
     THREAD.call_once(|| {
         let entry = imports::address("winmm.dll", "rc_TimerThread");
-        rc_runtime::threads::spawn(m, entry, 0, 0);
+        let t = rc_runtime::threads::spawn(m, entry, 0, 0);
+        TIMER_THREAD.store(t, Ordering::Relaxed);
     });
+    rc_runtime::threads::wake_by(TIMER_THREAD.load(Ordering::Relaxed), now + u64::from(delay));
     ret_stdcall(c, id, 5);
 }
 
@@ -411,7 +416,8 @@ fn rc_TimerThread(c: &mut Cpu) {
                 rc_runtime::dispatch::call_guest(c, p, &[id, 0, user, 0, 0]);
             }
         }
-        // Until the next timer is due, without keeping the other threads waiting.
+        // Until the next timer is due (`timeSetEvent` wakes it for a sooner one); now and then for
+        // the CD. Each time it wakes costs the game two switches between host threads.
         let next = TIMERS
             .lock()
             .expect("timers")
@@ -419,7 +425,7 @@ fn rc_TimerThread(c: &mut Cpu) {
             .map(|t| t.due_ms)
             .min();
         let now = rc_runtime::clock::ticks_ms();
-        let ms = next.map_or(10, |d| d.saturating_sub(now).clamp(1, 10));
+        let ms = next.map_or(50, |d| d.saturating_sub(now).clamp(1, 50));
         crate::mci::pump(c.mem());
         rc_runtime::threads::sleep_ms(ms as u32);
     }

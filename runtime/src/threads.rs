@@ -114,41 +114,66 @@ fn wait_turn(id: u32) {
     }
 }
 
-/// Hand the baton to the next live thread and wait until it comes back. Returns at once when
-/// this is the only thread.
+/// The thread whose turn it is after `me`: the next one in `live` that does not sleep past `now`
+/// (`asleep`: threads and when they wake). None when there is none but `me`.
+fn next_awake(live: &[u32], asleep: &[(u32, u64)], me: u32, now: u64) -> Option<u32> {
+    let i = live.iter().position(|&t| t == me).unwrap_or(0);
+    (1..live.len())
+        .map(|k| live[(i + k) % live.len()])
+        .find(|&t| t != me && !asleep.iter().any(|&(a, wake)| a == t && wake > now))
+}
+
+/// Hand the baton to the next live thread that is awake and wait until it comes back; whether
+/// there was one. A thread asleep gets no turn before its time: it would only hand the baton
+/// back, two switches between host threads for nothing (a game that looks for messages hundreds
+/// of times a frame beside a timer's thread spent half its time there).
 #[cfg(not(target_family = "wasm"))]
-pub fn yield_now() {
+pub fn yield_now() -> bool {
     let me = current();
     {
         let mut s = SCHED.lock().expect("sched");
-        if s.live.len() <= 1 {
-            return;
-        }
-        let i = s.live.iter().position(|&t| t == me).unwrap_or(0);
-        s.current = s.live[(i + 1) % s.live.len()];
-        BATON.notify_all();
-        while s.current != me {
-            s = BATON.wait(s).expect("sched");
-        }
+        let Some(next) = next_turn(&s.live, me) else {
+            return false;
+        };
+        s.current = next;
     }
+    // Not under the lock, which the thread woken takes first.
+    BATON.notify_all();
+    wait_turn(me);
+    true
 }
 
-/// Hand the baton to the next live thread and wait until it comes back. Returns at once when
-/// this is the only thread.
+/// Hand the baton to the next live thread that is awake and wait until it comes back; whether
+/// there was one.
 #[cfg(target_family = "wasm")]
-pub fn yield_now() {
+pub fn yield_now() -> bool {
     let next = {
         let mut s = SCHED.lock().expect("sched");
-        if s.live.len() <= 1 {
-            return;
-        }
-        let me = s.current;
-        let i = s.live.iter().position(|&t| t == me).unwrap_or(0);
-        s.current = s.live[(i + 1) % s.live.len()];
-        s.current
+        let Some(next) = next_turn(&s.live, s.current) else {
+            return false;
+        };
+        s.current = next;
+        next
     };
     // SAFETY: a plain call; the player resumes this stack when the baton comes back.
     unsafe { web::thread_switch(next) };
+    true
+}
+
+fn next_turn(live: &[u32], me: u32) -> Option<u32> {
+    if live.len() <= 1 {
+        return None;
+    }
+    let asleep = ASLEEP.lock().expect("asleep");
+    next_awake(live, &asleep, me, crate::clock::ticks_ms())
+}
+
+/// Give way in a loop that waits for what another thread does: while all the others sleep, so
+/// does the process for a moment, instead of turning the loop as fast as it can.
+pub fn yield_waiting() {
+    if !yield_now() && !crate::clock::is_virtual() {
+        crate::host::sleep_ms(1);
+    }
 }
 
 /// Threads asleep ([`sleep_ms`]) and the guest time (ms) they wake at.
@@ -173,26 +198,40 @@ pub fn sleep_ms(ms: u32) {
     ASLEEP.lock().expect("asleep").push((me, until));
     loop {
         let now = clock::ticks_ms();
-        if now >= until {
+        // `until`, or sooner (`wake_by`).
+        let mine = ASLEEP
+            .lock()
+            .expect("asleep")
+            .iter()
+            .find(|s| s.0 == me)
+            .map_or(until, |s| s.1);
+        if now >= mine {
             break;
         }
-        // Another thread awake (live, not asleep): it runs; else the earliest wake-up.
-        let (awake, wake) = {
-            let live = SCHED.lock().expect("sched").live.clone();
-            let asleep = ASLEEP.lock().expect("asleep");
-            let awake = live
+        // Another thread awake runs; else the process sleeps until the first wake-up.
+        if !yield_now() {
+            let wake = ASLEEP
+                .lock()
+                .expect("asleep")
                 .iter()
-                .any(|&t| t != me && !asleep.iter().any(|&(a, w)| a == t && w > now));
-            let wake = asleep.iter().map(|&(_, w)| w).min().unwrap_or(until);
-            (awake, wake)
-        };
-        if awake || wake <= now {
-            yield_now();
-        } else {
-            crate::host::sleep_ms(u32::try_from(wake.min(until) - now).unwrap_or(1).max(1));
+                .map(|&(_, w)| w)
+                .min()
+                .unwrap_or(until);
+            let ms = wake.saturating_sub(now);
+            crate::host::sleep_ms(u32::try_from(ms).unwrap_or(1).max(1));
         }
     }
     ASLEEP.lock().expect("asleep").retain(|&(t, _)| t != me);
+}
+
+/// Thread `id`, if it sleeps, wakes at guest time `at` (ms) at the latest: what it waits for
+/// comes sooner than it knew.
+pub fn wake_by(id: u32, at: u64) {
+    for s in ASLEEP.lock().expect("asleep").iter_mut() {
+        if s.0 == id {
+            s.1 = s.1.min(at);
+        }
+    }
 }
 
 /// Whether thread `id` has ended, and its exit code.
@@ -297,4 +336,21 @@ pub fn finish(id: u32, code: u32) {
     }
     #[cfg(not(target_family = "wasm"))]
     BATON.notify_all();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sleepers_get_no_turn() {
+        let live = [1, 2, 3];
+        assert_eq!(next_awake(&live, &[], 1, 10), Some(2));
+        assert_eq!(next_awake(&live, &[], 3, 10), Some(1));
+        assert_eq!(next_awake(&live, &[(2, 11)], 1, 10), Some(3));
+        assert_eq!(next_awake(&live, &[(2, 11), (3, 20)], 1, 10), None);
+        // Its time has come.
+        assert_eq!(next_awake(&live, &[(2, 10), (3, 20)], 1, 10), Some(2));
+        assert_eq!(next_awake(&[1], &[], 1, 10), None);
+    }
 }

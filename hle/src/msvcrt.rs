@@ -229,7 +229,7 @@ fn run_onexit(c: &mut Cpu) {
 fn exit(c: &mut Cpu) {
     let code = arg(c, 0);
     run_onexit(c);
-    crate::msvcrt_io::flush_all(c.mem());
+    crate::msvcrt_io::flush_all();
     crate::kernel32::log::info(&format!("exit({code})"));
     host::exit(code as i32);
 }

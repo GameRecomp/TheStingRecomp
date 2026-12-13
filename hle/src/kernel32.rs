@@ -353,6 +353,7 @@ fn GetThreadPriority(c: &mut Cpu) {
 
 fn ExitProcess(c: &mut Cpu) {
     let code = arg(c, 0);
+    crate::msvcrt_io::flush_all();
     log::info(&format!("ExitProcess({code})"));
     rc_runtime::host::exit(code as i32);
 }
@@ -1012,6 +1013,7 @@ const GENERIC_WRITE: u32 = 0x4000_0000;
 /// files are copied to the user directory first), with the creation `disposition` (1 new, 2
 /// always, 3 existing, 4 open always, 5 truncate). The new handle, or the Win32 error code.
 pub fn open_file(name: &str, write: bool, disposition: u32) -> Result<u32, u32> {
+    crate::msvcrt_io::flush_all();
     let existing = vfs::host_path(name);
     let result = if !write {
         match &existing {
@@ -1494,10 +1496,21 @@ pub(crate) fn try_take(h: u32) -> Option<bool> {
     })
 }
 
+/// Only every so many looks without waiting (`WaitForSingleObject(h, 0)`) give way: The Sting's
+/// timer looks at forty events in a row, and each would switch threads twice. Some have to, or a
+/// loop that does nothing but look would never let the other thread run.
+const LOOKS: u32 = 256;
+
 fn WaitForSingleObject(c: &mut Cpu) {
+    static LOOKED: AtomicU32 = AtomicU32::new(0);
     let (h, timeout) = (arg(c, 0), arg(c, 1));
     let r = match try_take(h) {
         Some(true) => WAIT_OBJECT_0,
+        Some(false)
+            if timeout == 0 && LOOKED.fetch_add(1, Ordering::Relaxed) % LOOKS != LOOKS - 1 =>
+        {
+            WAIT_TIMEOUT
+        }
         Some(false) => {
             crate::yield_point(c);
             match try_take(h) {

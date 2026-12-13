@@ -1879,6 +1879,18 @@ fn dev_GetMaterial(c: &mut Cpu) {
     ret_stdcall(c, S_OK, 2);
 }
 
+/// Light `i` was set or switched: the lights that are on follow, without going through them all
+/// (there are ever more of them the longer The Sting runs).
+fn light_changed(d: &mut Device, i: u32) {
+    if let (Some(lit), Some(l)) = (&mut d.lit, d.state.lights.get(&i)) {
+        if l.1 {
+            lit.insert(i, *l);
+        } else {
+            lit.remove(&i);
+        }
+    }
+}
+
 fn dev_SetLight(c: &mut Cpu) {
     let m = c.mem();
     let (i, p) = (c.arg(1), c.arg(2));
@@ -1887,7 +1899,7 @@ fn dev_SetLight(c: &mut Cpu) {
     with_dev(c, |d| {
         let on = d.state.lights.get(&i).is_some_and(|x| x.1);
         d.state.lights.insert(i, (l, on));
-        d.lit = None;
+        light_changed(d, i);
     });
     ret_stdcall(c, S_OK, 3);
 }
@@ -1909,7 +1921,7 @@ fn dev_LightEnable(c: &mut Cpu) {
     let (i, on) = (c.arg(1), c.arg(2) != 0);
     with_dev(c, |d| {
         d.state.lights.entry(i).or_insert(([0; 104], false)).1 = on;
-        d.lit = None;
+        light_changed(d, i);
     });
     ret_stdcall(c, S_OK, 3);
 }
