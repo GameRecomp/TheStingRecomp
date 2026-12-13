@@ -6,9 +6,9 @@
 //! The video options: the game's three switches (shadow maps, mipmaps, high-resolution
 //! textures) are always on (their registry values are fixed), and its page shows three of ours
 //! in their places, in the release's language and kept in our settings: widescreen, antialiasing
-//! and anisotropic filtering. The note under them is hidden. One line more is of elements we have
-//! the game's menu make (`add_rows`), sliders as the resolution's: the frame rate's limit. All
-//! lines are equally far apart (`row_y`).
+//! and anisotropic filtering. The note under them is hidden. Two lines more are elements we have
+//! the game's menu make (`add_rows`), sliders as the resolution's: the frame rate's limit, and the
+//! frame rate shown (off, on, with details). All eight lines are equally far apart (`row_y`).
 //!
 //! Widescreen (`rc_platform::render::set_widescreen`, at once when the page is applied): the
 //! game has Direct3D transform its world, so the shared margins do it all; the world runs on
@@ -85,21 +85,36 @@ enum Name {
     Same(&'static [u8]),
 }
 
-const STEPPED: [Stepped; 1] = [Stepped {
-    setting: "frame_limit",
-    values: &["unlimited", "30", "60", "90", "120", "vsync"],
-    set: rc_platform::render::set_frame_limit,
-    get: rc_platform::render::frame_limit,
-    labels: &LIMIT_LABELS,
-    names: &[
-        Name::In(&UNLIMITED_LABELS),
-        Name::Same(b"30 FPS"),
-        Name::Same(b"60 FPS"),
-        Name::Same(b"90 FPS"),
-        Name::Same(b"120 FPS"),
-        Name::Same(b"VSync"),
-    ],
-}];
+const STEPPED: [Stepped; 2] = [
+    Stepped {
+        setting: "frame_limit",
+        values: &["unlimited", "30", "60", "90", "120", "vsync"],
+        set: rc_platform::render::set_frame_limit,
+        get: rc_platform::render::frame_limit,
+        labels: &LIMIT_LABELS,
+        names: &[
+            Name::In(&UNLIMITED_LABELS),
+            Name::Same(b"30 FPS"),
+            Name::Same(b"60 FPS"),
+            Name::Same(b"90 FPS"),
+            Name::Same(b"120 FPS"),
+            Name::Same(b"VSync"),
+        ],
+    },
+    // The frame rate in the picture's corner, and with where a frame's time goes below it.
+    Stepped {
+        setting: "show_fps",
+        values: &["off", "on", "details"],
+        set: rc_platform::render::set_show_fps,
+        get: rc_platform::render::show_fps,
+        labels: &FPS_LABELS,
+        names: &[
+            Name::In(&OFF_LABELS),
+            Name::In(&ON_LABELS),
+            Name::In(&DETAILS_LABELS),
+        ],
+    },
+];
 
 /// "native" (the window's size) or one of `RESOLUTIONS` ("1280x960").
 const RESOLUTION: &str = "resolution";
@@ -291,6 +306,46 @@ const WIDESCREEN_LABELS: Labels = [
     ("pl", b"Panoramiczny"),
     ("hu", b"Sz\xe9lesv\xe1szn\xfa"),
     ("ru", b"\xd8\xe8\xf0\xee\xea\xe8\xe9 \xfd\xea\xf0\xe0\xed"),
+];
+
+const FPS_LABELS: Labels = [
+    ("de", b"FPS-Anzeige"),
+    ("en", b"FPS display"),
+    ("fr", b"Affichage FPS"),
+    ("es", b"Mostrar FPS"),
+    ("pl", b"Licznik FPS"),
+    ("hu", b"FPS kijelz\xe9se"),
+    ("ru", b"\xd1\xf7\xb8\xf2\xf7\xe8\xea FPS"),
+];
+
+const OFF_LABELS: Labels = [
+    ("de", b"Aus"),
+    ("en", b"Off"),
+    ("fr", b"Non"),
+    ("es", b"No"),
+    ("pl", b"Wy\xb3."),
+    ("hu", b"Ki"),
+    ("ru", b"\xc2\xfb\xea\xeb."),
+];
+
+const ON_LABELS: Labels = [
+    ("de", b"An"),
+    ("en", b"On"),
+    ("fr", b"Oui"),
+    ("es", b"S\xed"),
+    ("pl", b"W\xb3."),
+    ("hu", b"Be"),
+    ("ru", b"\xc2\xea\xeb."),
+];
+
+const DETAILS_LABELS: Labels = [
+    ("de", b"Detailliert"),
+    ("en", b"Detailed"),
+    ("fr", b"D\xe9taill\xe9"),
+    ("es", b"Detallado"),
+    ("pl", b"Szczeg\xf3\xb3y"),
+    ("hu", b"R\xe9szletes"),
+    ("ru", b"\xcf\xee\xe4\xf0\xee\xe1\xed\xee"),
 ];
 
 const LIMIT_LABELS: Labels = [

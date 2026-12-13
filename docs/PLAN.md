@@ -322,10 +322,10 @@ Binary treatment (German; the others in TARGETS):
 - [x] Settings in `config.json`, the window's size and full screen kept, a click ends a video
 - [x] The view distance at its farthest by default; a frame drawn on a thread of its own
 - [ ] The new switches and resolutions tried in the other releases (their page is seen, with its texts)
-- [x] The frame rate's limit (unlimited, 30, 60, 90, 120 FPS, the display's refresh):
-      a slider we add to the video page, whose lines
-      are all equally far apart now (`frame_limit`; the page
-      seen in all seven releases, tried in German; the limit does nothing in the browser, which paces its frames itself)
+- [x] The frame rate's limit (unlimited, 30, 60, 90, 120 FPS, the display's refresh) and the frame rate shown
+      (off, on, with where a frame's time goes): two sliders we add to the video page, whose lines
+      are all equally far apart now (`frame_limit`, `show_fps`; the page
+      seen in all seven releases, the limit and the display tried in German; the limit does nothing in the browser, which paces its frames itself)
 - [ ] The information page: on an options page of ours
 - [ ] Gamepad and touch: the game is mouse-driven (point and click), so a pointer on the stick and buttons for the
       accomplices (1–4)

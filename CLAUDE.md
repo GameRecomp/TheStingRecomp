@@ -25,7 +25,7 @@ Where they disagree with this page or the decision log, the later one holds.
   videos, CD music, sounds, saving and loading; in English the 2.x tutorial. The converter makes Linux packages; the
   game also runs in the browser (Firefox).
 - **Our additions**: widescreen, antialiasing and anisotropic filtering (switches on the game's own video page),
-  a frame rate limit (a slider added to it),
+  a frame rate limit and the frame rate shown (sliders added to it),
   resolutions up to 1600x1200 and a native one, a hardware cursor, `config.json`, the window as it was left.
 - **Open**: playing it through by hand; the other platforms' packages (CI
   builds them; no start on a real system is recorded);

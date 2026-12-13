@@ -137,9 +137,10 @@ the others. The slower of the two threads sets the frame rate.
 (`lift-inputs.txt` beside the lifted code), a cargo build stops when that is not what `game.toml` has
 (`rc_manifest::stale_lifts`), and the CMake build lifts again by itself. `[binary.patch] points` run our code
 before an instruction, with the CPU's state. The changes are the video options page's
-(three switches of ours: widescreen, antialiasing, anisotropic filtering, a slider we add: the frame rate's limit, and the resolutions) and the pointer.
+(three switches of ours: widescreen, antialiasing, anisotropic filtering, two sliders we add: the frame rate's limit and
+its display, and the resolutions) and the pointer.
 The program's own settings (`renderer`: "auto" or "opengl", `widescreen`, `antialiasing`, `anisotropic`, `frame_limit`: "unlimited", "30", "60", "90", "120" or
-"vsync") are in
+"vsync", `show_fps`: "off", "on" or "details") are in
 `config.json` in the user directory, section `graphics` (`"resolution"`: "native", the default, or "1280x960", ...); the game's own settings are its section `registry` (the values
 the game writes under its key; `rc_hle::config`, `rc_hle::advapi32`). `TheStingRecomp.cfg` and `registry.txt` of
 older versions are read once, when there is no `config.json` yet. Section `window`: its size and whether it is full
@@ -151,7 +152,7 @@ resized). The game writes its section when its window is destroyed, so closing o
 (`patches::SWITCHES`: a setting in `config.json`, a function that sets it, its line's text in the seven languages in
 their code pages, Russian in Windows-1251). More lines are elements we have the game's menu make (`patches::STEPPED`:
 a slider with a name for each value; `add_rows` calls the functions that make a line and a slider, in all five
-executables). `row_y` places all the lines equally far apart, the game's own too (`make_slider`, `make_box`). They
+executables). `row_y` places all eight lines equally far apart, the game's own too (`make_slider`, `make_box`). They
 fill the page, so a further one needs a closer spacing, or stays in `config.json` only. A text before a slider has
 room for about 17 letters, then the game breaks the line (`SHORTER`). The resolutions are display modes of ours (`patches::RESOLUTIONS`), not switches.
 
