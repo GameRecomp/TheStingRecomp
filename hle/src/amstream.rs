@@ -62,6 +62,8 @@ struct Stream {
     /// When the stream started running (the clock without sound), and the time it started at.
     started: Option<host::Stamp>,
     start_time: f64,
+    /// When the game last asked for a picture.
+    asked: Option<host::Stamp>,
 }
 
 impl Stream {
@@ -150,10 +152,12 @@ fn wide(m: Mem, a: u32) -> String {
     s
 }
 
-/// Whether a video is being played.
+/// Whether a video is being played: the game asked for a picture a moment ago. (The Sting leaves
+/// a stream running when Escape ended its video.)
 pub fn playing() -> bool {
     let s = STREAMS.lock().expect("amstream");
-    s.1.values().any(|s| s.running && !s.ended)
+    let asked = |s: &Stream| s.asked.is_some_and(|t| t.elapsed_secs() < 0.5);
+    s.1.values().any(|s| s.running && !s.ended && asked(s))
 }
 
 /// The picture size of an MPEG-1 system or video stream (its first sequence header).
@@ -468,6 +472,7 @@ fn smp_Update(c: &mut Cpu) {
     let m = c.mem();
     let (this, sid) = (c.arg(0), id(c));
     let surface = m.ld32(this + 12);
+    with(sid, |s| s.asked = Some(host::Stamp::now()));
     // Wait for the next picture (as DirectShow's synchronous Update), in short sleeps.
     loop {
         let wait = with(sid, |s| {
