@@ -8,6 +8,7 @@
 
 import { GAMES, gameOf, showIcon } from './games.js';
 import { summary as localSummary, t, translatePage } from './i18n.js';
+import { cacheSize, clearCache as clearMediaCache, download as fetchMedium } from './cache.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -220,37 +221,27 @@ function setFile(f) { setFiles(f ? [f] : []); }
 
 let downloading = null; /* an AbortController while a download runs */
 
-function hex(buf) {
-  return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, '0')).join('');
+/* Download one archived file (or take it from this browser's cache), checked, as a File. */
+function download(item, shown, signal) {
+  const note = (text) => { $('download-note').textContent = `${shown}: ${text}`; };
+  return fetchMedium(item, note, signal).finally(showCache);
 }
 
-/* Download one archived file, check its size and SHA-256, and give it as a File. `shown` says
- * what it is in the note. */
-async function download(item, shown, signal) {
-  const note = $('download-note');
-  note.textContent = `${shown}: ${t('connecting')}`;
-  const r = await fetch(item.url, { signal });
-  if (!r.ok || !r.body) throw new Error(`archive.org answered ${r.status} for ${item.file}`);
-  const reader = r.body.getReader();
-  const parts = [];
-  let got = 0;
-  const t0 = performance.now();
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    parts.push(value);
-    got += value.length;
-    const rate = got / Math.max(1, performance.now() - t0);
-    const left = rate > 0 ? (item.size - got) / rate : 0;
-    note.textContent = `${shown}: ${t('downloading', { got: mib(got), total: mib(item.size), left: clock(left) })}`;
+/* The cache's size, and the line that offers to empty it. */
+async function showCache() {
+  const total = await cacheSize();
+  $('cache-note').hidden = total === 0;
+  $('cache-size').textContent = t('cache_size', { size: mib(total) });
+}
+
+async function clearCache() {
+  if (running || downloading) return;
+  try {
+    await clearMediaCache();
+  } catch (err) {
+    showError(t('cannot_remove_them', { err }));
   }
-  if (got !== item.size) throw new Error(`${item.file}: the download has ${got} bytes, not ${item.size}`);
-  note.textContent = `${shown}: ${t('checking')}`;
-  const blob = new Blob(parts);
-  parts.length = 0;
-  const sum = hex(await crypto.subtle.digest('SHA-256', await blob.arrayBuffer()));
-  if (sum !== item.sha256) throw new Error(`${item.file} is not the archived file (its SHA-256 differs)`);
-  return new File([blob], item.file);
+  showCache();
 }
 
 /* Download the release of `lang` and what it needs beside it, check them, and convert. */
@@ -687,6 +678,8 @@ $('accept-risk').addEventListener('click', () => {
   languageButtons(running || !!downloading);
   showNeeds();
 });
+$('clear-cache').addEventListener('click', clearCache);
+showCache();
 $('reconvert').addEventListener('click', () => { reconvert = true; updateView(); });
 if (!browserCanPlay()) {
   offAlways.set('web', t('needs_jspi'));

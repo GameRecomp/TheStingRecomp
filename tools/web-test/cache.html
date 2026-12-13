@@ -1,0 +1,57 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: MIT -->
+<!-- The converter page's download cache (web/cache.js), in a browser: archived files from orig/ (as if
+     downloaded) checked and kept, taken from the cache the second time, a wrong one refused and not
+     kept, the cache emptied. Served by serve.py (web/ as the site); the result in the log. -->
+<meta charset="utf-8">
+<script type="module">
+const post = (path, body) => fetch(path, { method: 'POST', body });
+const log = (t) => { console.log(t); post('/log', String(t)); };
+window.onerror = (m, s, l, c, e) => log(`error: ${m} ${e && e.stack}`);
+window.onunhandledrejection = (e) => log(`rejection: ${e.reason && (e.reason.stack || e.reason)}`);
+const { download, cacheSize, clearCache } = await import('/cache.js');
+const small = { file: 'Clou2.exe', url: '/orig/thesting/cd-de/Clou2.exe', size: 9097216,
+  sha256: 'da36f32f2eb0a1e7d1a61c615f65fd733d1e6276d6a1475694c9d159d8ee9f51' };
+const large = { file: 'The_Sting!_pc_cd_es.7z', url: '/orig/media/es/The_Sting!_pc_cd_es.7z', size: 498314013,
+  sha256: '53a0e7c310f6cc93597b2c20b4cca974abafa9afdd8f7faf55e58d81d563b58f' };
+let notes = [];
+const note = (t) => notes.push(t);
+try {
+  await clearCache();
+  log(`empty: ${await cacheSize()}`);
+  for (const item of [small, large]) {
+    notes = [];
+    let t = performance.now();
+    const a = await download(item, note);
+    const first = performance.now() - t;
+    const fromNet = !notes.includes('already downloaded');
+    notes = [];
+    t = performance.now();
+    const b = await download(item, note);
+    const second = performance.now() - t;
+    const hit = notes.includes('already downloaded');
+    const same = a.size === b.size && b.size === item.size && b.name === item.file;
+    log(`${item.file}: first ${fromNet ? 'downloaded' : 'cached?!'} ${first.toFixed(0)} ms, second ${hit ? 'from cache' : 'downloaded again'} ${second.toFixed(0)} ms, size ok ${same}`);
+  }
+  log(`cache size: ${await cacheSize()}`);
+  // The cached file's bytes are the archived ones (its hash again, from the cache).
+  const again = await download(large, note);
+  const sum = [...new Uint8Array(await crypto.subtle.digest('SHA-256', await again.arrayBuffer()))]
+    .map((x) => x.toString(16).padStart(2, '0')).join('');
+  log(`cached bytes hash ok: ${sum === large.sha256}`);
+  // A wrong checksum: refused, and nothing kept.
+  const wrong = { ...small, sha256: '0'.repeat(64) };
+  try {
+    await download(wrong, note);
+    log('wrong: accepted?!');
+  } catch (err) {
+    log(`wrong: refused (${err.message})`);
+  }
+  log(`cache size after the wrong one: ${await cacheSize()}`);
+  await clearCache();
+  log(`after clear: ${await cacheSize()}`);
+  log('exit: done');
+} catch (err) {
+  log(`exit: error ${err && (err.stack || err)}`);
+}
+</script>

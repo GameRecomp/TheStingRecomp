@@ -217,3 +217,14 @@ table.needs code {
 table.needs small {
   color: var(--muted);
 }
+
+/* A button that reads as a link (removing the cached downloads). */
+.link-button {
+  background: none;
+  border: none;
+  padding: 0;
+  color: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+  font: inherit;
+}
