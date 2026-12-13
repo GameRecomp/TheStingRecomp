@@ -1094,6 +1094,7 @@ fn present_if_primary(c: &mut Cpu, id: u32) {
             let at = ((r * s.width + s.ox + x) * 4) as usize;
             out.extend_from_slice(&rgba[at..at + (w * 4) as usize]);
         }
+        crate::d3d::settle();
         rc_platform::submit_frame(w, h, out);
         apply_margin(m);
         crate::frame_done(c);
@@ -1102,6 +1103,7 @@ fn present_if_primary(c: &mut Cpu, id: u32) {
     // Pictures over the frame (a browser window of ours over a game that blits to the screen).
     let mut rgba = rgba;
     overlay(m, &mut rgba, s.width, s.height, s.width);
+    crate::d3d::settle();
     rc_platform::submit_frame(s.width, s.height, rgba);
     apply_margin(c.mem());
     crate::frame_done(c);
@@ -1606,6 +1608,7 @@ fn s_Flip(c: &mut Cpu) {
         }
         crate::d3d::flush_if_target(m, back.object);
     }
+    crate::d3d::settle();
     let front_buf = (front.buf, front.pitch, front.height);
     let shown = front.back.and_then(surface).unwrap_or(front);
     // The frame's Direct3D commands go to the renderer once it exists (M5); for now they are

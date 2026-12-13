@@ -231,12 +231,14 @@ fn exit(c: &mut Cpu) {
     run_onexit(c);
     crate::msvcrt_io::flush_all();
     crate::kernel32::log::info(&format!("exit({code})"));
+    crate::d3d::settle();
     host::exit(code as i32);
 }
 
 fn _exit(c: &mut Cpu) {
     let code = arg(c, 0);
     crate::kernel32::log::info(&format!("_exit({code})"));
+    crate::d3d::settle();
     host::exit(code as i32);
 }
 
@@ -1121,6 +1123,7 @@ fn _endthreadex(c: &mut Cpu) {
     let code = arg(c, 0);
     let me = rc_runtime::threads::current();
     if me == 1 {
+        crate::d3d::settle();
         host::exit(code as i32);
     }
     rc_runtime::threads::end_current(me, code);

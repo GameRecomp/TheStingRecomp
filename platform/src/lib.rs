@@ -1237,8 +1237,8 @@ pub fn submit_frame_scaled(game: (u32, u32), width: u32, height: u32, mut rgba: 
     {
         f.gpu = None;
     }
-    f.number += 1;
-    let n = f.number;
+    let n = next_frame();
+    f.number = n;
     if let Some(p) = PRESENT.get() {
         p(&f);
     }
@@ -1250,6 +1250,15 @@ pub fn submit_frame_scaled(game: (u32, u32), width: u32, height: u32, mut rgba: 
     }
     screenshot_if_asked(n);
     hash_if_asked(n);
+}
+
+/// The frames counted: those submitted, and one that is still being drawn (`next_frame`).
+static FRAMES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// A frame's number, before it is drawn: for one drawn on another thread while the game goes on
+/// (`submit_gpu_frame_as`).
+pub fn next_frame() -> u64 {
+    FRAMES.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1
 }
 
 /// `RC_FRAME_HASHES=file`: each frame's size and a hash of its pixels, a line a frame (to compare
@@ -1282,14 +1291,19 @@ fn hash_if_asked(n: u64) {
 /// for a screenshot).
 #[cfg(feature = "gpu")]
 pub fn submit_gpu_frame(picture: gpu::GpuPicture) {
+    submit_gpu_frame_as(next_frame(), picture);
+}
+
+/// The same for the frame that got number `n` before.
+#[cfg(feature = "gpu")]
+pub fn submit_gpu_frame_as(n: u64, picture: gpu::GpuPicture) {
     let mut f = FRAME.lock().expect("frame");
     f.width = picture.width;
     f.height = picture.height;
     f.game = picture.game;
     f.rgba = Vec::new();
     f.gpu = Some(picture);
-    f.number += 1;
-    let n = f.number;
+    f.number = n;
     if let Some(p) = PRESENT.get() {
         p(&f);
     }
@@ -1318,9 +1332,9 @@ fn pixels(f: &Frame) -> std::borrow::Cow<'_, [u8]> {
     std::borrow::Cow::Borrowed(&f.rgba)
 }
 
-/// How many frames were submitted.
+/// The number of the last frame the game finished.
 pub fn frame_number() -> u64 {
-    FRAME.lock().expect("frame").number
+    FRAMES.load(std::sync::atomic::Ordering::Relaxed)
 }
 
 /// The latest frame.

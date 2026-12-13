@@ -332,6 +332,7 @@ pub(crate) fn frame_done(c: &mut Cpu) {
     if let Some(limit) = rc_runtime::host::env("RC_FRAMES").and_then(|v| v.parse::<u64>().ok()) {
         if n >= limit {
             rc_runtime::log!("[hle] {n} frames shown: the scripted run ends");
+            crate::d3d::settle();
             rc_runtime::host::exit(0);
         }
     }

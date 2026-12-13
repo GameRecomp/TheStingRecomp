@@ -292,6 +292,7 @@ fn ExitThread(c: &mut Cpu) {
     let code = arg(c, 0);
     let me = rc_runtime::threads::current();
     if me == 1 {
+        crate::d3d::settle();
         rc_runtime::host::exit(code as i32);
     }
     rc_runtime::threads::end_current(me, code);
@@ -355,12 +356,14 @@ fn ExitProcess(c: &mut Cpu) {
     let code = arg(c, 0);
     crate::msvcrt_io::flush_all();
     log::info(&format!("ExitProcess({code})"));
+    crate::d3d::settle();
     rc_runtime::host::exit(code as i32);
 }
 
 fn TerminateProcess(c: &mut Cpu) {
     let code = arg(c, 1);
     log::info(&format!("TerminateProcess({code})"));
+    crate::d3d::settle();
     rc_runtime::host::exit(code as i32);
 }
 

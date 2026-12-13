@@ -477,19 +477,86 @@ mod batch {
     }
     static RENDERER: Mutex<Option<Option<Renderer>>> = Mutex::new(None);
 
-    /// Whether a GPU renders (created on first use).
+    /// The thread that draws a frame on the GPU while the game goes on to the next: one frame at
+    /// a time, and whoever needs the renderer waits until it is done (`renderer`).
+    #[cfg(not(target_family = "wasm"))]
+    mod worker {
+        use std::sync::mpsc::{channel, Sender};
+        use std::sync::{Condvar, Mutex, OnceLock};
+
+        pub type Job = Box<dyn FnOnce() + Send>;
+
+        static BUSY: Mutex<bool> = Mutex::new(false);
+        static DONE: Condvar = Condvar::new();
+
+        /// Done, also when the job panicked.
+        struct Busy;
+        impl Drop for Busy {
+            fn drop(&mut self) {
+                *BUSY.lock().unwrap_or_else(|e| e.into_inner()) = false;
+                DONE.notify_all();
+            }
+        }
+
+        fn jobs() -> &'static Mutex<Sender<Job>> {
+            static JOBS: OnceLock<Mutex<Sender<Job>>> = OnceLock::new();
+            JOBS.get_or_init(|| {
+                let (send, jobs) = channel::<Job>();
+                std::thread::Builder::new()
+                    .name("render".into())
+                    .spawn(move || {
+                        for job in jobs {
+                            let _busy = Busy;
+                            job();
+                        }
+                    })
+                    .expect("the render thread");
+                Mutex::new(send)
+            })
+        }
+
+        /// Wait until no frame is being drawn.
+        pub fn settle() {
+            let mut busy = BUSY.lock().expect("render thread");
+            while *busy {
+                busy = DONE.wait(busy).expect("render thread");
+            }
+        }
+
+        pub fn run(job: Job) {
+            settle();
+            *BUSY.lock().expect("render thread") = true;
+            jobs().lock().expect("jobs").send(job).expect("its thread");
+        }
+    }
+
+    /// Wait until no frame is being drawn on the render thread.
+    pub fn settle() {
+        #[cfg(not(target_family = "wasm"))]
+        worker::settle();
+    }
+
+    /// The renderer, for the game's thread.
+    fn renderer() -> std::sync::MutexGuard<'static, Option<Option<Renderer>>> {
+        settle();
+        RENDERER.lock().expect("renderer")
+    }
+
+    /// Whether a GPU renders (its renderer is made when first asked for).
     pub fn available() -> bool {
-        let mut r = RENDERER.lock().expect("renderer");
-        if r.is_none() {
+        // Asked for each draw: not of the renderer, which may be at work.
+        static AVAILABLE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        *AVAILABLE.get_or_init(|| {
             let made =
                 Renderer::new(rc_runtime::host::env("RC_RENDERER").is_some_and(|v| v == "soft"));
             rc_runtime::log!(
                 "[d3d] renderer: {}",
                 if made.is_some() { "GPU" } else { "software" }
             );
-            *r = Some(made);
-        }
-        r.as_ref().is_some_and(Option::is_some)
+            let there = made.is_some();
+            *renderer() = Some(made);
+            there
+        })
     }
 
     pub fn push(m: Mem, target: u32, c: Command) {
@@ -526,7 +593,7 @@ mod batch {
             spare(commands);
             return;
         }
-        let mut r = RENDERER.lock().expect("renderer");
+        let mut r = renderer();
         let Some(Some(r)) = r.as_mut() else {
             return;
         };
@@ -666,7 +733,7 @@ mod batch {
             to_guest(m, obj);
         }
         let scaled = size != (info.width, info.height);
-        let mut guard = RENDERER.lock().expect("renderer");
+        let mut guard = renderer();
         let Some(Some(r)) = guard.as_mut() else {
             return;
         };
@@ -726,7 +793,7 @@ mod batch {
             let Some(info) = crate::ddraw::info(m, f.obj) else {
                 return;
             };
-            let mut guard = RENDERER.lock().expect("renderer");
+            let mut guard = renderer();
             if let Some(Some(r)) = guard.as_mut() {
                 if let Some(low) = time(S::FlushWrite, || r.read_guest(&f.guest, true)) {
                     crate::raster::from_rgba8(m, &info, &low);
@@ -751,7 +818,7 @@ mod batch {
         if info.buf != res.buf {
             return;
         }
-        let mut guard = RENDERER.lock().expect("renderer");
+        let mut guard = renderer();
         let Some(Some(r)) = guard.as_mut() else {
             return;
         };
@@ -766,6 +833,87 @@ mod batch {
         }
     }
 
+    /// [`flip`] with the GPU's part on the render thread, the game going on meanwhile: the batch
+    /// drawn over what the target holds of this surface, and shown. That is each frame but a
+    /// first one, or one the game looked into (its pixels are in guest memory then); those give
+    /// `overlays` back.
+    #[cfg(not(target_family = "wasm"))]
+    fn flip_beside<F: FnOnce(u32, u32) -> Vec<rc_platform::overlay::OverlayImage>>(
+        m: Mem,
+        back: u32,
+        front: Option<u32>,
+        overlays: F,
+    ) -> Result<(), F> {
+        use crate::profile::{add, time, Section as S};
+        use std::sync::atomic::Ordering::Relaxed;
+        static TOOK: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        // The frame before: the game is never more than one ahead.
+        time(S::GpuWait, worker::settle);
+        add(S::RenderThread, TOOK.swap(0, Relaxed));
+        // Measured, it waits for the GPU (`flip`).
+        if rc_runtime::host::env("RC_GPU_SYNC").is_some() || !resident_on() {
+            return Err(overlays);
+        }
+        let draws = {
+            let b = BATCH.lock().expect("batch");
+            b.0 == back && b.1.iter().any(|c| matches!(c, Command::Draw(_)))
+        };
+        let Some(info) = crate::ddraw::info(m, back).filter(|_| draws) else {
+            return Err(overlays);
+        };
+        let size = super::shadow::render_size(&info);
+        let view = (info.width, info.height);
+        let guest = guest_of(m, back, &info);
+        let mut res = RESIDENT.lock().expect("resident");
+        let Some(state) = res
+            .as_mut()
+            .filter(|r| r.obj == back && r.buf == info.buf && r.size == size && r.guest == guest)
+        else {
+            return Err(overlays);
+        };
+        let kept = matches!(&*renderer(), Some(Some(r)) if r.target_is(size));
+        if !kept {
+            return Err(overlays);
+        }
+        let commands = {
+            let next = std::mem::take(&mut *SPARE.lock().expect("spare"));
+            std::mem::replace(&mut BATCH.lock().expect("batch").1, next)
+        };
+        let reduce = size != view && !state.fresh && !rc_platform::gpu::covers(&commands, view);
+        state.fresh = false;
+        if let Some(f) = front {
+            *FRONT.lock().expect("front") = Some(Front { obj: f, guest });
+        }
+        let mut list = time(S::Overlay, || overlays(size.0, size.1));
+        list.extend(rc_platform::fps::overlay_image(size.0, size.1));
+        let gamma = crate::small::gamma_ramp();
+        let number = rc_platform::next_frame();
+        worker::run(Box::new(move || {
+            let started = std::time::Instant::now();
+            let mut guard = RENDERER.lock().expect("renderer");
+            let Some(Some(r)) = guard.as_mut() else {
+                return;
+            };
+            if reduce {
+                r.reduce(&guest);
+            }
+            r.draw_resident(size, view, &guest, None, &commands);
+            if front.is_some() {
+                r.keep_front();
+            }
+            let pic = r.present(&guest, gamma.as_deref(), &list, view);
+            r.clear_margins(&guest);
+            r.submit();
+            drop(guard);
+            if let Some(pic) = pic {
+                rc_platform::submit_gpu_frame_as(number, pic);
+            }
+            spare(commands);
+            TOOK.store(started.elapsed().as_nanos() as u64, Relaxed);
+        }));
+        Ok(())
+    }
+
     /// A flip of `back` (on the GPU) to `front`: the frame shown made on the GPU with the
     /// pictures over it, the front's picture kept for the game to read, the margins black.
     /// `None` when the back surface's pixels are not on the GPU (shown as before).
@@ -775,6 +923,11 @@ mod batch {
         front: Option<u32>,
         overlays: impl FnOnce(u32, u32) -> Vec<rc_platform::overlay::OverlayImage>,
     ) -> bool {
+        #[cfg(not(target_family = "wasm"))]
+        let overlays = match flip_beside(m, back, front, overlays) {
+            Ok(()) => return true,
+            Err(overlays) => overlays,
+        };
         let pending = {
             let b = BATCH.lock().expect("batch");
             b.0 == back && !b.1.is_empty()
@@ -786,7 +939,7 @@ mod batch {
         let Some(state) = res.as_mut().filter(|r| r.obj == back) else {
             return false;
         };
-        let mut guard = RENDERER.lock().expect("renderer");
+        let mut guard = renderer();
         let Some(Some(r)) = guard.as_mut() else {
             return false;
         };
@@ -1103,6 +1256,13 @@ pub fn flip_on_gpu(
         let _ = (m, back, front, overlays);
         false
     }
+}
+
+/// Wait until no frame is being drawn beside the game (`batch::flip`): before one is shown
+/// another way, and before the process ends.
+pub fn settle() {
+    #[cfg(feature = "gpu")]
+    batch::settle();
 }
 
 /// Whether `obj`'s picture is on the GPU rather than in guest memory (draws to it collected, or

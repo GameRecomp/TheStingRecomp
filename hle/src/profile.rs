@@ -43,9 +43,11 @@ pub enum Section {
     Sleep,
     /// Other guest threads' turns and the host's frame yield.
     Yield,
+    /// The frame before drawn on its own thread, beside all of the others (not in their sum).
+    RenderThread,
 }
 
-const NAMES: [&str; 16] = [
+const NAMES: [&str; 17] = [
     "ot_walk",
     "record",
     "flush_read",
@@ -62,6 +64,7 @@ const NAMES: [&str; 16] = [
     "clear_margins",
     "sleep",
     "yield",
+    "render_thread",
 ];
 
 struct State {
@@ -184,7 +187,8 @@ pub fn frame_end(n: u64) {
             }
             st.out = f;
         }
-        let measured: u64 = st.own.iter().sum();
+        let beside = st.own[Section::RenderThread as usize];
+        let measured = st.own.iter().sum::<u64>() - beside;
         let mut line = format!(
             "{n},{},{}",
             total / 1000,
@@ -203,6 +207,16 @@ pub fn frame_end(n: u64) {
     st.own = [0; NAMES.len()];
     st.calls = [0; NAMES.len()];
     st.frame_start = Some(now);
+}
+
+/// Time measured otherwise, for section `s`.
+pub fn add(s: Section, ns: u64) {
+    if !on() {
+        return;
+    }
+    let mut st = STATE.lock().expect("profile");
+    st.own[s as usize] += ns;
+    st.calls[s as usize] += 1;
 }
 
 /// Move `ns` of section `from`'s time this frame to section `to` (a part measured inside it).
