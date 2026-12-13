@@ -33,8 +33,7 @@ Where they disagree with this page or the decision log, the later one holds.
 - **Open**: playing it through by hand; the other platforms' packages (CI
   builds them; no start on a real system is recorded);
   M9 (release) and the rest of M10. The options pages were seen in all seven releases, what they set was tried in
-  German; antialiasing and anisotropic filtering do nothing in the browser yet. Saving and loading have not been tried again since frames are
-  drawn on a thread of their own.
+  German; antialiasing and anisotropic filtering do nothing in the browser yet.
 
 ## Build, run, check
 

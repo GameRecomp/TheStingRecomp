@@ -211,9 +211,9 @@ How Bevy and wgpu got there is in TechnoMageRecomp's RESEARCH ("The Nintendo Swi
 
 - The game starts, loads (about four and a half minutes), shows its first room, menus, our information page; the touch
   screen and the + button work. One or two pictures a second in the room, seven in the menu.
-- The still picture of the world behind the menu shows in its left quarter only, the rest is black. The game reads the
-  shown picture back for it. 1280 bytes of each row of 1280 pixels arrive, as if the row's pixels were taken
-  for bytes; the same code reads whole pictures with OpenGL on a desktop. Whether a console does it right is
-  **(open)**.
+- The still picture of the world behind the menu showed in its left quarter only. The game reads the shown picture back
+  for it, and of each row of 1280 pixels 1280 bytes arrived, not 5120. On the Switch textures are therefore read through
+  one of single bytes (`gpu::resident::as_bytes`; a test compares both ways on a desktop): the picture is whole. Whether
+  a console needs this is **(open)**.
 - The x87 operations in the code itself were tried on ARM64 for the first time: `rc-emit-native`'s `x87` test passes
   under qemu-aarch64, bit for bit.

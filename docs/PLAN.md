@@ -332,6 +332,11 @@ Binary treatment (German; the others in TARGETS):
       each install compared file by file with `recomp extract`'s); the converter page makes packages of one
 - [x] The language chosen in the game, for the next start ("Game settings"): another language is another executable
 - [x] Nintendo Switch packages (homebrew; from TechnoMageRecomp), up to the first room
+- [x] Saving and loading with the renderer as it is now (German): the slot with its picture and time, the figure where it
+      was, going on from there
+- [x] The window drawn for new frames only: with the mouse moved 200 times a second and the game at 30 frames 633
+      drawings for 633 frames, not 1,400 for 652, and a fifth less processor time (Xvfb, software graphics)
+- [x] Direct3D's lines (a test draws them; no scene looked at so far has any)
 - [ ] The Switch package on a console
 - [ ] Gamepad and touch: the game is mouse-driven (point and click), so a pointer on the stick and buttons for the
       accomplices (1–4)
