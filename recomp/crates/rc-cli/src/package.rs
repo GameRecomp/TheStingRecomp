@@ -26,6 +26,13 @@ pub fn template(
         Some(svg) => ios_icons(&read(svg)?)?,
         None => Vec::new(),
     };
+    // The Switch's program links the system libraries statically: their licences go into its
+    // package (the RomFS, beside the game's files).
+    let mut data = Vec::new();
+    if system == "switch" {
+        let licences = games.join("../LICENSES/Switch.txt");
+        data.push(("LICENSES-Switch.txt".to_string(), read(&licences)?));
+    }
     let name = shell
         .file_name()
         .and_then(|n| n.to_str())
@@ -58,6 +65,7 @@ pub fn template(
                     }),
             }),
         &icons,
+        &data,
     )?;
     fs::write(out, zip).map_err(|e| format!("{}: {e}", out.display()))?;
     println!("template    {game} for {system}: {}", out.display());
@@ -211,9 +219,11 @@ pub fn package(
     Ok(ExitCode::SUCCESS)
 }
 
-/// A package's file extension: an APK, an AppImage, an IPA or a zip.
+/// A package's file extension: an APK, an AppImage, an IPA, a Switch program or a zip.
 fn extension(tpl: &rc_convert::Template<'_>) -> &'static str {
-    if tpl.ios {
+    if tpl.nro {
+        "nro"
+    } else if tpl.ios {
         "ipa"
     } else if tpl.apk {
         "apk"
@@ -237,7 +247,7 @@ fn executable(out: &Path, tpl: &rc_convert::Template<'_>) -> Result<(), String> 
 }
 
 /// The systems a converter makes builds for.
-const SYSTEMS: [&str; 7] = [
+const SYSTEMS: [&str; 8] = [
     "windows",
     "windows-arm64",
     "linux",
@@ -245,6 +255,7 @@ const SYSTEMS: [&str; 7] = [
     "macos",
     "android",
     "ios",
+    "switch",
 ];
 
 /// The templates folder beside the running program (a converter download's).
@@ -529,6 +540,7 @@ mod tests {
                     metainfo: &metainfo,
                 }),
             }),
+            &[],
             &[],
         )
         .unwrap();

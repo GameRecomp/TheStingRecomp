@@ -17,6 +17,7 @@ pub mod apk;
 pub mod install;
 pub mod lift;
 pub mod macho;
+pub mod nro;
 pub mod squashfs;
 pub mod zip;
 
@@ -45,6 +46,8 @@ pub fn default_targets(system: &str) -> Option<&'static [&'static str]> {
         // iOS has Apple's ARM64 ABI too: the same code as a Mac's.
         "ios" => Some(&["arm64-apple"]),
         "android" => Some(&["arm64-linux", "x86_64-sysv"]),
+        // The Switch: ARM64 with the standard calling convention, as Linux's (`nro`).
+        "switch" => Some(&["arm64-linux"]),
         _ => None,
     }
 }
@@ -144,7 +147,8 @@ const APPIMAGE_RUNTIME: &str = "appimage/runtime";
 
 /// A template: the shell `shell_name` (its bytes) and the targets it runs, in `<stem>/`. With
 /// `appimage` (Linux) the package becomes an AppImage: `<stem>/` is its AppDir, the shell its
-/// `AppRun` (it finds `data/` beside itself), with a desktop entry and the icon.
+/// `AppRun` (it finds `data/` beside itself), with a desktop entry and the icon. `data` are more
+/// files for `data/` (the Switch's licences, which go into the package's RomFS beside `game/`).
 pub fn make_template(
     game: &str,
     system: &str,
@@ -152,6 +156,7 @@ pub fn make_template(
     shell: &[u8],
     appimage: Option<AppImageParts<'_>>,
     icons: &[(String, Vec<u8>)],
+    data: &[(String, Vec<u8>)],
 ) -> Result<Vec<u8>, Error> {
     let targets = default_targets(system).ok_or_else(|| format!("unknown system {system:?}"))?;
     let io = |e: std::io::Error| e.to_string();
@@ -210,7 +215,17 @@ pub fn make_template(
         for (name, png) in icons {
             z.file(&format!("{app}{name}"), 0o644, png).map_err(io)?;
         }
-        return finish_data(z, &app, targets);
+        return finish_data(z, &app, targets, data);
+    } else if system == "switch" {
+        // The homebrew program (`.nro`) with its code section, data/ beside it in the template;
+        // the package is the program alone, data/ in its RomFS (`nro`).
+        nro::code_space(shell)?;
+        if !shell_name.to_ascii_lowercase().ends_with(".nro") {
+            return Err(format!("{shell_name}: a Switch shell is a .nro"));
+        }
+        z.dir(&root).map_err(io)?;
+        z.file(&format!("{root}{shell_name}"), 0o644, shell)
+            .map_err(io)?;
     } else if system == "macos" {
         // An app bundle: the shell in Contents/MacOS/, data/ beside it (where it looks).
         let app = format!("{}.app/", stem(game));
@@ -226,23 +241,28 @@ pub fn make_template(
         z.dir(&macos).map_err(io)?;
         z.file(&format!("{macos}{shell_name}"), 0o755, shell)
             .map_err(io)?;
-        return finish_data(z, &macos, targets);
+        return finish_data(z, &macos, targets, data);
     } else {
         z.dir(&root).map_err(io)?;
         z.file(&format!("{root}{shell_name}"), 0o755, shell)
             .map_err(io)?;
     }
-    finish_data(z, &root, targets)
+    finish_data(z, &root, targets, data)
 }
 
-/// A template's `data/` below `root`, with the targets it runs.
+/// A template's `data/` below `root`, with the targets it runs and the files `data`.
 fn finish_data(
     mut z: zip::ZipWriter<Vec<u8>>,
     root: &str,
     targets: &[&str],
+    data: &[(String, Vec<u8>)],
 ) -> Result<Vec<u8>, Error> {
     let io = |e: std::io::Error| e.to_string();
     z.dir(&format!("{root}data/")).map_err(io)?;
+    for (name, bytes) in data {
+        z.file(&format!("{root}data/{name}"), 0o644, bytes)
+            .map_err(io)?;
+    }
     z.file(
         &format!("{root}data/targets"),
         0o644,
@@ -351,16 +371,20 @@ pub struct Template<'a> {
     pub appimage: bool,
     /// An iOS template: the package is an IPA, the code goes into the program (`macho`).
     pub ios: bool,
+    /// A Switch template: the package is the `.nro` alone, the code in its code section and
+    /// `data/` in its RomFS (`nro`).
+    pub nro: bool,
 }
 
-/// A target by its name in a template's `targets`.
 impl Template<'_> {
-    /// Whether the game's code is written into the program itself (iOS), which has room for one.
+    /// Whether the game's code is written into the program itself (iOS, the
+    /// Switch), which has room for one.
     pub fn code_in_program(&self) -> bool {
-        self.ios
+        self.ios || self.nro
     }
 }
 
+/// A target by its name in a template's `targets`.
 pub fn target_named(name: &str) -> Option<Target> {
     Target::from_name(name)
 }
@@ -386,6 +410,7 @@ pub fn template(bytes: &[u8]) -> Result<Template<'_>, Error> {
     let apk = entries.iter().any(|e| e.name == "AndroidManifest.xml");
     let appimage = entries.iter().any(|e| e.name == APPIMAGE_RUNTIME);
     let ios = data.starts_with("Payload/") && data.ends_with(".app/data/");
+    let nro = nro_program(&entries, &data).is_some();
     Ok(Template {
         entries,
         data,
@@ -393,6 +418,21 @@ pub fn template(bytes: &[u8]) -> Result<Template<'_>, Error> {
         apk,
         appimage,
         ios,
+        nro,
+    })
+}
+
+/// A template's Switch program: the `.nro` beside its `data/`.
+fn nro_program<'t, 'a>(
+    entries: &'t [zip::StoredEntry<'a>],
+    data: &str,
+) -> Option<&'t zip::StoredEntry<'a>> {
+    let root = data.strip_suffix("data/")?;
+    entries.iter().find(|e| {
+        !e.is_dir
+            && e.name
+                .strip_prefix(root)
+                .is_some_and(|n| !n.contains('/') && n.to_ascii_lowercase().ends_with(".nro"))
     })
 }
 
@@ -422,6 +462,10 @@ pub fn package<W: Write>(
         let plan = plan.ok_or("an AppImage needs the game's files listed first")?;
         return appimage(out, tpl, blobs, plan, game, progress);
     }
+    if tpl.nro {
+        let plan = plan.ok_or("a Switch package needs the game's files listed first")?;
+        return switch(out, tpl, blobs, plan, game, progress);
+    }
     if !tpl.apk {
         let mut z = zip::ZipWriter::new(out);
         write_contents(&mut z, tpl, blobs, game, 1, progress)?;
@@ -440,6 +484,74 @@ pub fn package<W: Write>(
     z.file_aligned(&format!("{}files.txt", tpl.data), 0o644, list.as_bytes(), 4)
         .map_err(io)?;
     apk::finish(z, key).map_err(io)
+}
+
+/// A Switch package: the template's `.nro` with the code in its code section and a RomFS of the
+/// template's `data/` (but `targets`) and the game's files below `game/` (`nro`).
+fn switch<W: Write>(
+    out: W,
+    tpl: &Template<'_>,
+    blobs: &[(Target, String, Vec<u8>)],
+    (dirs, files): &Listing,
+    game: &mut dyn FnMut(&mut dyn rc_media::Sink) -> Result<(), Error>,
+    progress: &mut dyn FnMut(u64),
+) -> Result<W, Error> {
+    let program = nro_program(&tpl.entries, &tpl.data).ok_or("Switch template: no program")?;
+    let code: Vec<(String, &[u8])> = blobs
+        .iter()
+        .map(|(_, exe, blob)| (exe.clone(), blob.as_slice()))
+        .collect();
+    let targets = format!("{}targets", tpl.data);
+    let extra: Vec<(String, &[u8])> = tpl
+        .entries
+        .iter()
+        .filter(|e| !e.is_dir && e.name != targets)
+        .filter_map(|e| Some((e.name.strip_prefix(&tpl.data)?.to_string(), &e.data[..])))
+        .collect();
+    let mut rom_dirs: Vec<String> = dirs.iter().map(|d| format!("game/{d}")).collect();
+    rom_dirs.push("game".into());
+    let mut rom_files: Vec<(String, u64)> = files
+        .iter()
+        .map(|(p, n)| (format!("game/{p}"), *n))
+        .collect();
+    rom_files.extend(extra.iter().map(|(p, d)| (p.clone(), d.len() as u64)));
+    let mut w = nro::NroWriter::new(out, &program.data, &code, &rom_dirs, &rom_files)?;
+    for (path, data) in &extra {
+        w.begin(path, data.len() as u64)?;
+        w.write(data)?;
+        w.end()?;
+    }
+    /// The game's files into the RomFS below `game/`.
+    struct RomSink<'w, 'p, W: Write> {
+        w: &'w mut nro::NroWriter<W>,
+        progress: &'p mut dyn FnMut(u64),
+    }
+    fn media_err(e: Error) -> rc_media::Error {
+        rc_media::Error::Io(std::io::Error::other(e))
+    }
+    impl<W: Write> rc_media::Sink for RomSink<'_, '_, W> {
+        fn dir(&mut self, _: &str) -> rc_media::Result<()> {
+            Ok(())
+        }
+        fn begin(&mut self, path: &str, size: u64) -> rc_media::Result<()> {
+            self.w
+                .begin(&format!("game/{path}"), size)
+                .map_err(media_err)
+        }
+        fn write(&mut self, data: &[u8]) -> rc_media::Result<()> {
+            self.w.write(data).map_err(media_err)?;
+            (self.progress)(data.len() as u64);
+            Ok(())
+        }
+        fn end(&mut self) -> rc_media::Result<()> {
+            self.w.end().map_err(media_err)
+        }
+    }
+    game(&mut RomSink {
+        w: &mut w,
+        progress,
+    })?;
+    w.finish()
 }
 
 /// The game's files into the zip below `prefix`, each collected whole first (the zip writer
@@ -762,10 +874,84 @@ pub fn folder_files(root: &std::path::Path, sink: &mut dyn rc_media::Sink) -> Re
 mod tests {
     use super::*;
 
+    /// A Switch package is the template's program alone: the code in its code section, the
+    /// game's files below `game/` and the template's licences in its RomFS.
+    #[test]
+    fn a_switch_package_is_one_program_with_everything_inside() {
+        let shell = nro::tests::program(0x4000, 0x2000);
+        assert!(
+            make_template("technomage", "switch", "technomage", &shell, None, &[], &[]).is_err()
+        );
+        assert!(
+            make_template(
+                "technomage",
+                "switch",
+                "technomage.nro",
+                b"MZ",
+                None,
+                &[],
+                &[]
+            )
+            .is_err()
+        );
+        let licences = vec![("LICENSES-Switch.txt".to_string(), b"ISC".to_vec())];
+        let zip = make_template(
+            "technomage",
+            "switch",
+            "technomage.nro",
+            &shell,
+            None,
+            &[],
+            &licences,
+        )
+        .unwrap();
+        let t = template(&zip).unwrap();
+        assert!(t.nro && !t.apk && !t.appimage && !t.ios);
+        let target = t.targets[0];
+        let blobs = vec![(target, "technomage.exe".to_string(), vec![5u8; 64])];
+        let plan: Listing = (
+            vec!["cd".to_string(), "cd/Mov".to_string()],
+            vec![
+                ("TechnoMage.exe".to_string(), 2),
+                ("cd/Mov/Intro.bik".to_string(), 3),
+            ],
+        );
+        let out = package(
+            Vec::new(),
+            &t,
+            &blobs,
+            Some(&plan),
+            &mut |sink| {
+                for (path, data) in [("cd/Mov/Intro.bik", &b"BIK"[..]), ("TechnoMage.exe", b"MZ")] {
+                    sink.begin(path, data.len() as u64)
+                        .map_err(|e| e.to_string())?;
+                    sink.write(data).map_err(|e| e.to_string())?;
+                    sink.end().map_err(|e| e.to_string())?;
+                }
+                Ok(())
+            },
+            None,
+            &mut |_| {},
+        )
+        .unwrap();
+        assert_eq!(&out[0x1000..0x1008], b"RCCODES\0");
+        let rom_at = u64::from_le_bytes(out[0x4000 + 40..0x4000 + 48].try_into().unwrap()) as usize;
+        let fs = &out[0x4000 + rom_at..];
+        assert_eq!(nro::romfs_file(fs, "game/TechnoMage.exe"), Some(&b"MZ"[..]));
+        assert_eq!(
+            nro::romfs_file(fs, "game/cd/Mov/Intro.bik"),
+            Some(&b"BIK"[..])
+        );
+        assert_eq!(
+            nro::romfs_file(fs, "LICENSES-Switch.txt"),
+            Some(&b"ISC"[..])
+        );
+    }
+
     #[test]
     fn an_ios_package_has_the_code_in_its_program() {
         let shell = macho::tests::program(1 << 16);
-        let zip = make_template("technomage", "ios", "technomage", &shell, None, &[]).unwrap();
+        let zip = make_template("technomage", "ios", "technomage", &shell, None, &[], &[]).unwrap();
         let t = template(&zip).unwrap();
         assert!(t.ios);
         assert_eq!(t.data, "Payload/TechnoMage.app/data/");
@@ -792,13 +978,16 @@ mod tests {
         assert_eq!(&program.data[off..off + 8], b"RCCODES\0");
         assert!(program.data.windows(blob.len()).any(|w| w == &blob[..]));
         // A shell without the section is no iOS shell.
-        assert!(make_template("technomage", "ios", "technomage", b"shell", None, &[]).is_err());
+        assert!(
+            make_template("technomage", "ios", "technomage", b"shell", None, &[], &[]).is_err()
+        );
         // With icons: in the app, named in its Info.plist.
         let icons: Vec<(String, Vec<u8>)> = IOS_ICON_SIZES
             .iter()
             .map(|(n, _)| (n.to_string(), b"png".to_vec()))
             .collect();
-        let zip = make_template("technomage", "ios", "technomage", &shell, None, &icons).unwrap();
+        let zip =
+            make_template("technomage", "ios", "technomage", &shell, None, &icons, &[]).unwrap();
         let entries = zip::read_stored(&zip).unwrap();
         for (n, _) in IOS_ICON_SIZES {
             assert!(
@@ -821,7 +1010,16 @@ mod tests {
 
     #[test]
     fn a_macos_template_is_an_app() {
-        let zip = make_template("technomage", "macos", "technomage", b"shell", None, &[]).unwrap();
+        let zip = make_template(
+            "technomage",
+            "macos",
+            "technomage",
+            b"shell",
+            None,
+            &[],
+            &[],
+        )
+        .unwrap();
         let t = template(&zip).unwrap();
         assert_eq!(t.data, "TechnoMage.app/Contents/MacOS/data/");
         assert_eq!(t.targets.len(), 2);

@@ -6,7 +6,7 @@
 #   tools/build-web SITE_DIR [TEMPLATE_DIR [WEB_SHELL_DIR]]
 #
 # TEMPLATE_DIR holds TheSting-<system>.zip for windows, windows-arm64, linux, linux-arm64,
-# macos, android and ios (made by `recomp template`); those present are copied, those missing
+# macos, android, ios and switch (made by `recomp template`); those present are copied, those missing
 # (a job that failed) are off in the site's platforms.json. The browser player's
 # runtime (thesting-web) is built for wasm32 and goes to
 # player/thesting.wasm; WEB_SHELL_DIR, if given, is copied over player/ too.
@@ -39,7 +39,7 @@ cp platforms.json "$site/platforms.json"
 on() { python3 -c 'import json, sys; sys.exit(0 if json.load(open("platforms.json")).get(sys.argv[1], True) else 1)' "$1"; }
 if [ -n "$templates" ]; then
     missing=()
-    for s in windows windows-arm64 linux linux-arm64 macos android ios; do
+    for s in windows windows-arm64 linux linux-arm64 macos android ios switch; do
         if on "$s" && [ -f "$templates/TheSting-$s.zip" ]; then
             cp "$templates/TheSting-$s.zip" "$site/templates/"
         elif on "$s"; then

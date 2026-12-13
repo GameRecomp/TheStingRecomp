@@ -48,6 +48,12 @@ function systems() {
       type: { description: 'iOS app', accept: { 'application/octet-stream': ['.ipa'] } },
       after: t('after_ios', { app }),
     },
+    switch: {
+      label: 'Nintendo Switch',
+      file: `${app}.nro`,
+      type: { description: 'Switch homebrew', accept: { 'application/octet-stream': ['.nro'] } },
+      after: t('after_switch', { app }),
+    },
     web: {
       label: 'Browser',
       web: true,
@@ -690,7 +696,7 @@ fetch('platforms.json', { cache: 'no-cache' })
   .then((r) => (r.ok ? r.json() : {}))
   .catch(() => ({}))
   .then((on) => {
-    for (const system of ['windows', 'linux', 'macos', 'android', 'ios', 'web']) {
+    for (const system of ['windows', 'linux', 'macos', 'android', 'ios', 'switch', 'web']) {
       if (on[system] === false) offAlways.set(system, t('off_site'));
     }
     // ARM64 builds of Windows and Linux (windows-arm64, linux-arm64).

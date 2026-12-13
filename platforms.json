@@ -6,5 +6,6 @@
   "macos": true,
   "android": true,
   "ios": true,
+  "switch": true,
   "web": true
 }

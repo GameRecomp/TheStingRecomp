@@ -63,8 +63,33 @@ jobs:
         with:
           name: template-ios
           path: build/templates
+  switch:
+    # The Nintendo Switch shell (a homebrew .nro with the code section the converter fills,
+    # rc_convert::nro) in devkitPro's devkita64 image, pinned by digest: Rust's std built for the
+    # Switch from switch/rust-toolchain.toml's nightly, wgpu with switch/wgpu-horizon.patch
+    # (tools/build-switch pins and checks them).
+    runs-on: ubuntu-latest
+    container:
+      image: devkitpro/devkita64@sha256:1fc388c3a0d34bd2045a6dadcb1020e069d5f876a187fd705de14b4440c00282
+    steps:
+      - uses: actions/checkout@v4
+      - name: Shell
+        run: |
+          tools/build-switch build/TheSting-shell.nro
+          echo "${CARGO_HOME:-$HOME/.cargo}/bin" >> "$GITHUB_PATH"
+      - name: Template
+        run: |
+          rustup toolchain install
+          cargo build --profile dist -p rc-cli
+          mkdir -p build/templates
+          target/dist/recomp template --game thesting --system switch \
+            --shell build/TheSting-shell.nro -o build/templates/TheSting-switch.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: template-switch
+          path: build/templates
   converter:
-    needs: [android, ios]
+    needs: [android, ios, switch]
     strategy:
       fail-fast: false
       matrix:
@@ -122,6 +147,10 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: template-ios
+          path: dist/templates
+      - uses: actions/download-artifact@v4
+        with:
+          name: template-switch
           path: dist/templates
       - name: Shell template
         shell: bash
