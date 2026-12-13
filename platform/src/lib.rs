@@ -682,17 +682,20 @@ pub mod cursor {
 pub mod window {
     use std::sync::{Mutex, OnceLock};
 
-    /// The size in pixels, of the window when it is not full screen, and whether it is.
+    /// The size in pixels, of the window when it fills no screen, and whether it is maximized or in
+    /// full screen.
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub struct State {
         pub width: u32,
         pub height: u32,
+        pub maximized: bool,
         pub fullscreen: bool,
     }
 
     static START: Mutex<State> = Mutex::new(State {
         width: 1280,
         height: 960,
+        maximized: false,
         fullscreen: false,
     });
     static CHANGED: OnceLock<fn(State)> = OnceLock::new();
@@ -702,6 +705,7 @@ pub mod window {
         let sane = (320..=16384).contains(&s.width) && (240..=16384).contains(&s.height);
         let mut start = START.lock().expect("window");
         *start = State {
+            maximized: s.maximized,
             fullscreen: s.fullscreen,
             ..if sane { s } else { *start }
         };
@@ -719,18 +723,19 @@ pub mod window {
     }
 
     /// The size the picture is shown at, also before the window is open: the one it opens with,
-    /// or the screen's, which is known once the window has been full screen for a moment.
+    /// or the screen's, which is known once the window has filled it for a moment.
     pub fn size() -> (u32, u32) {
         let now = crate::render::output;
         let s = start();
         if !EXPECTED.load(std::sync::atomic::Ordering::Relaxed) {
             return now();
         }
-        if !s.fullscreen && now().0 == 0 {
+        let filled = s.fullscreen || s.maximized;
+        if !filled && now().0 == 0 {
             return (s.width, s.height);
         }
         #[cfg(not(target_family = "wasm"))]
-        if s.fullscreen {
+        if filled {
             let (mut size, mut same) = (now(), 0);
             for _ in 0..1000 {
                 std::thread::sleep(std::time::Duration::from_millis(10));

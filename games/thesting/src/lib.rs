@@ -494,17 +494,19 @@ fn settings() {
     rc_platform::window::start_as(State {
         width: size("width", 1280),
         height: size("height", 720),
+        maximized: rc_hle::config::flag(WINDOW, "maximized", false),
         fullscreen: rc_hle::config::flag(WINDOW, "fullscreen", false),
     });
     rc_platform::window::on_change(|s| {
         rc_hle::config::set(WINDOW, "width", s.width);
         rc_hle::config::set(WINDOW, "height", s.height);
+        rc_hle::config::set(WINDOW, "maximized", s.maximized);
         rc_hle::config::set(WINDOW, "fullscreen", s.fullscreen);
         rc_hle::config::save();
     });
 }
 
-/// The settings' section of the window: its size, and whether it is full screen.
+/// The settings' section of the window: its size, and whether it is maximized or in full screen.
 const WINDOW: &str = "window";
 
 /// The program: the game in a window (or headless, see [`Args`]).

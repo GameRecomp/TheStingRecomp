@@ -94,6 +94,7 @@ pub fn run(title: &str, guest: impl FnOnce() + Send + 'static) -> ! {
     let start = crate::window::State {
         width,
         height,
+        maximized: start.maximized && asked.is_none(),
         ..start
     };
     crate::window::start_as(start);
@@ -899,43 +900,80 @@ fn from_game(win: &Window, screen: &Screen, p: (i32, i32)) -> Vec2 {
     )
 }
 
-/// Tells of a new size or full screen (`crate::window`) once it has stayed for half a second, or
-/// when the window closes.
+/// What [`remember_window`] knows of the window.
+#[derive(Default)]
+struct Remembered {
+    /// As it was told last.
+    told: Option<crate::window::State>,
+    /// As it is since a moment ago, not told yet.
+    new: Option<(crate::window::State, std::time::Instant)>,
+    /// Opened maximized or in full screen: the state it still has to be given as a window (it has
+    /// no size of its own to go back to otherwise, and is maximized once it is there).
+    give: Option<crate::window::State>,
+    /// Its size while it filled the screen: not its own when it still has it on the way back.
+    filled: Option<(u32, u32)>,
+}
+
+/// Tells of a new size, of maximized and full screen (`crate::window`) once it has stayed for half
+/// a second, or when the window closes.
 fn remember_window(
-    windows: Query<&Window>,
+    mut windows: Query<(Entity, &mut Window)>,
     closed: MessageReader<WindowCloseRequested>,
-    mut told: Local<Option<crate::window::State>>,
-    mut new: Local<Option<(crate::window::State, std::time::Instant)>>,
+    mut r: Local<Remembered>,
+    _main_thread: bevy::ecs::system::NonSendMarker,
 ) {
-    let Ok(win) = windows.single() else {
+    let Ok((entity, mut win)) = windows.single_mut() else {
         return;
     };
-    let before = *told.get_or_insert_with(crate::window::start);
-    let fullscreen = win.mode != WindowMode::Windowed;
-    let (width, height) = if fullscreen {
-        // The window's own size is the one to come back to.
-        (before.width, before.height)
-    } else {
-        (win.physical_width(), win.physical_height())
+    let before = match r.told {
+        Some(s) => s,
+        None => {
+            let s = crate::window::start();
+            r.told = Some(s);
+            r.give = (s.fullscreen || s.maximized).then_some(s);
+            s
+        }
     };
-    let now = crate::window::State {
-        width,
-        height,
-        fullscreen,
-    };
-    if now == before || width == 0 || height == 0 {
-        *new = None;
+    let size = (win.physical_width(), win.physical_height());
+    if size.0 == 0 || size.1 == 0 {
         return;
     }
-    let since = match *new {
+    // The window's own size is the one to come back to.
+    let mut now = crate::window::State {
+        fullscreen: win.mode != WindowMode::Windowed,
+        ..before
+    };
+    if now.fullscreen {
+        r.filled = Some(size);
+    } else if let Some(s) = r.give.take() {
+        win.resolution.set_physical_resolution(s.width, s.height);
+        if s.maximized {
+            win.set_maximized(true);
+        }
+        return;
+    } else {
+        now.maximized = bevy::winit::WINIT_WINDOWS
+            .with_borrow(|ww| ww.get_window(entity).is_some_and(|w| w.is_maximized()));
+        if now.maximized {
+            r.filled = Some(size);
+        } else if r.filled != Some(size) {
+            (now.width, now.height) = size;
+            r.filled = None;
+        }
+    }
+    if now == before {
+        r.new = None;
+        return;
+    }
+    let since = match r.new {
         Some((s, t)) if s == now => t,
         _ => std::time::Instant::now(),
     };
-    *new = Some((now, since));
+    r.new = Some((now, since));
     if since.elapsed().as_millis() >= 500 || !closed.is_empty() {
         crate::window::changed(now);
-        *told = Some(now);
-        *new = None;
+        r.told = Some(now);
+        r.new = None;
     }
 }
 
