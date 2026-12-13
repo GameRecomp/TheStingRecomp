@@ -304,16 +304,45 @@ pub(crate) fn present_mode(mut windows: Query<&mut Window>) {
     }
 }
 
+/// The window drawn again at the latest after this long without a new frame.
+const REDRAW: std::time::Duration = std::time::Duration::from_millis(240);
+
+/// The window as it was last drawn: when, and its size.
+#[derive(Default)]
+pub(crate) struct Drawn(Option<(std::time::Instant, UVec2)>);
+
+/// The game's latest frame into the screen's sprite. The camera is on only when there is
+/// something new to draw: Bevy also runs for each input (a finger held on a phone's screen sends
+/// some hundred a second, a mouse up to a thousand), which the game is to have at once, but
+/// drawing the same picture again for each kept the GPU busy and the game's renderer waiting for
+/// it (its submits: 3 ms a frame on a phone while a finger held the directional pad).
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn show_frame(
     mut commands: Commands,
     mut screen: ResMut<Screen>,
     mut images: ResMut<Assets<Image>>,
     mut sprites: Query<&mut Sprite>,
     windows: Query<&Window>,
+    mut cameras: Query<&mut Camera>,
+    mut drawn: Local<Drawn>,
     mut shot: Local<bool>,
 ) {
     let f = crate::latest_frame();
     window_shot(&mut commands, f.number, &mut shot);
+    let new = f.number != screen.shown;
+    let size = windows.single().map_or(UVec2::ZERO, Window::physical_size);
+    let draw = new
+        || drawn
+            .0
+            .is_none_or(|(at, was)| was != size || at.elapsed() >= REDRAW);
+    if draw {
+        drawn.0 = Some((std::time::Instant::now(), size));
+    }
+    for mut c in &mut cameras {
+        if c.is_active != draw {
+            c.is_active = draw;
+        }
+    }
     if f.number != screen.shown && f.width > 0 {
         screen.shown = f.number;
         screen.game = f.game;

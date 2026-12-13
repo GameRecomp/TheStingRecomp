@@ -158,8 +158,9 @@ pub fn run(title: &str, guest: impl FnOnce() + Send + 'static) -> ! {
         // Drawn when the game hands over a frame (`wake_on_frames`) or input comes, not on every
         // refresh of the display: each drawing waits on the GPU for a free image of the window
         // (with vsync), and the game's work, on the same device, queued behind it waited too (a
-        // phone at 50 to 90 frames a second even at the game's size). A frame at least every
-        // quarter second keeps the gamepads read.
+        // phone at 50 to 90 frames a second even at the game's size). Input alone is only handed
+        // on, without drawing (`show_frame`). A turn at least every quarter second keeps the
+        // gamepads read.
         .insert_resource(bevy::winit::WinitSettings {
             focused_mode: bevy::winit::UpdateMode::reactive(std::time::Duration::from_millis(250)),
             unfocused_mode: bevy::winit::UpdateMode::reactive_low_power(
