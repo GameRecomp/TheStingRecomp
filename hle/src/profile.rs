@@ -247,7 +247,8 @@ fn details(own: &[u64; NAMES.len()], total: u64) {
         return;
     }
     let t = |s: S| own[s as usize];
-    let measured: u64 = own.iter().sum();
+    // The frame before, drawn beside the others, is not part of this one's time.
+    let measured = own.iter().sum::<u64>() - t(S::RenderThread);
     let parts = [
         total,
         total.saturating_sub(measured),
