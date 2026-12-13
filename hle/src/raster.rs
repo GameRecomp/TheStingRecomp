@@ -931,6 +931,43 @@ impl Target {
     }
 }
 
+/// The lines of a draw (`strip`: each vertex the next line's start too), each as two triangles: a
+/// pixel of the game's wide, over the pixels from its start up to its end, as Direct3D draws it.
+/// They are faced as `cull` (the state's) lets through; a line has no back.
+fn lines(verts: &[Vert], order: &[usize], strip: bool, flat: bool, cull: u32) -> Vec<Vert> {
+    let mut out = Vec::new();
+    let step = if strip { 1 } else { 2 };
+    for k in (0..order.len().saturating_sub(1)).step_by(step) {
+        let (a, mut b) = (verts[order[k]], verts[order[k + 1]]);
+        if a.rhw <= 0.0 || b.rhw <= 0.0 {
+            continue;
+        }
+        if flat {
+            (b.diffuse, b.specular) = (a.diffuse, a.specular);
+        }
+        // Half a pixel to each side of it, across its longer way.
+        let (x, y) = if (b.x - a.x).abs() >= (b.y - a.y).abs() {
+            (0.0, 0.5)
+        } else {
+            (0.5, 0.0)
+        };
+        let side = |v: &Vert, s: f32| Vert {
+            x: v.x + s * x,
+            y: v.y + s * y,
+            clip: None,
+            ..*v
+        };
+        let [p, q, r, t] = [side(&a, -1.0), side(&b, -1.0), side(&b, 1.0), side(&a, 1.0)];
+        let area = (q.x - p.x) * (r.y - p.y) - (r.x - p.x) * (q.y - p.y);
+        if (cull == 2) == (area > 0.0) {
+            out.extend([p, r, q, p, t, r]);
+        } else {
+            out.extend([p, q, r, p, r, t]);
+        }
+    }
+    out
+}
+
 /// Draw one primitive (D3DPRIMITIVETYPE: 1 points, 2 line list, 3 line strip, 4 triangle list,
 /// 5 strip, 6 fan) into the state's render target.
 pub fn draw(m: Mem, st: &State, primitive: u32, fvf: u32, data: &[u8], indices: &[u16]) {
@@ -959,7 +996,7 @@ pub fn draw_into(
 ) {
     let z = z.filter(|_| rs(st, RS_ZENABLE, 1) != 0);
     let target = Target { info, z };
-    let verts = vertices(m, st, fvf, data);
+    let mut verts = vertices(m, st, fvf, data);
     if verts.is_empty() {
         return;
     }
@@ -974,6 +1011,11 @@ pub fn draw_into(
     };
     let mut tris = Vec::new();
     match primitive {
+        2 | 3 => {
+            let flat = rs(st, RS_SHADEMODE, 2) == 1;
+            verts = lines(&verts, &idx, primitive == 3, flat, rs(st, RS_CULLMODE, 3));
+            tris.extend((0..verts.len() / 3).map(|k| (3 * k, 3 * k + 1, 3 * k + 2)));
+        }
         4 => {
             for t in idx.as_chunks::<3>().0 {
                 tris.push((t[0], t[1], t[2]));
@@ -993,7 +1035,7 @@ pub fn draw_into(
                 tris.push((idx[0], idx[i - 1], idx[i]));
             }
         }
-        _ => return, // points and lines: not used for the game's look
+        _ => return, // points: the game draws none
     }
     let mut textures: [Option<Texture>; 2] = [None, None];
     for (s, slot) in textures.iter_mut().enumerate() {
@@ -1276,9 +1318,24 @@ pub fn gpu_draw(
     indices: &[u16],
 ) -> Option<rc_platform::gpu::Draw> {
     use rc_platform::gpu;
-    let verts = vertices(m, st, fvf, data);
+    let mut verts = vertices(m, st, fvf, data);
     if verts.is_empty() {
         return None;
+    }
+    let (mut primitive, mut indices) = (primitive, indices);
+    if matches!(primitive, 2 | 3) {
+        let order: Vec<usize> = if indices.is_empty() {
+            (0..verts.len()).collect()
+        } else {
+            let all = indices.iter().map(|&i| usize::from(i));
+            all.filter(|&i| i < verts.len()).collect()
+        };
+        let flat = rs(st, RS_SHADEMODE, 2) == 1;
+        verts = lines(&verts, &order, primitive == 3, flat, rs(st, RS_CULLMODE, 3));
+        (primitive, indices) = (4, &[]);
+        if verts.is_empty() {
+            return None;
+        }
     }
     // The vertices in order without indices, else those the indices name (the ones past the
     // vertices left out, which no game's draw should have: a list made only then).
@@ -1583,6 +1640,62 @@ pub fn from_rgba8(m: Mem, s: &SurfaceInfo, rgba: &[u8]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A line as Direct3D draws it: a pixel wide, its end not drawn, whichever way round it goes
+    /// and whatever is culled (the frame around the chosen place in the game's book).
+    #[test]
+    fn lines_are_a_pixel_wide() {
+        let at = |x: f32, y: f32, red: f32| {
+            let mut v = Vert {
+                x,
+                y,
+                z: 0.0,
+                rhw: 1.0,
+                diffuse: [0.0; 4],
+                specular: [0.0; 4],
+                uv: [[0.0; 2]; 2],
+                eye_z: 0.0,
+                clip: None,
+            };
+            v.diffuse[0] = red;
+            v
+        };
+        // The pixels (centres on whole coordinates) inside one of the triangles.
+        let covered = |t: &[Vert]| {
+            let mut out = Vec::new();
+            for (x, y) in (0..12).flat_map(|y| (0..12).map(move |x| (x, y))) {
+                let (px, py) = (x as f32 + 0.01, y as f32 + 0.01);
+                let inside = t.as_chunks::<3>().0.iter().any(|[a, b, c]| {
+                    let e =
+                        |p: &Vert, q: &Vert| (q.x - p.x) * (py - p.y) - (q.y - p.y) * (px - p.x);
+                    let s = [e(a, b), e(b, c), e(c, a)];
+                    s.iter().all(|&v| v > 0.0) || s.iter().all(|&v| v < 0.0)
+                });
+                if inside {
+                    out.push((x, y));
+                }
+            }
+            out
+        };
+        let verts = [at(2.0, 3.0, 1.0), at(7.0, 3.0, 0.0), at(7.0, 9.0, 0.5)];
+        for cull in [1, 2, 3] {
+            let t = lines(&verts, &[0, 1], false, false, cull);
+            assert_eq!(covered(&t), [(2, 3), (3, 3), (4, 3), (5, 3), (6, 3)]);
+            // Faced as the state lets through.
+            for [a, b, c] in t.as_chunks::<3>().0 {
+                let area = (b.x - a.x) * (c.y - a.y) - (c.x - a.x) * (b.y - a.y);
+                assert!(!(cull == 2 && area > 0.0 || cull == 3 && area < 0.0));
+            }
+            let t = lines(&verts, &[1, 2], false, false, cull);
+            assert_eq!(covered(&t).len(), 6);
+        }
+        // A strip: each vertex the next line's start; a list: two each, an odd one left out.
+        assert_eq!(lines(&verts, &[0, 1, 2], true, false, 1).len(), 12);
+        assert_eq!(lines(&verts, &[0, 1, 2], false, false, 1).len(), 6);
+        // Flat: the first vertex's colour.
+        let t = lines(&verts, &[0, 1], false, true, 1);
+        assert!(t.iter().all(|v| v.diffuse[0] == 1.0));
+    }
 
     #[test]
     fn sixteen_bit_table_round_trips() {
