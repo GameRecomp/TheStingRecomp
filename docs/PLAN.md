@@ -26,7 +26,7 @@ and wins where the two disagree.
    layer (`rc-platform`), shell, shard crates, converter (CLI and browser page), CI and packaging, imported at a
    pinned commit. Shared code stays general so fixes travel both ways.
 6. **Faithful.** The game logic is the original code, at the game's own resolutions. Improvements (widescreen,
-   native resolution, gamepad, touch) come after v0.1 as switches (M10), as TechnoMageRecomp did.
+   native resolution, gamepad, touch) come last, as switches (M10), as TechnoMageRecomp did.
 7. **Abandonware download built in.** The converter (CLI and page) fetches the medium of the chosen language from a
    **fixed archive.org URL** in the manifest, checks it by SHA-256 and converts it; a local copy works too.
 
@@ -78,7 +78,7 @@ The game, measured from the German cover CD (details in [RESEARCH.md](RESEARCH.m
 ```
  M0 ─ M1 ─ M2 ─ M3 ─ M4 boots (CRT, MFC, window) ─ M5 picture (D3D8 + DDraw) ─ M6 sound, music, video ─ M7 in game ─ M9 release
                 └──── M3c C++ runtime: msvcrt + C++ EH + MFC lifted (parallel from M2) ──┘          └─ M8 converter, platforms
-                                                                                              M10 improvements (after v0.1)
+                                                                                              M10 improvements
 ```
 
 German leads (the only plain executable of the 1.x line); English follows from M7 with whatever executable the
@@ -102,8 +102,8 @@ Status: ✅ done · 🔶 in progress · ⬜ not started
 | M6  | Sound, music and video | ✅ | DirectSound buffers (the sounds), the music from the CD's audio tracks through MCI `cdaudio` (with the mixer's volume), the MPEG-1 intro and cut scenes through DirectShow's streams (our own decoder), timers. |
 | M7  | In game | 🔶 | The German campaign can be played through: planning, the city, burglaries, the gang; saves load; English starts and plays a burglary; scripted soak runs without trap. |
 | M8  | Converter and platforms | 🔶 | `recomp convert` and the browser page download (or take) the medium of the chosen language and produce Windows, Linux, macOS, Android, iOS and browser builds; all start and reach the city. |
-| M9  | **Release v0.1** | ⬜ | Played through on Linux, Windows and in the browser; release notes with the known issues. |
-| M10 | Improvements | 🔶 | After v0.1, each a switch: widescreen without stretching, native resolution, antialiasing, a frame rate limit, gamepad, touch, the information page. |
+| M9  | **Release v1.0.0** | ⬜ | Played through on Linux, Windows and in the browser; release notes with the known issues. |
+| M10 | Improvements | 🔶 | Each a switch: widescreen without stretching, native resolution, antialiasing, a frame rate limit, gamepad, touch, the information page. |
 
 ### M0 – Foundation
 
@@ -308,13 +308,13 @@ Binary treatment (German; the others in TARGETS):
 - [x] **Upstream sync** with TechnoMageRecomp: its shared changes from `48d90c3` to `1d61f23` (its 1.0.0) taken over,
       later ones one by one (decision log)
 
-### M9 – Release v0.1
+### M9 – Release v1.0.0
 
 - [ ] Played through on Linux, Windows and in the browser, German and English
 - [ ] Release notes with the known issues (`docs/RELEASE-NOTES.md`); README for players
-- [ ] Tag `v0.1.0`, the release workflow attaches the converter
+- [ ] Tag `v1.0.0` (the version is set, dated 2026-12-14; what is changed until the tag belongs to it), the release workflow attaches the converter
 
-### M10 – Improvements (after v0.1)
+### M10 – Improvements
 
 - [x] The video page's switches: the game's three (shadow maps, mipmaps, high-resolution textures) always on
       (their registry values fixed), its page shows one of ours instead, "Widescreen" in the release's language
@@ -486,3 +486,4 @@ archive.org; the saves' format (only for an editor).
 | 2026-12-14 | **Calls into Windows by a table, a known mesh by its sphere, what is counted by one thread only**: an import's address found its function through two locks each time; a mesh was looked for on the screen by the eight corners of its box; and the render thread let go of a batch's textures and meshes while the game's took hold of the same ones for the next, so their counters went from one processor's cache to the other's. 15.8 ms a frame instead of 16.4 (three pairs). |
 | 2026-12-14 | **The x87 registers are followed while translating** (`rc-emit-native::x87::Stack`). Each operation looked for the top of the stack, its register and the tag word in memory and wrote them back; in a straight piece of code it is known which finds what. Values stay in the host's registers now, and are written back before a jump to a place with other ways to it, a call, a return. What is left in a register that was emptied is not (no program asks for it). A product of two matrices, which The Sting makes thousands of a frame, is 7 kB of code instead of 17. `tests/x87.rs` runs 3,000 random pieces of code with jumps and calls of the runtime both ways: the same to the last bit, but for what is made of a NaN's sign. The game's own code takes 7.8 ms a frame instead of 9.2 (three pairs, the same program with either code); the packages gain it too, on ARM as well. |
 | 2026-12-14 | **The app is *Der Clou! 2* on a German system**, elsewhere it keeps its name. The system's language decides, not the release's: a phone and a desktop name an app before it runs, and a package may hold several languages. Android has it as a resource, iOS and macOS in `InfoPlist.strings`, the Switch in its NACP's German entry, Linux had it in the desktop entry; the window's title and the converter's page follow. Files and folders stay `TheSting`. |
+| 2026-12-14 | **The first release is 1.0.0**, not 0.1.0, as the maintainer decided; not tagged yet, and changes go into it until it is. |

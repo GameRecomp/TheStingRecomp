@@ -4272,11 +4272,11 @@ dependencies = [
 
 [[package]]
 name = "rc-abi"
-version = "0.1.0"
+version = "1.0.0"
 
 [[package]]
 name = "rc-cli"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "rc-convert",
  "rc-discover",
@@ -4295,7 +4295,7 @@ dependencies = [
 
 [[package]]
 name = "rc-convert"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "crc32fast",
  "miniz_oxide 0.8.9",
@@ -4314,7 +4314,7 @@ dependencies = [
 
 [[package]]
 name = "rc-discover"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "iced-x86",
  "rc-pe",
@@ -4323,7 +4323,7 @@ dependencies = [
 
 [[package]]
 name = "rc-emit-native"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "cranelift-codegen",
  "cranelift-frontend",
@@ -4333,7 +4333,7 @@ dependencies = [
 
 [[package]]
 name = "rc-emit-rust"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "rc-emit-wasm",
  "rc-ir",
@@ -4341,7 +4341,7 @@ dependencies = [
 
 [[package]]
 name = "rc-emit-wasm"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "rc-ir",
  "wasm-encoder",
@@ -4350,7 +4350,7 @@ dependencies = [
 
 [[package]]
 name = "rc-hle"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "ab_glyph",
  "ab_glyph_rasterizer",
@@ -4364,11 +4364,11 @@ dependencies = [
 
 [[package]]
 name = "rc-ir"
-version = "0.1.0"
+version = "1.0.0"
 
 [[package]]
 name = "rc-manifest"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "serde",
  "sha2",
@@ -4377,7 +4377,7 @@ dependencies = [
 
 [[package]]
 name = "rc-media"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "crc32fast",
  "flate2",
@@ -4388,15 +4388,15 @@ dependencies = [
 
 [[package]]
 name = "rc-mpeg"
-version = "0.1.0"
+version = "1.0.0"
 
 [[package]]
 name = "rc-pe"
-version = "0.1.0"
+version = "1.0.0"
 
 [[package]]
 name = "rc-platform"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "bevy",
  "blake3",
@@ -4415,7 +4415,7 @@ dependencies = [
 
 [[package]]
 name = "rc-runtime"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "libc",
  "memmap2",
@@ -4426,11 +4426,11 @@ dependencies = [
 
 [[package]]
 name = "rc-unpack"
-version = "0.1.0"
+version = "1.0.0"
 
 [[package]]
 name = "rc-web"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "js-sys",
  "rc-convert",
@@ -4439,7 +4439,7 @@ dependencies = [
 
 [[package]]
 name = "rc-x86"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "iced-x86",
  "rc-discover",
@@ -5009,7 +5009,7 @@ dependencies = [
 
 [[package]]
 name = "thesting"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "jpeg-encoder",
  "rc-abi",
@@ -5088,7 +5088,7 @@ dependencies = [
 
 [[package]]
 name = "thesting-save"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "png",
  "serde_json",
@@ -5096,455 +5096,455 @@ dependencies = [
 
 [[package]]
 name = "thesting-shard-00"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "rc-abi",
 ]
 
 [[package]]
 name = "thesting-shard-01"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "rc-abi",
 ]
 
 [[package]]
 name = "thesting-shard-02"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "rc-abi",
 ]
 
 [[package]]
 name = "thesting-shard-03"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "rc-abi",
 ]
 
 [[package]]
 name = "thesting-shard-04"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "rc-abi",
 ]
 
 [[package]]
 name = "thesting-shard-05"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "rc-abi",
 ]
 
 [[package]]
 name = "thesting-shard-06"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "rc-abi",
 ]
 
 [[package]]
 name = "thesting-shard-07"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "rc-abi",
 ]
 
 [[package]]
 name = "thesting-shard-08"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "rc-abi",
 ]
 
 [[package]]
 name = "thesting-shard-09"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "rc-abi",
 ]
 
 [[package]]
 name = "thesting-shard-10"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "rc-abi",
 ]
 
 [[package]]
 name = "thesting-shard-11"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "rc-abi",
 ]
 
 [[package]]
 name = "thesting-shard-12"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "rc-abi",
 ]
 
 [[package]]
 name = "thesting-shard-13"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "rc-abi",
 ]
 
 [[package]]
 name = "thesting-shard-14"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "rc-abi",
 ]
 
 [[package]]
 name = "thesting-shard-15"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "rc-abi",
 ]
 
 [[package]]
 name = "thesting-shard-16"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "rc-abi",
 ]
 
 [[package]]
 name = "thesting-shard-17"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "rc-abi",
 ]
 
 [[package]]
 name = "thesting-shard-18"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "rc-abi",
 ]
 
 [[package]]
 name = "thesting-shard-19"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "rc-abi",
 ]
 
 [[package]]
 name = "thesting-shard-20"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "rc-abi",
 ]
 
 [[package]]
 name = "thesting-shard-21"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "rc-abi",
 ]
 
 [[package]]
 name = "thesting-shard-22"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "rc-abi",
 ]
 
 [[package]]
 name = "thesting-shard-23"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "rc-abi",
 ]
 
 [[package]]
 name = "thesting-shard-24"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "rc-abi",
 ]
 
 [[package]]
 name = "thesting-shard-25"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "rc-abi",
 ]
 
 [[package]]
 name = "thesting-shard-26"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "rc-abi",
 ]
 
 [[package]]
 name = "thesting-shard-27"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "rc-abi",
 ]
 
 [[package]]
 name = "thesting-shard-28"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "rc-abi",
 ]
 
 [[package]]
 name = "thesting-shard-29"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "rc-abi",
 ]
 
 [[package]]
 name = "thesting-shard-30"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "rc-abi",
 ]
 
 [[package]]
 name = "thesting-shard-31"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "rc-abi",
 ]
 
 [[package]]
 name = "thesting-shard-32"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "rc-abi",
 ]
 
 [[package]]
 name = "thesting-shard-33"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "rc-abi",
 ]
 
 [[package]]
 name = "thesting-shard-34"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "rc-abi",
 ]
 
 [[package]]
 name = "thesting-shard-35"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "rc-abi",
 ]
 
 [[package]]
 name = "thesting-shard-36"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "rc-abi",
 ]
 
 [[package]]
 name = "thesting-shard-37"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "rc-abi",
 ]
 
 [[package]]
 name = "thesting-shard-38"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "rc-abi",
 ]
 
 [[package]]
 name = "thesting-shard-39"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "rc-abi",
 ]
 
 [[package]]
 name = "thesting-shard-40"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "rc-abi",
 ]
 
 [[package]]
 name = "thesting-shard-41"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "rc-abi",
 ]
 
 [[package]]
 name = "thesting-shard-42"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "rc-abi",
 ]
 
 [[package]]
 name = "thesting-shard-43"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "rc-abi",
 ]
 
 [[package]]
 name = "thesting-shard-44"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "rc-abi",
 ]
 
 [[package]]
 name = "thesting-shard-45"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "rc-abi",
 ]
 
 [[package]]
 name = "thesting-shard-46"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "rc-abi",
 ]
 
 [[package]]
 name = "thesting-shard-47"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "rc-abi",
 ]
 
 [[package]]
 name = "thesting-shard-48"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "rc-abi",
 ]
 
 [[package]]
 name = "thesting-shard-49"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "rc-abi",
 ]
 
 [[package]]
 name = "thesting-shard-50"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "rc-abi",
 ]
 
 [[package]]
 name = "thesting-shard-51"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "rc-abi",
 ]
 
 [[package]]
 name = "thesting-shard-52"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "rc-abi",
 ]
 
 [[package]]
 name = "thesting-shard-53"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "rc-abi",
 ]
 
 [[package]]
 name = "thesting-shard-54"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "rc-abi",
 ]
 
 [[package]]
 name = "thesting-shard-55"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "rc-abi",
 ]
 
 [[package]]
 name = "thesting-shard-56"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "rc-abi",
 ]
 
 [[package]]
 name = "thesting-shard-57"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "rc-abi",
 ]
 
 [[package]]
 name = "thesting-shard-58"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "rc-abi",
 ]
 
 [[package]]
 name = "thesting-shard-59"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "rc-abi",
 ]
 
 [[package]]
 name = "thesting-shard-60"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "rc-abi",
 ]
 
 [[package]]
 name = "thesting-shard-61"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "rc-abi",
 ]
 
 [[package]]
 name = "thesting-shard-62"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "rc-abi",
 ]
 
 [[package]]
 name = "thesting-shard-63"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "rc-abi",
 ]
 
 [[package]]
 name = "thesting-web"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "rc-hle",
  "rc-platform",

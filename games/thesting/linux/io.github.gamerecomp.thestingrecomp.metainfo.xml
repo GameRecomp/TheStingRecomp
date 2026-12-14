@@ -118,7 +118,7 @@
   </branding>
 
   <releases>
-    <release version="0.1.0" date="2026-12-13" type="development">
+    <release version="1.0.0" date="2026-12-14">
       <description>
         <p>The first version: all seven releases start; it has not been played through yet.</p>
         <p xml:lang="de">Die erste Version: alle sieben Ausgaben starten; durchgespielt ist sie noch nicht.</p>
