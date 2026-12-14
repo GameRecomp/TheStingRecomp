@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-//! A keyboard on the screen, for fingers and a game that asks for a text: drawn over the frame, the
+//! A keyboard on the screen, for fingers or a gamepad and a game that asks for a text: drawn over the frame, the
 //! same on every system (a phone's own one does not reach a game's window on all of them, a Switch
 //! or a Steam Deck has none that would). The game project says when it is wanted and which letters
 //! it has ([`show`], [`hide`]); a key is the window's message a real one's would be.
@@ -7,6 +7,7 @@
 use crate::user32;
 use ab_glyph::{point, Font as _, ScaleFont as _};
 use rc_platform::overlay::OverlayImage;
+use rc_platform::pad::{self, PadState};
 use rc_platform::touch::Phase;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::Mutex;
@@ -120,9 +121,25 @@ struct Board {
     large: bool,
     /// The fingers on it: which, on which key, when it acts again.
     held: Vec<(u64, usize, u64)>,
+    /// The key the gamepad is on, its state, and what it holds that acts again: when.
+    chosen: usize,
+    pad: PadState,
+    again: Option<(Act, u64)>,
+}
+
+/// What a gamepad does here.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Act {
+    /// To the next key that way.
+    Go(f32, f32),
+    Press(Key),
+    /// The key it is on.
+    Chosen,
 }
 
 static BOARD: Mutex<Option<Board>> = Mutex::new(None);
+/// The gamepad's state, also without a keyboard: what is held as one comes up does nothing on it.
+static HELD: Mutex<PadState> = Mutex::new(PadState::NONE);
 
 /// The large letter, where there is one that is a single letter.
 fn upper(c: char) -> char {
@@ -183,7 +200,91 @@ impl Board {
             // A name begins with a large letter.
             large: true,
             held: Vec::new(),
+            // (The first key below the digits.)
+            chosen: layout.rows.first().map_or(0, |r| r.chars().count()),
+            pad: *HELD.lock().expect("pad"),
+            again: None,
         }
+    }
+
+    /// What a gamepad's state asks for: its first in the order they are asked here.
+    fn asked(state: &PadState) -> Option<Act> {
+        let on = |b: u16| state.buttons & b != 0;
+        let (x, y) = state.direction();
+        let far = 16_000;
+        Some(match () {
+            _ if on(pad::CROSS) => Act::Chosen,
+            _ if on(pad::SQUARE) => Act::Press(Key::Back),
+            _ if on(pad::TRIANGLE) => Act::Press(Key::Shift),
+            _ if on(pad::CIRCLE) => Act::Press(Key::Cancel),
+            _ if on(pad::START) => Act::Press(Key::Done),
+            _ if y.unsigned_abs().max(x.unsigned_abs()) < far => return None,
+            _ if y.unsigned_abs() > x.unsigned_abs() => Act::Go(0.0, f32::from(y.signum())),
+            _ => Act::Go(f32::from(x.signum()), 0.0),
+        })
+    }
+
+    /// The gamepad's state changed.
+    fn pad(&mut self, state: PadState, now: u64) -> Vec<Sent> {
+        let before = std::mem::replace(&mut self.pad, state);
+        let (was, is) = (Self::asked(&before), Self::asked(&state));
+        if is == was {
+            return Vec::new();
+        }
+        self.again = is.map(|a| (a, now + REPEAT.0));
+        is.map_or(Vec::new(), |a| self.act(a))
+    }
+
+    fn act(&mut self, a: Act) -> Vec<Sent> {
+        match a {
+            Act::Go(x, y) => {
+                self.go(x, y);
+                Vec::new()
+            }
+            Act::Press(key) => self.press(key),
+            Act::Chosen => self.press(self.keys[self.chosen].1),
+        }
+    }
+
+    /// The gamepad to the nearest key to a side, or in the next row up or down; from the last to the
+    /// first.
+    fn go(&mut self, x: f32, y: f32) {
+        let middle = |i: usize| {
+            let r = self.keys[i].0;
+            (r[0] + r[2] / 2.0, r[1] + r[3] / 2.0)
+        };
+        let here = middle(self.chosen);
+        let high = self.keys[self.chosen].0[3];
+        let row = |i: usize| ((middle(i).1 - here.1) / high).round();
+        let wide = self.size.0 * 2.0;
+        let rows = 1.0
+            + self
+                .keys
+                .iter()
+                .map(|k| (k.0[1] / high).round())
+                .fold(0.0, f32::max)
+            - self
+                .keys
+                .iter()
+                .map(|k| (k.0[1] / high).round())
+                .fold(f32::INFINITY, f32::min);
+        let far = |&i: &usize| {
+            let (dx, dy) = (middle(i).0 - here.0, row(i));
+            if y != 0.0 {
+                let on = dy * y;
+                let on = if on > 0.0 { on } else { on + rows };
+                (on * wide + dx.abs(), dy != 0.0)
+            } else {
+                let on = dx * x;
+                (
+                    if on > 0.0 { on } else { on + wide },
+                    dy == 0.0 && dx != 0.0,
+                )
+            }
+        };
+        let others = (0..self.keys.len()).filter(|&i| i != self.chosen && far(&i).1);
+        let next = others.min_by(|a, b| far(a).0.total_cmp(&far(b).0));
+        self.chosen = next.unwrap_or(self.chosen);
     }
 
     /// The key at a point: the nearest one's, so the gaps between them are no holes.
@@ -248,6 +349,13 @@ impl Board {
 
     fn pass(&mut self, now: u64) -> Vec<Sent> {
         let mut sent = Vec::new();
+        if let Some((a, at)) = self.again {
+            let again = matches!(a, Act::Go(..) | Act::Press(Key::Back));
+            if again && now >= at {
+                self.again = Some((a, now + REPEAT.1));
+                sent.extend(self.act(a));
+            }
+        }
         for i in 0..self.held.len() {
             let (_, key, at) = self.held[i];
             if self.keys[key].1 == Key::Back && now >= at {
@@ -318,6 +426,17 @@ pub(crate) fn finger(id: u64, phase: Phase, x: f32, y: f32) -> bool {
     };
     send(sent);
     taken
+}
+
+/// The gamepad's state: whether the keyboard took it.
+pub(crate) fn pad(state: PadState) -> bool {
+    *HELD.lock().expect("pad") = state;
+    let sent = match BOARD.lock().expect("keyboard").as_mut() {
+        Some(b) => b.pad(state, rc_runtime::host::wall_ms()),
+        None => return false,
+    };
+    send(sent);
+    true
 }
 
 // --- The picture ----------------------------------------------------------------------------------
@@ -455,7 +574,8 @@ pub fn over(list: &mut Vec<OverlayImage>, scale: f32) {
         }
     }));
     // The keys under the fingers on their own: the whole is not made anew for each.
-    for &(_, i, _) in &b.held {
+    let led = rc_platform::gamepad::in_use().then_some(b.chosen);
+    for i in b.held.iter().map(|h| h.1).chain(led) {
         let (r, key) = (scaled(b.keys[i].0, scale), b.keys[i].1);
         list.push(picture(r, ("held", key, labels[i]), |canvas, at| {
             canvas.plate(within(r, at), PRESSED, 1.0, line);
@@ -503,6 +623,52 @@ mod tests {
         }
         assert_eq!(tap(&mut b, Key::Done), [Sent::Key(0x1c, 0x0d)]);
         assert!(b.keys.iter().all(|k| k.1 != Key::Letter('Ж')));
+    }
+
+    #[test]
+    fn a_gamepad_goes_from_key_to_key() {
+        let mut b = Board::new(LAYOUT, (640.0, 480.0));
+        b.pad = PadState::NONE;
+        let on = |b: &Board| b.keys[b.chosen].1;
+        assert_eq!(on(&b), Key::Letter('q'));
+        let mut now = 0;
+        let mut tap = |b: &mut Board, buttons: u16| {
+            now += 1000;
+            let state = PadState {
+                buttons,
+                ..PadState::NONE
+            };
+            let sent = b.pad(state, now);
+            assert!(b.pad(PadState::NONE, now + 50).is_empty());
+            sent
+        };
+        assert_eq!(tap(&mut b, pad::CROSS), [Sent::Char(b'Q')]);
+        for (way, key) in [
+            (pad::RIGHT, Key::Letter('w')),
+            (pad::DOWN, Key::Letter('s')),
+            (pad::LEFT, Key::Letter('a')),
+            // Round the ends.
+            (pad::LEFT, Key::Letter('ä')),
+            (pad::RIGHT, Key::Letter('a')),
+            (pad::UP, Key::Letter('q')),
+            (pad::UP, Key::Letter('1')),
+            (pad::UP, Key::Shift),
+            (pad::DOWN, Key::Letter('1')),
+        ] {
+            assert!(tap(&mut b, way).is_empty());
+            assert_eq!(on(&b), key);
+        }
+        assert_eq!(tap(&mut b, pad::CROSS), [Sent::Char(b'1')]);
+        assert_eq!(tap(&mut b, pad::SQUARE), [Sent::Key(0x0e, 0x08)]);
+        assert_eq!(tap(&mut b, pad::START), [Sent::Key(0x1c, 0x0d)]);
+        // Held it goes on.
+        let right = PadState {
+            buttons: pad::RIGHT,
+            ..PadState::NONE
+        };
+        b.pad(right, 100_000);
+        assert!(b.pass(100_000 + REPEAT.0).is_empty());
+        assert_eq!(on(&b), Key::Letter('3'));
     }
 
     #[test]

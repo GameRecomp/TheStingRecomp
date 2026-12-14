@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
-//! The game's one window that asks for a text (the name of a saved game, of a plan): with fingers a
-//! keyboard on the screen, in the release's language and code page.
+//! The game's one window that asks for a text (the name of a saved game, of a plan): with fingers or a
+//! gamepad a keyboard on the screen, in the release's language and code page.
 
 use super::*;
 use rc_hle::screen_keyboard::{self, Layout};
@@ -78,7 +78,8 @@ fn encode(c: char) -> Option<u8> {
 /// mouse or a gamepad, which take over as soon as they are used.
 pub fn update(m: Mem) {
     let asked = m.ld8(build().typing) != 0;
-    let screen = action_menu::screen(m).filter(|_| asked && rc_platform::touch::in_use());
+    let wanted = rc_platform::touch::in_use() || rc_platform::gamepad::in_use();
+    let screen = action_menu::screen(m).filter(|_| asked && wanted);
     let Some(((w, h), margin)) = screen else {
         return screen_keyboard::hide();
     };

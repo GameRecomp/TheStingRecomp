@@ -22,6 +22,7 @@ mod bevy_screen;
 /// The Nintendo Switch: its own Bevy host in the place of the one on winit.
 #[cfg(all(feature = "bevy", target_os = "horizon"))]
 pub use horizon::bevy_app;
+pub mod gamepad;
 pub mod gestures;
 #[cfg(feature = "gpu")]
 pub mod gpu;
@@ -67,9 +68,8 @@ pub enum Input {
     Cursor { x: i32, y: i32 },
     /// The touch screen's on-screen buttons held (bit `k`: button `k`, [`touch`]).
     TouchButtons { held: u32 },
-    /// The gamepads, as one PlayStation pad: the buttons held ([`pad`]'s bits) and the
-    /// direction (the left stick or the directional buttons, each -32768 to 32767, y down).
-    Pad { buttons: u16, x: i16, y: i16 },
+    /// The gamepads, as one PlayStation pad.
+    Pad(pad::PadState),
 }
 
 /// The touch screen's on-screen buttons (a game patch's, drawn by it): where they are (the
@@ -441,6 +441,65 @@ pub mod pad {
     /// How many buttons the joystick has.
     pub const BUTTONS: u32 = 12;
 
+    /// The directional buttons, which are none of the joystick's (its direction has them).
+    pub const UP: u16 = 1 << 12;
+    pub const RIGHT: u16 = 1 << 13;
+    pub const DOWN: u16 = 1 << 14;
+    pub const LEFT: u16 = 1 << 15;
+
+    /// The gamepads' state as one: each axis -32767 to 32767, y down; the triggers 0 to 255.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+    pub struct PadState {
+        /// The bits above.
+        pub buttons: u16,
+        pub stick: [i16; 2],
+        pub right: [i16; 2],
+        /// Left, right.
+        pub triggers: [u8; 2],
+    }
+
+    impl PadState {
+        pub const NONE: PadState = PadState {
+            buttons: 0,
+            stick: [0; 2],
+            right: [0; 2],
+            triggers: [0; 2],
+        };
+
+        /// From sticks (each -1 to 1, y down) and triggers (0 to 1) as the systems have them. A
+        /// trigger pressed past half is a button too.
+        pub fn new(
+            buttons: u16,
+            stick: (f32, f32),
+            right: (f32, f32),
+            triggers: (f32, f32),
+        ) -> PadState {
+            let axis = |v: f32| (v.clamp(-1.0, 1.0) * 32767.0) as i16;
+            let of = |b: u16, t: f32| if t > 0.5 { b } else { 0 };
+            // (A system that has them as buttons only: pressed or not.)
+            let trigger = |b: u16, t: f32| {
+                let t = if buttons & b != 0 { t.max(1.0) } else { t };
+                (t.clamp(0.0, 1.0) * 255.0) as u8
+            };
+            PadState {
+                buttons: buttons | of(L2, triggers.0) | of(R2, triggers.1),
+                stick: [axis(stick.0), axis(stick.1)],
+                right: [axis(right.0), axis(right.1)],
+                triggers: [trigger(L2, triggers.0), trigger(R2, triggers.1)],
+            }
+        }
+
+        /// The joystick's direction: the directional buttons, which push all the way, else the
+        /// left stick.
+        pub fn direction(&self) -> (i16, i16) {
+            let on = |b: u16| i16::from(self.buttons & b != 0) * 32767;
+            match (on(RIGHT) - on(LEFT), on(DOWN) - on(UP)) {
+                (0, 0) => (self.stick[0], self.stick[1]),
+                way => way,
+            }
+        }
+    }
+
     /// Whose buttons the gamepad has (what its face buttons are labelled).
     #[derive(Clone, Copy, PartialEq, Eq, Debug)]
     pub enum Style {
@@ -493,8 +552,14 @@ pub fn set_input_sink(f: fn(Input)) {
     let _ = INPUT_SINK.set(f);
 }
 
-/// Hand input to the HLE layer.
+/// Input from the system, for the HLE layer.
 pub fn input(i: Input) {
+    gamepad::other(&i);
+    hand_on(i);
+}
+
+/// Hand input to the HLE layer.
+fn hand_on(i: Input) {
     if let Some(f) = INPUT_SINK.get() {
         f(i);
     }

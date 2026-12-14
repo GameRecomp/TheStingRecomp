@@ -96,12 +96,17 @@ const BUTTONS: [(u64, u16); 12] = [
     (1 << 10, pad::START),   // +
 ];
 /// The directional buttons: left, up, right, down.
-const DPAD: [u64; 4] = [1 << 12, 1 << 13, 1 << 14, 1 << 15];
+const DPAD: [(u64, u16); 4] = [
+    (1 << 12, pad::LEFT),
+    (1 << 13, pad::UP),
+    (1 << 14, pad::RIGHT),
+    (1 << 15, pad::DOWN),
+];
 
 /// The controllers: read once a frame by [`controllers`], and between the frames.
 pub(crate) struct Controllers {
     pad: PadState,
-    last: Option<(u16, i16, i16)>,
+    last: Option<pad::PadState>,
     rumble: Rumble,
     touch: Vec<(u32, Vec2)>,
 }
@@ -150,26 +155,19 @@ impl Controllers {
         let held = self.pad.buttons_cur;
         let buttons = BUTTONS
             .iter()
+            .chain(&DPAD)
             .filter(|(b, _)| held & b != 0)
             .fold(0u16, |acc, (_, bit)| acc | bit);
-        // The directional buttons push all the way, the left stick as far as it is pushed
-        // (libnx's y points up, DirectInput's down).
-        let on = |i: usize| held & DPAD[i] != 0;
-        let (x, y) = if DPAD.iter().any(|&b| held & b != 0) {
-            let axis = |neg: bool, pos: bool| i16::from(pos) * 32767 - i16::from(neg) * 32767;
-            (axis(on(0), on(2)), axis(on(1), on(3)))
-        } else {
-            let [sx, sy] = self.pad.sticks[0];
-            let clamp = |v: i32| v.clamp(-32767, 32767) as i16;
-            (clamp(sx), clamp(-sy))
-        };
-        let now = (buttons, x, y);
+        // (libnx's y points up, ours down; ZL and ZR are buttons.)
+        let way = |[x, y]: [i32; 2]| (x as f32 / 32767.0, -y as f32 / 32767.0);
+        let [left, right] = self.pad.sticks;
+        let now = pad::PadState::new(buttons, way(left), way(right), (0.0, 0.0));
         if self.last != Some(now) {
             self.last = Some(now);
-            if now != (0, 0, 0) {
+            if now != pad::PadState::NONE {
                 crate::touch::set_in_use(false);
             }
-            input(Input::Pad { buttons, x, y });
+            input(Input::Pad(now));
         }
     }
 

@@ -20,7 +20,7 @@ This page is enough to build, run, check and find the right file. Then, as neede
 Older entries of the plan describe what was expected before the game ran (Direct3D 8, MCI videos, a `.x` parser).
 Where they disagree with this page or the decision log, the later one holds.
 
-## State (2026-12-13)
+## State (2026-12-14)
 
 - **Works, seen in runs**: all seven releases (de, en, fr, es, pl, hu, ru) reach their menus. In German the 3D city,
   videos, CD music, sounds, saving and loading; in English the 2.x tutorial. The converter makes Linux packages (of
@@ -30,7 +30,8 @@ Where they disagree with this page or the decision log, the later one holds.
   smooth textures, a frame rate limit and the frame rate shown (added to it), an information page, several languages
   in one package and the choice among them,
   resolutions up to 1600x1200 and a native one, a hardware cursor, `config.json`, saved games and plans as JSON, the
-  window as it was left, gestures and a keyboard for touch screens.
+  window as it was left, gestures and a keyboard for touch screens, a pointer led by a
+  gamepad (the planning of a burglary not tried with it).
 - **Open**: playing it through by hand; the other platforms' packages (CI
   builds them; no start on a real system is recorded);
   M9 (release) and the rest of M10. The options pages were seen in all seven releases, what they set was tried in
@@ -78,6 +79,7 @@ coordinates. More in `docs/DEVELOPMENT.md`, "Scripted runs" and "Measuring".
 | A Windows or DirectX function | `hle/src/<dll>.rs` (`kernel32`, `user32`, `gdi`, `msvcrt`, `ddraw`, `d3d`, `dinput`, `dsound`, ...) |
 | Something only this game needs, guest addresses | `games/thesting/src/patches.rs`, its hooks listed per build in `games/thesting/game.toml` |
 | Touch: gestures / what is where / the keyboard | `platform/src/gestures.rs` / `games/thesting/src/fingers.rs` / `hle/src/screen_keyboard.rs`, `typing.rs` |
+| Gamepad: what its buttons do / what is where | `platform/src/gamepad.rs` / `games/thesting/src/fingers.rs` |
 | Saved games and plans (JSON, every value) | `games/thesting-save/`, `games/thesting/src/saves.rs` |
 | The program's start, settings, window defaults | `games/thesting/src/lib.rs`, `hle/src/config.rs` |
 | Window, mouse, keyboard, gamepads, full screen | `platform/src/bevy_app.rs`; scripted input and video skipping: `hle/src/lib.rs` |

@@ -119,7 +119,8 @@ the audio's.
 As in TechnoMageRecomp: a thin Rust API between the HLE layer and the host (the frame sink, input, the audio
 mixer), the Bevy app natively (window, keyboard, mouse, gamepads, audio; PulseAudio directly on Linux), the GPU
 renderer on wgpu (WebGL2 through `web/gl.js` in the browser), Android and iOS shells, a null backend for scripted
-runs. Fingers become gestures in `gestures.rs`, the same on every system (a game chooses them: `gestures::set`).
+runs. Fingers become gestures in `gestures.rs`, the same on every system (a game chooses them: `gestures::set`). A gamepad leads the
+pointer in `gamepad.rs`, likewise (`gamepad::set`).
 Nothing above it names Bevy or wgpu types.
 
 ## Games (games/thesting/)
@@ -130,7 +131,7 @@ Nothing above it names Bevy or wgpu types.
 | `Cargo.toml`, `src/main.rs`, `src/lib.rs` | The shell: arguments, locating the install (by the executable of any release), the hash check, mapping the lifted DLLs and the executable, boot; Android's entry. |
 | `src/patches.rs` | Hooks and points at guest addresses (per build, listed in `game.toml`): our switches on the video page, the resolutions, the pointer as a hardware cursor; the defaults of the game's settings. |
 | `src/action_menu.rs` | The action menu, larger: the mouse as the game's small one has to see it, its pictures as one over the frame. |
-| `src/fingers.rs` | What fingers find on the screen, for `rc_platform::gestures`: the interface's rectangles (the game's own list), whether a menu is open, CASH as the menu's button. |
+| `src/fingers.rs` | What fingers and a gamepad's pointer find on the screen, for `rc_platform::gestures` and `gamepad`: the interface's rectangles (the game's own list), whether a menu is open, CASH as the menu's button. |
 | `src/typing.rs` | The keyboard on the screen while the game asks for a name and fingers are used: each release's letters. |
 | `src/saves.rs` | The saved games and plans as JSON: `vfs::Keeper` for `Savegame\game*.gam` and the `plan*.pln`, so the game reads, lists and writes its own form. |
 | `lifted/` | The 64 shard crates the lifted Rust is built in. |

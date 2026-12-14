@@ -77,7 +77,7 @@ stack goes through them. There are no lines or variables of lifted code; the reg
 | `WGPU_BACKEND=vulkan` (or `gl`, `dx12`, `metal`) | the graphics backend, for the window and the headless renderer alike (headless otherwise takes any: OpenGL in a virtual machine); without it the window follows the settings' `"renderer": "auto"` (the default: Vulkan, Direct3D 12, Metal; on Windows Vulkan, Direct3D 12 only with DXC's `dxcompiler.dll`, else OpenGL) or `"renderer": "opengl"` in `config.json` |
 | `RC_FRAMES=n` | end after `n` presented frames |
 | `RC_SCREENSHOT=file.ppm`, `RC_SCREENSHOT_FRAME=n` | write frame `n` (default: the first); `RC_SCREENSHOT_FRAME=1700-2900/50` each fiftieth of a series, as `file.ppm.1700.ppm` and so on (to see what moves) |
-| `RC_INPUT="frame:key …"` | scripted input: `esc enter space ctrl alt shift tab backspace up down left right`, the letters, the digits, `f1` to `f12`; `click@x,y move@x,y press@b release@b wheel@n turn@dx,dy` (mouse button b: 0 left, 1 right, 2 middle; the wheel, 120 a notch; a raw movement), `close` (the window's close button) (`a-b:key` holds a key from frame a to b), the gamepad held four frames: `pad-square pad-triangle pad-cross pad-circle pad-l1 pad-l2 pad-r1 pad-r2 pad-select pad-start pad-left pad-right pad-up pad-down`, an on-screen button at `tap@x,y`; `fullscreen` switches between window and full screen as F11 does; `point@x,y` moves the pointer to a point of the screen with its margins (`move@` and `click@` take the game's coordinates) |
+| `RC_INPUT="frame:key …"` | scripted input: `esc enter space ctrl alt shift tab backspace up down left right`, the letters, the digits, `f1` to `f12`; `click@x,y move@x,y press@b release@b wheel@n turn@dx,dy` (mouse button b: 0 left, 1 right, 2 middle; the wheel, 120 a notch; a raw movement), `close` (the window's close button) (`a-b:key` holds a key from frame a to b), the gamepad held four frames: `pad-square pad-triangle pad-cross pad-circle pad-l1 pad-l2 pad-r1 pad-r2 pad-select pad-start pad-left pad-right pad-up pad-down`, or as it stays until the next: `pad@cross+l1,x,y,rx,ry,l,r` (buttons, the sticks from -1 to 1, the triggers from 0 to 1; `pad@` lets go), an on-screen button at `tap@x,y`; `fullscreen` switches between window and full screen as F11 does; `point@x,y` moves the pointer to a point of the screen with its margins (`move@` and `click@` take the game's coordinates) |
 | `RC_PAD_STYLE=playstation\|xbox\|nintendo`, `RC_TOUCH=1` | scripted runs: the gamepad's buttons as that maker's; touch as the input in use (the on-screen buttons shown) |
 | `RC_RENDER_OUTPUT=WxH` | without a window: the window size native resolution and widescreen follow (scripted runs) |
 | `RC_WINDOW_SIZE=WxH` | the window's size at the start, instead of the one kept |
@@ -228,7 +228,8 @@ recomp convert orig/2003-07.BIN --templates templates --system switch          #
 
 An `env.txt` beside the game's `log.txt` sets the `RC_` options. The console has 768 MiB for the guest, the
 code is a part of the program, antialiasing and anisotropic filtering are off at first. The
-touch screen is the mouse; + opens the menu, A is Escape (`patches::PAD_KEYS`).
+touch screen has the gestures of the others; its controllers are a gamepad by the place of their buttons (B, the lower
+one, is what A is on an Xbox's).
 
 **Linux builds on the oldest Ubuntu runner.** A Linux program needs the glibc it was linked against or a
 newer one: built on `ubuntu-latest` it refuses older systems ("GLIBC_2.xx not found"). The Pages and release

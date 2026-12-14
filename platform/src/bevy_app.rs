@@ -833,7 +833,7 @@ fn vibrate(
 /// framework is read there.
 fn gamepad(
     pads: Query<&Gamepad>,
-    mut last: Local<Option<(u16, i16, i16)>>,
+    mut last: Local<Option<crate::pad::PadState>>,
     _main: bevy::ecs::system::NonSendMarker,
 ) {
     use crate::pad;
@@ -851,11 +851,18 @@ fn gamepad(
         (GamepadButton::LeftThumb, pad::L3),
         (GamepadButton::RightThumb, pad::R3),
     ];
+    const DIRECTIONS: [(GamepadButton, u16); 4] = [
+        (GamepadButton::DPadUp, pad::UP),
+        (GamepadButton::DPadRight, pad::RIGHT),
+        (GamepadButton::DPadDown, pad::DOWN),
+        (GamepadButton::DPadLeft, pad::LEFT),
+    ];
     let mut buttons = 0u16;
-    let mut dir = Vec2::ZERO;
+    let (mut stick, mut right) = (Vec2::ZERO, Vec2::ZERO);
+    let mut triggers = (0.0f32, 0.0f32);
     for g in &pads {
         let before = buttons;
-        for (b, bit) in BUTTONS {
+        for (b, bit) in BUTTONS.into_iter().chain(DIRECTIONS) {
             if g.pressed(b) {
                 buttons |= bit;
             }
@@ -866,35 +873,29 @@ fn gamepad(
                 pad::set_style(pad::style_of_vendor(v));
             }
         }
-        // The directional buttons push all the way; the stick as far as it is pushed.
-        let d = g.dpad();
-        let v = if d != Vec2::ZERO { d } else { g.left_stick() };
-        if dir == Vec2::ZERO {
-            dir = v;
+        // The first gamepad whose stick is pushed has it.
+        if stick == Vec2::ZERO {
+            stick = g.left_stick();
         }
+        if right == Vec2::ZERO {
+            right = g.right_stick();
+        }
+        let pulled = |b| g.get(b).unwrap_or(0.0);
+        triggers.0 = triggers.0.max(pulled(GamepadButton::LeftTrigger2));
+        triggers.1 = triggers.1.max(pulled(GamepadButton::RightTrigger2));
     }
+    // Bevy's y points up, ours down.
+    #[cfg(not(target_os = "ios"))]
+    let now = pad::PadState::new(buttons, (stick.x, -stick.y), (right.x, -right.y), triggers);
     // iOS: the GameController framework's (Bevy's gamepads have no iOS backend).
     #[cfg(target_os = "ios")]
-    {
-        let (b, x, y) = crate::ios::pads();
-        buttons |= b;
-        if dir == Vec2::ZERO {
-            dir = Vec2::new(x, y);
-        }
-    }
-    let axis = |v: f32| (v.clamp(-1.0, 1.0) * 32767.0) as i16;
-    // Bevy's y points up, DirectInput's down.
-    let now = (buttons, axis(dir.x), axis(-dir.y));
+    let now = crate::ios::pads();
     if *last != Some(now) {
         *last = Some(now);
-        if now != (0, 0, 0) {
+        if now != pad::PadState::NONE {
             crate::touch::set_in_use(false);
         }
-        input(Input::Pad {
-            buttons: now.0,
-            x: now.1,
-            y: now.2,
-        });
+        input(Input::Pad(now));
     }
 }
 

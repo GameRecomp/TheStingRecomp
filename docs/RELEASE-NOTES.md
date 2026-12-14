@@ -32,6 +32,11 @@ On the game's own options pages, in its seven languages:
 - **Video settings**: resolutions up to 1600x1200 and the window's own, widescreen without stretching, antialiasing,
   anisotropic filtering, smooth textures (off at first), a frame rate limit (30, 60, 90, 120 or the display's) and the
   frame rate shown, also with where a frame's time goes.
+- **Gamepad**: the left stick leads the pointer, the right one turns the camera, the triggers zoom. A (cross) goes and
+  clicks, held it opens the actions (the stick chooses), X (square) uses at once, Y (triangle) is the bag, View
+  (Create) the map, Menu (Options) the menu, B (circle) goes back; LB and RB (L1, R1) go from thing to thing, held
+  they light up all that can be clicked; the directional buttons are Matt and his accomplices, in menus the lines; the
+  right stick pressed looks through Matt's eyes, the left one brings the pointer to him.
 - **Game settings**: the language, in a package of several; it begins with the next start. The first start takes the
   system's language. Each language keeps its own saved games.
 - **Information**: the program's version, build and commit, the system, the game's version (no longer in the corner of
@@ -71,7 +76,7 @@ longer disappears at some camera angles.
 - Systems other than Linux are built, but no start on a real one is recorded.
   The Switch package was not tried on a console.
 - In the browser the frame rate limit, antialiasing and anisotropic filtering do nothing.
-- Gamepads do little yet: Start (+ on the Switch) opens the menu, circle (A) is Escape.
+- Gamepads have been tried in scripted runs only, not by hand, and not in the planning of a burglary.
 
 Bugs of the original game: [ORIGINAL-BUGS.md](ORIGINAL-BUGS.md).
 

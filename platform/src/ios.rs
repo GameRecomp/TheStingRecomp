@@ -3,13 +3,15 @@
 //! iOS backend), read each frame as one PlayStation pad, as Bevy's gamepads are elsewhere.
 
 use crate::pad;
-use objc2_game_controller::{GCController, GCControllerButtonInput, GCDevice};
+use objc2_game_controller::{
+    GCController, GCControllerButtonInput, GCControllerDirectionPad, GCDevice,
+};
 
-/// The connected controllers' buttons together (`pad`'s bits) and the direction the first of
-/// them is pushed in (x right, y up, -1 to 1), with the style of the one whose buttons are held.
-pub fn pads() -> (u16, f32, f32) {
+/// The connected controllers as one: their buttons together, the sticks of the first that pushes
+/// them, with the style of the one whose buttons are held.
+pub fn pads() -> pad::PadState {
     let mut buttons = 0u16;
-    let (mut x, mut y) = (0.0f32, 0.0f32);
+    let (mut stick, mut right, mut triggers) = ((0.0, 0.0), (0.0, 0.0), (0.0f32, 0.0f32));
     // SAFETY: GameController's class and instance methods, called as documented; the objects
     // are retained for as long as they are used.
     unsafe {
@@ -18,6 +20,7 @@ pub fn pads() -> (u16, f32, f32) {
                 continue;
             };
             let held = |b: &GCControllerButtonInput| b.isPressed();
+            let d = g.dpad();
             let mut mine = 0u16;
             for (b, bit) in [
                 (g.buttonA(), pad::CROSS),
@@ -29,6 +32,10 @@ pub fn pads() -> (u16, f32, f32) {
                 (g.leftTrigger(), pad::L2),
                 (g.rightTrigger(), pad::R2),
                 (g.buttonMenu(), pad::START),
+                (d.up(), pad::UP),
+                (d.right(), pad::RIGHT),
+                (d.down(), pad::DOWN),
+                (d.left(), pad::LEFT),
             ] {
                 if held(&b) {
                     mine |= bit;
@@ -47,21 +54,19 @@ pub fn pads() -> (u16, f32, f32) {
                 pad::set_style(style_of(&c));
             }
             buttons |= mine;
-            // The directional buttons push all the way; the stick as far as it is pushed.
-            let d = g.dpad();
-            let s = g.leftThumbstick();
-            let (dx, dy) = (d.xAxis().value(), d.yAxis().value());
-            let (v, w) = if dx != 0.0 || dy != 0.0 {
-                (dx, dy)
-            } else {
-                (s.xAxis().value(), s.yAxis().value())
-            };
-            if x == 0.0 && y == 0.0 {
-                (x, y) = (v, w);
+            // (Apple's y points up, ours down.)
+            let way = |s: &GCControllerDirectionPad| (s.xAxis().value(), -s.yAxis().value());
+            if stick == (0.0, 0.0) {
+                stick = way(&g.leftThumbstick());
             }
+            if right == (0.0, 0.0) {
+                right = way(&g.rightThumbstick());
+            }
+            triggers.0 = triggers.0.max(g.leftTrigger().value());
+            triggers.1 = triggers.1.max(g.rightTrigger().value());
         }
     }
-    (buttons, x, y)
+    pad::PadState::new(buttons, stick, right, triggers)
 }
 
 /// Whose buttons a controller has, by its product category ("DualSense", "Xbox One", "Switch

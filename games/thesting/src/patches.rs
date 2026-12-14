@@ -544,13 +544,6 @@ const NATIVE_LABELS: Labels = [
     ("ru", b"\xd0\xee\xe4\xed\xe0\xff"),
 ];
 
-/// What a gamepad can do so far, the Switch's above all, which has no keyboard: Start (+) opens the
-/// menu (F1), circle (A) is Escape.
-const PAD_KEYS: [rc_hle::PadKey; 2] = [
-    (rc_platform::pad::START, 0x3b, 0x70),
-    (rc_platform::pad::CIRCLE, 0x01, 0x1b),
-];
-
 /// Whether antialiasing and the like are on until the player says otherwise: not on the Switch,
 /// whose GPU has enough to do.
 const COSTLY: bool = !cfg!(target_os = "horizon");
@@ -791,6 +784,53 @@ fn element_at(m: Mem, this: u32, id: u32) -> Option<u32> {
     Some(m.ld32(list + 4 * id)).filter(|&e| e != 0)
 }
 
+/// What can be chosen on the menu's page, as parts of the screen from its middle (left, top, right,
+/// bottom).
+#[derive(Default)]
+pub struct Shown {
+    pub lines: Vec<[f32; 4]>,
+    /// With their arrows, and how far the bar is from each end.
+    pub sliders: Vec<([f32; 4], f32)>,
+}
+
+/// An element tells what it is at 8, and has its place elsewhere for each kind.
+fn shown(m: Mem, this: u32) -> Shown {
+    const LINE: u32 = 5;
+    const SLIDER: u32 = 6;
+    const BOX: u32 = 7;
+    let mut out = Shown::default();
+    let mut boxes = Vec::new();
+    let list = m.ld32(this + 0x48);
+    let n = if list == 0 {
+        0
+    } else {
+        m.ld32(list - 0x10).min(200)
+    };
+    for e in (1..n).map(|i| m.ld32(list + 4 * i)) {
+        if e == 0 || m.ld8(e + 0x10) == 0 {
+            continue;
+        }
+        let f = |k: u32| f32::from_bits(m.ld32(e + k));
+        let there = |[l, t, r, b]: &[f32; 4]| l < r && t < b && *l >= -1.0 && *r <= 1.0;
+        match m.ld32(e + 8) {
+            LINE => out
+                .lines
+                .extend(Some([0x60, 0x5c, 0x68, 0x6c].map(f)).filter(there)),
+            SLIDER => {
+                let place = Some([0x4c, 0x50, 0x54, 0x58].map(f)).filter(there);
+                out.sliders.extend(place.map(|p| (p, f(0x5c) - f(0x4c))));
+            }
+            BOX => boxes.extend(Some([0x2c, 0x30, 0x34, 0x38].map(f)).filter(there)),
+            _ => {}
+        }
+    }
+    // (Beside sliders and switches the lines only say what those are.)
+    if !boxes.is_empty() || !out.sliders.is_empty() {
+        out.lines = boxes;
+    }
+    out
+}
+
 /// The menu's frame: after it, the note about the game's switches stays hidden (the page shows
 /// its elements anew when it opens), and after it wrote the switches, the boxes are ours again.
 fn frame(c: &mut Cpu) {
@@ -800,7 +840,7 @@ fn frame(c: &mut Cpu) {
     IN_MENU.store(true, Ordering::Relaxed);
     call_original(c, w.frame);
     IN_MENU.store(false, Ordering::Relaxed);
-    fingers::menu_shown(m.ld32(this + language_slider::SHOWN));
+    fingers::menu_shown(m.ld32(this + language_slider::SHOWN), shown(m, this));
     name_native(m, this);
     let hide = |off: u32| {
         if let Some(e) = element(m, this, off) {
@@ -1236,7 +1276,9 @@ fn smooth_pointer(i: rc_platform::cursor::Image) -> rc_platform::cursor::Image {
 fn pointer(m: Mem, a: &[i32; 7]) -> bool {
     // (A touch screen has none, whoever draws it.)
     let touch = rc_platform::touch::in_use();
-    if !(rc_platform::cursor::enabled() || touch) || a[3] != 0 || a[4] != 0 {
+    // (A gamepad's is laid over the frame where it leads it: `action_menu::pad_pointer`.)
+    let pad = rc_platform::gamepad::in_use();
+    if !(rc_platform::cursor::enabled() || touch || pad) || a[3] != 0 || a[4] != 0 {
         return false;
     }
     let Some(s) = rc_hle::ddraw::info(m, a[0] as u32) else {
@@ -1257,7 +1299,11 @@ fn pointer(m: Mem, a: &[i32; 7]) -> bool {
     let yes = is_pointer(&mut known, &image, (a[1], a[2]), rc_hle::user32::cursor());
     // None while the middle button holds the hero's view.
     if yes && !touch && !rc_hle::dinput::mouse_button_down(2) {
-        rc_platform::cursor::show(image);
+        if pad {
+            action_menu::pad_pointer(image);
+        } else {
+            rc_platform::cursor::show(image);
+        }
     }
     yes
 }
@@ -1367,6 +1413,7 @@ fn over_frame(
     action_menu::over(m, list, w, h, scale);
     typing::update(m);
     rc_hle::screen_keyboard::over(list, scale);
+    action_menu::pointer_over(list, scale);
 }
 
 /// Installs the hooks for the executable `exe`. Called once before the game's entry point runs.
@@ -1393,7 +1440,6 @@ pub fn register(exe: &[u8]) {
     rc_hle::raster::set_still_layers(true);
     rc_platform::cursor::made_for(480);
     rc_platform::cursor::set_finish(smooth_pointer);
-    rc_hle::set_pad_keys(&PAD_KEYS);
     let Some(w) = stamp(exe).and_then(|s| BUILDS.iter().find(|w| w.stamp == s)) else {
         return;
     };

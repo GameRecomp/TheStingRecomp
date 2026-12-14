@@ -1433,6 +1433,79 @@ fn layers_of(
 #[path = "still.rs"]
 mod still;
 
+/// Where small things of an interface are in the frame being made (x, y, width, height, margins
+/// included), for a pointer that goes to them by itself.
+#[derive(Default)]
+pub struct Places {
+    /// Pictures drawn flat on the screen: a button.
+    pub flat: Vec<[f32; 4]>,
+    /// Things drawn in perspective, if they were asked for: what lies in a bag.
+    pub solid: Vec<[f32; 4]>,
+}
+
+#[cfg(feature = "gpu")]
+static PLACES: std::sync::Mutex<(u64, Option<Places>)> = std::sync::Mutex::new((0, None));
+/// Whether the flat and the solid ones are asked for.
+#[cfg(feature = "gpu")]
+static PLACES_WANTED: [std::sync::atomic::AtomicBool; 2] =
+    [const { std::sync::atomic::AtomicBool::new(false) }; 2];
+
+/// Those of the frame being made, collected from when they were first asked for; and whether the
+/// next frames are to have the `solid` ones too.
+pub fn places(solid: bool) -> Places {
+    #[cfg(feature = "gpu")]
+    {
+        use std::sync::atomic::Ordering::Relaxed;
+        PLACES_WANTED[0].store(true, Relaxed);
+        PLACES_WANTED[1].store(solid, Relaxed);
+        let mut all = PLACES.lock().expect("places");
+        let list = all
+            .1
+            .take()
+            .filter(|_| all.0 == rc_platform::frame_number());
+        list.unwrap_or_default()
+    }
+    #[cfg(not(feature = "gpu"))]
+    {
+        let _ = solid;
+        Places::default()
+    }
+}
+
+/// Corners of triangles on a screen so high: noted if they are such a thing.
+#[cfg(feature = "gpu")]
+fn note_place(solid: bool, corners: impl Iterator<Item = (f32, f32)>, high: u32) {
+    let (mut l, mut t, mut r, mut b) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
+    for (x, y) in corners {
+        (l, t, r, b) = (l.min(x), t.min(y), r.max(x), b.max(y));
+    }
+    let (w, h) = (r - l, b - t);
+    let high = high as f32;
+    // (Letters are smaller, and the windows they are on larger.)
+    let fits = if solid {
+        w.max(h) > 0.03 * high && w.max(h) < 0.4 * high
+    } else {
+        let size = 0.05 * high..0.2 * high;
+        size.contains(&w) && size.contains(&h) && (w - h).abs() < 0.12 * h
+    };
+    if !fits {
+        return;
+    }
+    let frame = rc_platform::frame_number();
+    let mut all = PLACES.lock().expect("places");
+    if all.0 != frame {
+        *all = (frame, None);
+    }
+    let all = all.1.get_or_insert_with(Places::default);
+    let list = if solid { &mut all.solid } else { &mut all.flat };
+    list.push([l, t, w, h]);
+}
+
+#[cfg(feature = "gpu")]
+fn places_wanted(solid: bool) -> bool {
+    PLACES_WANTED[usize::from(solid)].load(std::sync::atomic::Ordering::Relaxed)
+}
+
 /// The draw as the GPU renderer takes it: culled screen-space triangles, the textures decoded
 /// (shared with the software path's cache), the stage setup and the pixel state. `None` when
 /// it draws nothing.
@@ -1450,6 +1523,17 @@ pub fn gpu_draw(
     let still = still::key(st, primitive, fvf, data, indices);
     let with = ddraw::drawn_with(m, [0, 1].map(|s| st.textures[s].map(|t| t.0)), st.target);
     if let Some((mesh, eye, seen)) = still.and_then(|key| still::find(st, with.size, key)) {
+        if seen && places_wanted(true) {
+            let place = |v: &gpu::MeshVertex| {
+                let [x, y, _, w] = transform([v.at[0], v.at[1], v.at[2], 1.0], &eye.matrix);
+                let [x0, y0, wide, high] = eye.port;
+                (
+                    x0 + (x / w + 1.0) / 2.0 * wide,
+                    y0 + (1.0 - y / w) / 2.0 * high,
+                )
+            };
+            note_place(true, mesh.vertices.iter().map(place), with.size.1);
+        }
         return seen.then(|| finish(m, st, &with, false, Vec::new(), Some((mesh, eye))));
     }
     let mut verts = vertices(m, st, fvf, data);
@@ -1558,6 +1642,11 @@ pub fn gpu_draw(
         return None;
     }
     let flat = verts.iter().all(|v| v.clip.is_none());
+    // (What the game has no perspective for, or has transformed itself, is flat: two triangles.)
+    let solid = !flat && st.projection[15] == 0.0;
+    if places_wanted(solid) && (solid || out.len() == 6) {
+        note_place(solid, out.iter().map(|v| (v.pos[0], v.pos[1])), with.size.1);
+    }
     Some(finish(m, st, &with, flat, out, None))
 }
 

@@ -198,7 +198,7 @@ export async function run({ runtime, code, fs, present, presentCanvas, pointer, 
     /* A finger (phase 0 down, 1 moved, 2 lifted, 3 taken away): true when the game's gestures took it. */
     finger: (id, phase, x, y) => ex.rc_finger(id, phase, x, y) !== 0,
     touchUsed: (on) => ex.rc_touch_used(on ? 1 : 0),
-    pad: (buttons, x, y) => ex.rc_pad(buttons, x, y),
+    pad: (...state) => ex.rc_pad(...state),
     rumble: () => ex.rc_rumble() / 1000,
     padStyle: (s) => ex.rc_pad_style(s),
     /* The size the picture is shown at (its proportions: widescreen follows them). */

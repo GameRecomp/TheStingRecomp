@@ -1265,6 +1265,40 @@ mod shadow {
     }
 }
 
+/// What the world was last drawn with: view and projection as one, and the viewport (the game's own:
+/// no widescreen margin in it); the frame it was first drawn with in.
+type Camera = (Matrix, [f32; 6]);
+static CAMERA: Mutex<Option<(u64, Camera)>> = Mutex::new(None);
+
+/// A draw in perspective: the first in a frame tells the camera.
+fn seen_with(st: &State) {
+    static FRAME: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(u64::MAX);
+    let frame = rc_platform::frame_number();
+    if st.projection[15] != 0.0 || FRAME.swap(frame, Ordering::Relaxed) == frame {
+        return;
+    }
+    let camera = (multiply(&st.view, &st.projection), st.viewport);
+    *CAMERA.lock().expect("camera") = Some((frame, camera));
+}
+
+/// From a point of the world to the game's screen (without a widescreen margin) as the frame being
+/// made shows it: x, y and how far ahead, `None` behind the eye. `None` when it shows no world.
+pub fn world_to_screen() -> Option<impl Fn([f32; 3]) -> Option<[f32; 3]>> {
+    let (frame, (to, port)) = (*CAMERA.lock().expect("camera"))?;
+    let [x0, y0, w, h, ..] = port;
+    (frame == rc_platform::frame_number()).then_some(move |p: [f32; 3]| {
+        let at = |k: usize| p[0] * to[k] + p[1] * to[4 + k] + p[2] * to[8 + k] + to[12 + k];
+        let (z, ahead) = (at(2), at(3));
+        (z > 0.0 && ahead > 1e-6).then(|| {
+            [
+                x0 + (at(0) / ahead + 1.0) / 2.0 * w,
+                y0 + (1.0 - at(1) / ahead) / 2.0 * h,
+                ahead,
+            ]
+        })
+    })
+}
+
 /// The size the screen is rendered at: the display mode, or larger with native resolution when
 /// a GPU renders (the software renderer draws at the game's size, and so does the browser
 /// without its target on the GPU, `RC_GPU_RESIDENT=0`).
@@ -1884,6 +1918,9 @@ fn record_draw(c: &Cpu, primitive: u32, fvf: u32, mut vertices: Vec<u8>, indices
     let Some(d) = s.devices.get_mut(&id) else {
         return;
     };
+    if fvf & 0xe == 0x2 {
+        seen_with(&d.state);
+    }
     #[cfg(feature = "gpu")]
     if !captured && batch::available() {
         // The device's own state is lent for the draw's time, with its lights and its viewport as

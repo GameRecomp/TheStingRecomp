@@ -364,8 +364,8 @@ function startAudio() {
 
 /* The browser's gamepads (the standard mapping) as one PlayStation pad, sent when it changes:
  * the buttons in rc_platform::pad's order (square, triangle, cross, circle, L2, L1, R2, R1,
- * select, start, L3, R3), the direction from the directional buttons or the left stick. */
-const PAD_BUTTONS = [2, 3, 0, 1, 6, 4, 7, 5, 8, 9, 10, 11];
+ * select, start, L3, R3, up, right, down, left), both sticks and the triggers. */
+const PAD_BUTTONS = [2, 3, 0, 1, 6, 4, 7, 5, 8, 9, 10, 11, 12, 15, 13, 14];
 let lastPad = '';
 
 /* Whose buttons the gamepad has, from its id (the browser's: the name, often with the USB vendor
@@ -379,24 +379,27 @@ function padStyle(id) {
 function pollPads() {
   if (!player || !navigator.getGamepads) return;
   let buttons = 0;
-  let x = 0;
-  let y = 0;
+  // The left stick, the right one, the triggers.
+  const axes = [0, 0, 0, 0, 0, 0];
   for (const g of navigator.getGamepads()) {
     if (!g || g.mapping !== 'standard') continue;
     const before = buttons;
     PAD_BUTTONS.forEach((b, i) => { if (g.buttons[b] && g.buttons[b].pressed) buttons |= 1 << i; });
     if (buttons !== before) padStyle(g.id);
-    const on = (b) => (g.buttons[b] && g.buttons[b].pressed ? 1 : 0);
-    let dx = on(15) - on(14);
-    let dy = on(13) - on(12);
-    if (!dx && !dy) { dx = g.axes[0] || 0; dy = g.axes[1] || 0; }
-    if (!x && !y) { x = dx; y = dy; }
+    // The first gamepad whose stick is pushed has it.
+    for (const s of [0, 2]) {
+      if (!axes[s] && !axes[s + 1]) { axes[s] = g.axes[s] || 0; axes[s + 1] = g.axes[s + 1] || 0; }
+    }
+    for (const t of [0, 1]) {
+      const b = g.buttons[6 + t];
+      axes[4 + t] = Math.max(axes[4 + t], b ? b.value : 0);
+    }
   }
-  const axis = (v) => Math.round(Math.max(-1, Math.min(1, v)) * 32767);
-  const now = `${buttons} ${axis(x)} ${axis(y)}`;
-  if (now !== lastPad) {
-    lastPad = now;
-    player.pad(buttons, axis(x), axis(y));
+  // (In steps, or a stick's noise would be news in each frame.)
+  const now = [buttons, ...axes.map((v) => Math.round(v * 256) / 256)];
+  if (`${now}` !== lastPad) {
+    lastPad = `${now}`;
+    player.pad(...now);
   }
   vibrate();
 }

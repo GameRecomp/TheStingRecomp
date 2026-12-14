@@ -145,6 +145,16 @@ German `Clou2.exe` V1.0d (the plain 2.x builds alike):
 - **What is on the screen**: a list (German: `[0x5796f8]`, how many at `0x5796fc`, 20 bytes each, the object at 8) by which
   the object under the mouse is found (`0x577328`), if its properties say it can be clicked. `0x4bd280` draws an object
   lit up, once a frame for that one. `0x579290` is the thing of the inventory the pointer carries.
+- **Where a thing is**: an object has the box around it in the world at `+0x4c` (least x, y, z, then greatest; its
+  place at `+0x34`). As a frame is shown, the device's matrices are no longer the world's: the camera is that of the
+  frame's first draw in perspective. Seen in V1.0d; the other builds **(open)**.
+- **The options menu's elements** tell what they are at `+8` (5 a line, 6 a slider, 7 a switch), and have their place in
+  parts of the screen from its middle: a line left, right `+0x60`, `+0x68`, top, bottom `+0x5c`, `+0x6c`; a slider with
+  its arrows `+0x4c` to `+0x58` and its bar from `+0x5c`; a switch `+0x2c` to `+0x38`.
+- **Windows and keys**: Escape opens the menu in the world and closes the bag; the windows that ask yes or no hear
+  neither it nor Enter. The bag and the saved games are laid out alike (the window's dword is 2 for the bag, 0 for
+  them), what is in them is drawn in perspective over a still picture of the world. The map opens after what is being
+  said is over.
 - **Saves**: `Savegame\gameNNN.gam` with a folder `gameNNN_plans\`, and `data\~TempGame.tmp`, in the install's
   folder; the runtime puts them into the user directory, the first as JSON ("Saved games" below).
 - A screenshot key writes `c:\snapshot%05d.bmp` (to map into the user directory).

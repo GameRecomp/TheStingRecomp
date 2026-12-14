@@ -10,6 +10,7 @@
 //! pictures become one over the frame, smoothed as the pointer's is.
 
 use super::*;
+use rc_platform::gamepad::Choice;
 use rc_platform::overlay::OverlayImage;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::Arc;
@@ -85,6 +86,16 @@ fn meant(seen: (i32, i32), middle: (i32, i32)) -> (i32, i32) {
     }
 }
 
+/// Where the game's small menu has the mouse for what a gamepad's stick chooses: in the middle of it,
+/// or below all three.
+fn chosen(choice: Choice, middle: (i32, i32)) -> (i32, i32) {
+    let (x, y) = match choice {
+        Choice::Of(k) => MIDDLES[k.min(2)],
+        Choice::Open => (0, SIZE.1),
+    };
+    (middle.0 + x, middle.1 + y)
+}
+
 /// The game's menu opens for 550 milliseconds and takes no choice before; for a finger, which has
 /// waited already, it opens so much sooner.
 const SOONER: u32 = 400;
@@ -140,12 +151,15 @@ pub fn draw(c: &mut Cpu) {
     };
     // A finger covers what it holds: the menu goes above it, and is larger.
     let finger = rc_platform::gestures::held().map(|(_, y)| y as i32);
-    let scale = scale(size.1) * if finger.is_some() { FINGER } else { 1.0 };
+    // With a gamepad the stick chooses (it has no finger in the way).
+    let choice = rc_platform::gamepad::choice();
+    let held = finger.is_some() || choice.is_some();
+    let scale = scale(size.1) * if held { FINGER } else { 1.0 };
     let (middle, stays) = {
         let mut menu = MENU.lock().expect("action menu");
         menu.drawing = true;
         menu.pieces.clear();
-        if finger.is_none() {
+        if !held {
             (menu.placed, menu.hurried) = (None, false);
         }
         (menu.middle, menu.placed)
@@ -161,6 +175,9 @@ pub fn draw(c: &mut Cpu) {
         if finger.is_some() {
             seen = meant(seen, middle);
         }
+        if let Some(choice) = choice {
+            seen = chosen(choice, middle);
+        }
         m.st32(at, seen.0 as u32);
         m.st32(at + 4, seen.1 as u32);
     }
@@ -173,11 +190,12 @@ pub fn draw(c: &mut Cpu) {
     // (One picture while it opens, three once it is open.)
     let opens = menu.pieces.len() == 1;
     rc_platform::gestures::set_busy(opens);
+    rc_platform::gamepad::set_busy(opens);
     if menu.pieces.is_empty() {
         menu.middle = None;
         return;
     }
-    if opens && finger.is_some() && !menu.hurried {
+    if opens && held && !menu.hurried {
         menu.hurried = true;
         let since = m.ld32(b.action_since);
         m.st32(b.action_since, since.wrapping_sub(SOONER));
@@ -186,7 +204,7 @@ pub fn draw(c: &mut Cpu) {
         return;
     };
     let at = placed(middle);
-    if finger.is_some() {
+    if held {
         menu.placed = Some(at);
     }
     let pixels = compose(m, &menu.pieces);
@@ -312,6 +330,35 @@ pub fn over(m: Mem, list: &mut Vec<OverlayImage>, _: u32, _: u32, scale: f32) {
     }
 }
 
+/// The pointer a gamepad leads, as the game drew it for the frame about to be shown.
+static PAD_POINTER: Mutex<Option<rc_platform::cursor::Image>> = Mutex::new(None);
+
+pub fn pad_pointer(i: rc_platform::cursor::Image) {
+    *PAD_POINTER.lock().expect("pointer") = Some(i);
+}
+
+/// How high the pointer is drawn, as a share of the screen's height: it is seen from a sofa.
+const POINTER_HIGH: f32 = 1.0 / 17.0;
+
+/// It over all else, smoothed as the system's is (`smooth_pointer`).
+pub fn pointer_over(list: &mut Vec<OverlayImage>, scale: f32) {
+    let Some(i) = PAD_POINTER.lock().expect("pointer").take() else {
+        return;
+    };
+    let (x, y) = rc_platform::gamepad::pointer();
+    let high = (rc_hle::ddraw::screen_size().1 as f32 * scale * POINTER_HIGH).max(8.0);
+    let size = (
+        (high * i.width as f32 / i.height as f32).round() as u32,
+        high.round() as u32,
+    );
+    let at = ((x * scale).round() as i32, (y * scale).round() as i32);
+    list.push(picture((&i.rgba, size), at, size, || {
+        let (w, h) = (i.width as usize, i.height as usize);
+        let four = rc_hle::upscale::scale4x(i.rgba.as_chunks::<4>().0, w, h);
+        resize(&four, (4 * w, 4 * h), size)
+    }));
+}
+
 /// The picture `made` (colours times coverage) as one over the frame, made once per `key`.
 fn picture(
     key: impl Hash,
@@ -369,6 +416,18 @@ mod tests {
         assert_eq!(meant((360, 190), c), (338, 200));
         // Where it lay when the menu came up it means none.
         assert_eq!(meant((300, 238), c), (300, 238));
+    }
+
+    #[test]
+    fn a_stick_chooses_one_or_none() {
+        let c = (300, 200);
+        for (k, m) in MIDDLES.into_iter().enumerate() {
+            assert_eq!(chosen(Choice::Of(k), c), (c.0 + m.0, c.1 + m.1));
+        }
+        // The game takes 20 pixels from a middle for it.
+        let (x, y) = chosen(Choice::Open, c);
+        let far = |m: &(i32, i32)| (x - c.0 - m.0).pow(2) + (y - c.1 - m.1).pow(2);
+        assert!(MIDDLES.iter().all(|m| far(m) > 20 * 20));
     }
 
     #[test]

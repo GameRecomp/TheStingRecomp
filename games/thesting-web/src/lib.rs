@@ -17,7 +17,7 @@
 //! | `rc_load_code(ptr, len, table_base) -> i32` | the code module's `rc.code` section; 0 or an error |
 //! | `rc_main() -> i32` | run the game (suspends); its exit code, or 2 on an error |
 //! | `rc_thread_main(id)` | guest thread `id`'s body (suspends) |
-//! | `rc_key(scan, vk, down)`, `rc_mouse(dx, dy)`, `rc_button(b, down)`, `rc_wheel(dz)`, `rc_cursor(x, y)`, `rc_finger(id, phase, x, y)`, `rc_touch_used(on)`, `rc_pad(buttons, x, y)` | input |
+//! | `rc_key(scan, vk, down)`, `rc_mouse(dx, dy)`, `rc_button(b, down)`, `rc_wheel(dz)`, `rc_cursor(x, y)`, `rc_finger(id, phase, x, y)`, `rc_touch_used(on)`, `rc_pad(buttons, x, y, rx, ry, l, r)` | input |
 //! | `rc_rumble()` | the gamepads' vibration (thousandths) |
 //! | `rc_mix(ptr, n)` | `n` interleaved stereo f32 samples at 44.1 kHz into `ptr` |
 
@@ -336,15 +336,15 @@ mod web {
         (rc_platform::rumble::strength() * 1000.0) as u32
     }
 
-    /// The gamepads as the PlayStation pad: `rc_platform::pad`'s buttons, the direction
-    /// (-32768 to 32767, y down).
+    /// The gamepads as the PlayStation pad: `rc_platform::pad`'s buttons, the sticks (-1 to 1, y
+    /// down), the triggers (0 to 1).
     #[no_mangle]
-    pub extern "C" fn rc_pad(buttons: u32, x: i32, y: i32) {
-        rc_platform::input(Input::Pad {
-            buttons: buttons as u16,
-            x: x.clamp(-32768, 32767) as i16,
-            y: y.clamp(-32768, 32767) as i16,
-        });
+    pub extern "C" fn rc_pad(buttons: u32, x: f32, y: f32, rx: f32, ry: f32, l: f32, r: f32) {
+        let now = rc_platform::pad::PadState::new(buttons as u16, (x, y), (rx, ry), (l, r));
+        if now != rc_platform::pad::PadState::NONE {
+            rc_platform::touch::set_in_use(false);
+        }
+        rc_platform::input(Input::Pad(now));
     }
 
     /// # Safety

@@ -102,10 +102,42 @@ pub fn set_pad_keys(keys: &'static [PadKey]) {
     let _ = PAD_KEYS.set(keys);
 }
 
-/// The gamepad's state: the joystick's, and the keys of the buttons that are some.
-fn pad(buttons: u16, x: i16, y: i16) {
+/// The gamepad's state: the pointer's (`rc_platform::gamepad`) for a game played so, unless the
+/// keyboard on the screen has it; else the joystick's, and the keys of the buttons that are some.
+fn pad(state: rc_platform::pad::PadState) {
+    if rc_platform::gamepad::on() {
+        let taken = screen_keyboard::pad(state);
+        let none = rc_platform::pad::PadState::NONE;
+        return rc_platform::gamepad::changed(if taken { none } else { state });
+    }
+    let buttons = state.buttons & ((1 << rc_platform::pad::BUTTONS) - 1);
+    let (x, y) = state.direction();
     pad_keys(buttons);
     dinput::pad(buttons, x, y);
+}
+
+/// A gamepad's button by its name in a script (`RC_INPUT`).
+fn pad_button(name: &str) -> Option<u16> {
+    use rc_platform::pad;
+    Some(match name {
+        "square" => pad::SQUARE,
+        "triangle" => pad::TRIANGLE,
+        "cross" => pad::CROSS,
+        "circle" => pad::CIRCLE,
+        "l1" => pad::L1,
+        "l2" => pad::L2,
+        "l3" => pad::L3,
+        "r1" => pad::R1,
+        "r2" => pad::R2,
+        "r3" => pad::R3,
+        "select" => pad::SELECT,
+        "start" => pad::START,
+        "left" => pad::LEFT,
+        "right" => pad::RIGHT,
+        "up" => pad::UP,
+        "down" => pad::DOWN,
+        _ => return None,
+    })
 }
 
 /// The gamepad's buttons held now: the keys of those that changed.
@@ -214,7 +246,7 @@ fn on_input(i: rc_platform::Input) {
             });
         }
         Input::Close => user32::close(),
-        Input::Pad { buttons, x, y } => pad(buttons, x, y),
+        Input::Pad(state) => pad(state),
         Input::TouchButtons { held } => dinput::touch_buttons(held),
         Input::Cursor { x, y } => {
             // Widescreen: the game's screen is the middle of the frame; on a margin the pointer
@@ -373,6 +405,7 @@ pub(crate) fn frame_done(c: &mut Cpu) {
     profile::frame_end(n);
     scripted_input(n);
     rc_platform::gestures::tick();
+    rc_platform::gamepad::tick();
     if let Some(limit) = rc_runtime::host::env("RC_FRAMES").and_then(|v| v.parse::<u64>().ok()) {
         if n >= limit {
             rc_runtime::log!("[hle] {n} frames shown: the scripted run ends");
@@ -406,7 +439,7 @@ fn scripted_input(frame: u64) {
         let mut p = PAD_RELEASE.lock().expect("input");
         if p.is_some_and(|f| f <= frame) {
             *p = None;
-            pad(0, 0, 0);
+            pad(rc_platform::pad::PadState::NONE);
             rc_platform::touch::set_held(0);
         }
     }
@@ -479,25 +512,34 @@ fn scripted_input(frame: u64) {
         }
         if let Some(b) = what.strip_prefix("pad-") {
             use rc_platform::pad;
-            let (bits, x, y) = match b {
-                "square" => (pad::SQUARE, 0, 0),
-                "triangle" => (pad::TRIANGLE, 0, 0),
-                "cross" => (pad::CROSS, 0, 0),
-                "circle" => (pad::CIRCLE, 0, 0),
-                "l1" => (pad::L1, 0, 0),
-                "l2" => (pad::L2, 0, 0),
-                "r1" => (pad::R1, 0, 0),
-                "r2" => (pad::R2, 0, 0),
-                "select" => (pad::SELECT, 0, 0),
-                "start" => (pad::START, 0, 0),
-                "left" => (0, -32768, 0),
-                "right" => (0, 32767, 0),
-                "up" => (0, 0, -32768),
-                "down" => (0, 0, 32767),
-                _ => continue,
+            let Some(buttons) = pad_button(b) else {
+                continue;
             };
-            pad(bits, x, y);
+            pad(pad::PadState {
+                buttons,
+                ..pad::PadState::NONE
+            });
             *PAD_RELEASE.lock().expect("input") = Some(frame + 4);
+            continue;
+        }
+        // The gamepad's state until the next: `pad@cross+l1,x,y,rx,ry,l,r` (no buttons: `pad@`; the
+        // sticks -1 to 1, the triggers 0 to 1, what is left out 0).
+        if let Some(state) = what.strip_prefix("pad@") {
+            let (names, axes) = state.split_once(',').unwrap_or((state, ""));
+            let buttons = names
+                .split('+')
+                .filter_map(pad_button)
+                .fold(0, |a, b| a | b);
+            let mut v = axes.split(',').map(|a| a.parse::<f32>().unwrap_or(0.0));
+            let mut next = || v.next().unwrap_or(0.0);
+            let axes: [f32; 6] = std::array::from_fn(|_| next());
+            let [x, y, rx, ry, l, r] = axes;
+            pad(rc_platform::pad::PadState::new(
+                buttons,
+                (x, y),
+                (rx, ry),
+                (l, r),
+            ));
             continue;
         }
         if let Some(pos) = what.strip_prefix("point@") {

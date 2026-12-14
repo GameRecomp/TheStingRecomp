@@ -379,13 +379,14 @@ fn key(code: i32) -> Option<Key> {
     })
 }
 
-/// What the gamepads hold: buttons by key, the directional keys, and the axes (the left stick,
-/// the hat, the triggers).
+/// What the gamepads hold: buttons by key, the directional keys, and the axes (the sticks, the hat,
+/// the triggers).
 #[derive(Default)]
 struct Pads {
     buttons: u16,
     directions: [bool; 4],
     stick: (f32, f32),
+    right: (f32, f32),
     hat: (f32, f32),
     triggers: (f32, f32),
 }
@@ -394,42 +395,32 @@ static PADS: Mutex<Pads> = Mutex::new(Pads {
     buttons: 0,
     directions: [false; 4],
     stick: (0.0, 0.0),
+    right: (0.0, 0.0),
     hat: (0.0, 0.0),
     triggers: (0.0, 0.0),
 });
 
-/// The pads to the game: the buttons (the triggers pressed past half), the direction from the
-/// directional keys, else the hat, else the stick.
+/// The pads to the game.
 fn send(p: &Pads) {
     use crate::pad;
     // A gamepad in use: the on-screen buttons go.
     crate::touch::set_in_use(false);
+    // The directional buttons are keys or, on most, the hat.
+    let [left, right, up, down] = p.directions;
     let mut buttons = p.buttons;
-    if p.triggers.0 > 0.5 {
-        buttons |= pad::L2;
+    for (on, bit) in [
+        (left || p.hat.0 < -0.5, pad::LEFT),
+        (right || p.hat.0 > 0.5, pad::RIGHT),
+        (up || p.hat.1 < -0.5, pad::UP),
+        (down || p.hat.1 > 0.5, pad::DOWN),
+    ] {
+        if on {
+            buttons |= bit;
+        }
     }
-    if p.triggers.1 > 0.5 {
-        buttons |= pad::R2;
-    }
-    let d = |neg: bool, pos: bool| f32::from(u8::from(pos)) - f32::from(u8::from(neg));
-    let keys = (
-        d(p.directions[0], p.directions[1]),
-        d(p.directions[2], p.directions[3]),
-    );
-    let (x, y) = if keys != (0.0, 0.0) {
-        keys
-    } else if p.hat != (0.0, 0.0) {
-        p.hat
-    } else {
-        p.stick
-    };
-    let axis = |v: f32| (v.clamp(-1.0, 1.0) * 32767.0) as i16;
-    // Android's y points down, as DirectInput's.
-    crate::input(crate::Input::Pad {
-        buttons,
-        x: axis(x),
-        y: axis(y),
-    });
+    // Android's y points down, as ours.
+    let state = pad::PadState::new(buttons, p.stick, p.right, p.triggers);
+    crate::input(crate::Input::Pad(state));
 }
 
 /// Take a gamepad's or joystick's event into [`PADS`]; whether it was one.
@@ -475,10 +466,12 @@ unsafe fn take(event: *mut c_void) -> bool {
             }
         }
         AINPUT_EVENT_TYPE_MOTION => {
-            // AMOTION_EVENT_AXIS_X, _Y, _HAT_X, _HAT_Y, _LTRIGGER, _RTRIGGER, _BRAKE, _GAS.
+            // AMOTION_EVENT_AXIS_X, _Y, _Z, _RZ (the right stick), _HAT_X, _HAT_Y, _LTRIGGER,
+            // _RTRIGGER, _BRAKE, _GAS.
             // SAFETY: a motion event; pointer 0 is there for joysticks.
             let a = |axis: i32| unsafe { AMotionEvent_getAxisValue(event, axis, 0) };
             p.stick = (a(0), a(1));
+            p.right = (a(11), a(14));
             p.hat = (a(15), a(16));
             p.triggers = (a(17).max(a(23)), a(18).max(a(22)));
         }
