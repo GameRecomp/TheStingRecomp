@@ -389,6 +389,34 @@ pub struct Mesh {
     pub boxed: bool,
     /// All of them show (nearly) the whole of it, if any.
     pub whole: bool,
+    /// Which of the vertices are those of triangles that get rims ([`open`]).
+    pub open: Vec<std::ops::Range<u32>>,
+}
+
+/// The vertices of those triangles of a mesh that have an edge no other of its triangles has: only
+/// there another mesh meets it, and can leave a gap for [`rims`] to close. Half of a city's triangles
+/// have none, being inside a surface or of something closed.
+pub fn open(vertices: &[MeshVertex]) -> Vec<std::ops::Range<u32>> {
+    let edges = |t: &[MeshVertex; 3]| {
+        let at = t.map(|v| v.at.map(f32::to_bits));
+        [(0, 1), (1, 2), (2, 0)].map(|(i, k)| (at[i].min(at[k]), at[i].max(at[k])))
+    };
+    let mut users = std::collections::HashMap::new();
+    let triangles = vertices.as_chunks::<3>().0;
+    for e in triangles.iter().flat_map(edges) {
+        *users.entry(e).or_insert(0u32) += 1;
+    }
+    let mut out: Vec<std::ops::Range<u32>> = Vec::new();
+    for (n, t) in (0..).zip(triangles) {
+        if edges(t).iter().all(|e| users[e] > 1) {
+            continue;
+        }
+        match out.last_mut().filter(|r| r.end == 3 * n) {
+            Some(r) => r.end += 3,
+            None => out.push(3 * n..3 * n + 3),
+        }
+    }
+    out
 }
 
 /// From where a mesh is seen.
@@ -813,6 +841,26 @@ mod tests {
         // (0, 0), (10, 0), (0, 10) and (10, 0), (10, 10), (0, 0): both below one diagonal.
         let open = [t[0], t[1], t[2], t[1], t[5], t[0]];
         assert!(quads(&open).is_empty());
+    }
+
+    #[test]
+    fn only_triangles_at_an_edge_are_open() {
+        let mesh = |corners: &[[f32; 3]]| -> Vec<MeshVertex> {
+            let of = |at: &[f32; 3]| MeshVertex {
+                at: *at,
+                ..MeshVertex::default()
+            };
+            corners.iter().map(of).collect()
+        };
+        let (a, b, c, d) = ([0.0; 3], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]);
+        // A closed body, whichever way round its sides are.
+        let body = [a, b, c, a, d, b, b, d, c, a, c, d];
+        assert!(open(&mesh(&body)).is_empty());
+        // Without one of the sides the three others are open; with one more beside it that is.
+        assert_eq!(open(&mesh(&body[3..])), vec![0..9; 1]);
+        let far = [[5.0; 3], [6.0, 5.0, 5.0], [5.0, 6.0, 5.0]];
+        assert_eq!(open(&mesh(&[&body[..], &far].concat())), vec![12..15; 1]);
+        assert!(open(&mesh(&[&far, &body[..], &far[..]].concat())).is_empty());
     }
 
     #[test]

@@ -422,8 +422,10 @@ fn make(
             });
         }
     }
+    let open = gpu::open(&vertices);
     let mesh = Arc::new(Mesh {
         id,
+        open,
         vertices,
         boxed,
         whole,
@@ -564,6 +566,7 @@ mod tests {
         let sides = sides(&eye(&seen).matrix, &seen);
         let mesh = Arc::new(Mesh {
             id: 1,
+            open: Vec::new(),
             vertices: Vec::new(),
             boxed: false,
             whole: true,

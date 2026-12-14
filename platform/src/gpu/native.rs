@@ -2265,6 +2265,11 @@ struct KeptDraw {
     lit: Option<Lit>,
     /// Its vertices in the meshes' buffer.
     range: std::ops::Range<u32>,
+    /// Whether it gets rims, and which of them do: the first of them here, as there are mostly no
+    /// more, and a frame goes through thousands.
+    rimmed: bool,
+    rims: std::ops::Range<u32>,
+    more_rims: Vec<std::ops::Range<u32>>,
     /// Its state's number.
     state: u32,
     boxed: bool,
@@ -2320,6 +2325,9 @@ impl Kept {
                 draw,
                 lit: None,
                 range: 0..0,
+                rimmed: false,
+                rims: 0..0,
+                more_rims: Vec::new(),
                 state: 0,
                 boxed: false,
                 nearest: false,
@@ -2384,6 +2392,13 @@ impl Kept {
             k.boxed = special.boxed;
             k.nearest = nearest(d);
             k.range = d.mesh.as_ref().map_or(0..0, |m| meshes.vertices(m, k.lit));
+            k.rimmed = has_rims(d);
+            let open = d.mesh.iter().flat_map(|m| &m.mesh.open);
+            let mut open = open
+                .filter(|_| k.rimmed && !k.range.is_empty())
+                .map(|r| k.range.start + r.start..k.range.start + r.end);
+            k.rims = open.next().unwrap_or(0..0);
+            k.more_rims = open.collect();
             k.valid = self.valid;
         }
     }
@@ -2398,6 +2413,8 @@ struct Groups {
     open: Vec<Group>,
     /// The meshes' vertices and the group they are in.
     members: Vec<(u32, std::ops::Range<u32>)>,
+    /// Those of them that get rims.
+    rims: Vec<(u32, std::ops::Range<u32>)>,
     /// By a state's number: its group, and `eye` as that was begun.
     by_state: Vec<(u32, u32)>,
     /// Another one for each eye, and whenever the groups end.
@@ -2411,7 +2428,34 @@ struct Group {
     uniforms: u32,
     boxed: bool,
     indices: u32,
+    /// Of their rims.
+    rims: u32,
     before: usize,
+}
+
+/// The numbers in `members`' ranges after those in `indices`, each group's together: so many are in
+/// each.
+fn fill(
+    indices: &mut Vec<u32>,
+    lengths: impl Iterator<Item = u32>,
+    members: impl Iterator<Item = (u32, std::ops::Range<u32>)>,
+) {
+    let mut end = indices.len();
+    let mut to: Vec<usize> = lengths
+        .map(|n| {
+            end += n as usize;
+            end - n as usize
+        })
+        .collect();
+    indices.resize(end, 0);
+    for (group, range) in members {
+        let to = &mut to[group as usize];
+        let n = range.len();
+        for (i, v) in indices[*to..*to + n].iter_mut().zip(range) {
+            *i = v;
+        }
+        *to += n;
+    }
 }
 
 impl Groups {
@@ -2443,7 +2487,7 @@ impl Groups {
         let ends = if k.nearest {
             self.ordered
         } else {
-            let alone = self.ordered && there && !has_rims(&k.draw);
+            let alone = self.ordered && there && !k.rimmed;
             !self.open.is_empty() && !alone
         };
         if ends {
@@ -2457,6 +2501,7 @@ impl Groups {
                 uniforms: uniforms(&k.draw),
                 boxed: false,
                 indices: 0,
+                rims: 0,
                 before: made.draws,
             });
             self.ordered = !k.nearest;
@@ -2468,6 +2513,12 @@ impl Groups {
         g.boxed |= k.boxed;
         g.indices += k.range.len() as u32;
         self.members.push((group, k.range.clone()));
+        if !k.rims.is_empty() {
+            for r in std::iter::once(&k.rims).chain(&k.more_rims) {
+                g.rims += r.len() as u32;
+                self.rims.push((group, r.clone()));
+            }
+        }
         true
     }
 
@@ -2476,17 +2527,12 @@ impl Groups {
         if self.open.is_empty() {
             return;
         }
-        // Each group's indices in one piece, a group after the other.
-        let mut at = indices.len();
-        let mut to: Vec<usize> = Vec::with_capacity(self.open.len());
-        let mut rims = Vec::new();
-        for g in &self.open {
-            to.push(at);
-            let Some(Some(k)) = kept.all.get(g.first as usize) else {
-                continue;
-            };
+        // Each group's indices in one piece, a group after the other, then those of their rims.
+        let mut at = indices.len() as u32;
+        let runs = made.runs.len();
+        for (n, g) in self.open.iter().enumerate() {
+            let k = kept.all[g.first as usize].as_ref().expect("just added");
             let (_, bound, special, mips, ..) = kept.by_number[k.state as usize];
-            let run = made.runs.len();
             made.runs.push(Run {
                 first: &k.draw,
                 all: Vec::new(),
@@ -2499,28 +2545,27 @@ impl Groups {
                 uniforms: g.uniforms,
                 mesh: true,
             });
-            let step = |rim| Step {
+            made.steps.push(Step {
                 before: g.before,
-                run,
-                rim,
-                range: at as u32..at as u32 + g.indices,
-            };
-            made.steps.push(step(false));
-            if has_rims(&k.draw) {
-                rims.push(step(true));
-            }
-            at += g.indices as usize;
+                run: runs + n,
+                rim: false,
+                range: at..at + g.indices,
+            });
+            at += g.indices;
         }
-        made.steps.extend(rims);
-        indices.resize(at, 0);
-        for (group, range) in self.members.drain(..) {
-            let to = &mut to[group as usize];
-            let n = range.len();
-            for (i, v) in indices[*to..*to + n].iter_mut().zip(range) {
-                *i = v;
-            }
-            *to += n;
+        for (n, g) in self.open.iter().enumerate() {
+            made.steps.push(Step {
+                before: g.before,
+                run: runs + n,
+                rim: true,
+                range: at..at + g.rims,
+            });
+            at += g.rims;
         }
+        let lengths = self.open.iter().map(|g| g.indices);
+        fill(indices, lengths, self.members.drain(..));
+        let lengths = self.open.iter().map(|g| g.rims);
+        fill(indices, lengths, self.rims.drain(..));
         self.open.clear();
         self.ordered = false;
         self.eye += 1;
