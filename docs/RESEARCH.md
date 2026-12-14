@@ -56,6 +56,10 @@ Measured 2026-11-29 from the archived media (TARGETS.md). The version string is 
   MPEG-1 too, re-encoded smaller); InstallShield setup. **Russian (Va-Bank!)**: a RAR holding the raw image
   (`VABANK.bin`, 11 audio tracks), its world file again and a `Content.bin`; InstallShield with an early
   version-5 cabinet (its version field says 4) that holds its own header.
+- **Manuals**: a PDF on the German CD (`Spiele/ClouHandbuch.pdf`, 26 double pages, 2002; the disc's other PDFs are the
+  magazine's), the Polish one (`Instrukcja/Instrukcja.pdf`, 32 pages, 2003) and in the Hungarian installer
+  (`Manual/A Nagy Balhe!.pdf`, 32 pages, 2001). Va-Bank! installs one as web pages (`Manual/index.htm`, Windows-1251).
+  The English, French and Spanish CDs have none, nor have the other Russian discs a PDF (searched for byte by byte).
 - The German audio tracks: 11, from sector 260 343 of the image to its end, 1:18 to 2:23 each (`cd_audio` in
   the manifest, from the cue sheet); `recomp extract` writes them as WAVs.
 - Every release has **eleven audio tracks**.
@@ -125,7 +129,7 @@ German `Clou2.exe` V1.0d (the plain 2.x builds alike):
   (its two corners) and a slider with a third (its corners, the least and the greatest value, how many there are, two
   flags), all returning the element's index; a line's height is at `+0x5c`, a slider's value a float at `+0x2c`; places are relative to the screen, the middle 0. Any number
   of elements can be made, the builder's code is the same in all five builds.
-  The menu's dwords `+0x6c` (the element clicked in this frame), `+0x74` (the page: 0 the main one, 1 video, 2 sound,
+  The menu's dwords `+0x6c` (the element under the mouse, clicked in this frame if the byte `+0x37` is set), `+0x74` (the page: 0 the main one, 1 video, 2 sound,
   3 game) and the masks (main 0x01, video 0x02, sound 0x04, game 0x40) are the same in all builds. Where the frame has
   found out what was clicked is 0x9c past its start: our information page is the game page with other elements.
   The addresses of each build are in `games/thesting/src/patches.rs`.

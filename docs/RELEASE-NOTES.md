@@ -4,6 +4,12 @@
 
 How to get it and what is new beside the original: see v1.0.0 below.
 
+### New
+
+- **The manual** in the options menu, in the releases whose CD has one as a PDF: German, Polish and Hungarian. Its pages
+  are scrolled, moved, zoomed and turned with keyboard, mouse, gamepad and fingers; the buttons and the scroll bar look
+  like the game's own. A package made with 1.0.0 has the Hungarian one only: convert the game again for the others.
+
 ### Faster
 
 - The game's own thread, which sets the frame rate on most machines, computes 10.3 ms a frame instead of 14.9 in the first

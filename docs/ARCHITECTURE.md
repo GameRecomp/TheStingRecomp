@@ -163,5 +163,6 @@ tools/               audit.sh, git hooks, build-web, build-android, the headless
 web/                 the converter page and the player
 orig/                YOUR game files (git-ignored)
 mpeg/                the MPEG-1 video and MP2 audio decoder (crate rc-mpeg)
+viewer/              a document (PDF) shown over the game: the manual (crate rc-viewer)
 generated/           lifted Rust, and Cranelift's code in native/ (git-ignored)
 ```

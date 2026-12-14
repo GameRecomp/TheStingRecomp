@@ -77,7 +77,7 @@ stack goes through them. There are no lines or variables of lifted code; the reg
 | `WGPU_BACKEND=vulkan` (or `gl`, `dx12`, `metal`) | the graphics backend, for the window and the headless renderer alike (headless otherwise takes any: OpenGL in a virtual machine); without it the window follows the settings' `"renderer": "auto"` (the default: Vulkan, Direct3D 12, Metal; on Windows Vulkan, Direct3D 12 only with DXC's `dxcompiler.dll`, else OpenGL) or `"renderer": "opengl"` in `config.json` |
 | `RC_FRAMES=n` | end after `n` presented frames |
 | `RC_SCREENSHOT=file.ppm`, `RC_SCREENSHOT_FRAME=n` | write frame `n` (default: the first); `RC_SCREENSHOT_FRAME=1700-2900/50` each fiftieth of a series, as `file.ppm.1700.ppm` and so on (to see what moves) |
-| `RC_INPUT="frame:key …"` | scripted input: `esc enter space ctrl alt shift tab backspace up down left right`, the letters, the digits, `f1` to `f12`; `click@x,y move@x,y press@b release@b wheel@n turn@dx,dy` (mouse button b: 0 left, 1 right, 2 middle; the wheel, 120 a notch; a raw movement), `close` (the window's close button) (`a-b:key` holds a key from frame a to b), the gamepad held four frames: `pad-square pad-triangle pad-cross pad-circle pad-l1 pad-l2 pad-r1 pad-r2 pad-select pad-start pad-left pad-right pad-up pad-down`, or as it stays until the next: `pad@cross+l1,x,y,rx,ry,l,r` (buttons, the sticks from -1 to 1, the triggers from 0 to 1; `pad@` lets go), an on-screen button at `tap@x,y`; `fullscreen` switches between window and full screen as F11 does; `point@x,y` moves the pointer to a point of the screen with its margins (`move@` and `click@` take the game's coordinates) |
+| `RC_INPUT="frame:key …"` | scripted input: `esc enter space ctrl alt shift tab backspace up down left right pageup pagedown home end plus minus`, the letters, the digits, `f1` to `f12`; `click@x,y move@x,y press@b release@b wheel@n turn@dx,dy` (mouse button b: 0 left, 1 right, 2 middle; the wheel, 120 a notch; a raw movement), `close` (the window's close button) (`a-b:key` holds a key from frame a to b), the gamepad held four frames: `pad-square pad-triangle pad-cross pad-circle pad-l1 pad-l2 pad-r1 pad-r2 pad-select pad-start pad-left pad-right pad-up pad-down`, or as it stays until the next: `pad@cross+l1,x,y,rx,ry,l,r` (buttons, the sticks from -1 to 1, the triggers from 0 to 1; `pad@` lets go), an on-screen button at `tap@x,y`; `fullscreen` switches between window and full screen as F11 does; `point@x,y` moves the pointer to a point of the screen with its margins (`move@` and `click@` take the game's coordinates) |
 | `RC_PAD_STYLE=playstation\|xbox\|nintendo`, `RC_TOUCH=1` | scripted runs: the gamepad's buttons as that maker's; touch as the input in use (the on-screen buttons shown) |
 | `RC_RENDER_OUTPUT=WxH` | without a window: the window size native resolution and widescreen follow (scripted runs) |
 | `RC_WINDOW_SIZE=WxH` | the window's size at the start, instead of the one kept |
@@ -164,6 +164,15 @@ older versions are read once, when there is no `config.json` yet. Section `windo
 screen, as it was left. Our own sections are written as soon as something changes (the page applied, a resolution chosen, the window
 resized). The game writes its section when its window is destroyed, so closing ours does that first; a run that
 `RC_FRAMES` ends does not (a script ends with `close` for that).
+
+**The manual** is an entry of the options menu's first page (`information::add` makes it, `clicked` opens it) where the
+release has one: `games/thesting/src/manual.rs` looks for `Manual.pdf` (from the German and the Polish CD, `from_cd` in
+`game.toml`) and the Hungarian installer's. `viewer/` (`rc-viewer`, from TechnoMage) shows it over the game, as a video
+is, on the game's thread until it is closed: `view.rs` is what is shown and how input moves it (tested without drawing),
+`pages.rs` the pages as pixels (the crate `hayro`, plain Rust, on a thread of its own; in a browser between two frames),
+`draw.rs` the picture, its buttons drawn like the game's steel balls and sliders. Meanwhile `rc_platform::capture` takes
+the input. Scripted runs reach it with the same `RC_INPUT` (places are the picture's then, margins included), and
+`pageup pagedown home end plus minus`.
 
 **Another setting for the player.** The video page has three switches of the game's own, and all three are taken
 (`patches::SWITCHES`: a setting in `config.json`, a function that sets it, its line's text in the seven languages in

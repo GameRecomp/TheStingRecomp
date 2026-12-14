@@ -27,7 +27,8 @@ Where they disagree with this page or the decision log, the later one holds.
   several languages too) and one for the Nintendo Switch (not tried on a console); the game also runs in the browser
   (Firefox).
 - **Our additions**: widescreen, antialiasing and anisotropic filtering (switches on the game's own video page),
-  smooth textures, a frame rate limit and the frame rate shown (added to it), an information page, several languages
+  smooth textures, a frame rate limit and the frame rate shown (added to it), an information page, the manual (where a CD has
+  one as a PDF: de, pl, hu), several languages
   in one package and the choice among them,
   resolutions up to 1600x1200 and a native one, a hardware cursor, `config.json`, saved games and plans as JSON, the
   window as it was left, gestures and a keyboard for touch screens, a pointer led by a
@@ -80,6 +81,7 @@ coordinates. More in `docs/DEVELOPMENT.md`, "Scripted runs" and "Measuring".
 | Something only this game needs, guest addresses | `games/thesting/src/patches.rs`, its hooks listed per build in `games/thesting/game.toml` |
 | Touch: gestures / what is where / the keyboard | `platform/src/gestures.rs` / `games/thesting/src/fingers.rs` / `hle/src/screen_keyboard.rs`, `typing.rs` |
 | Gamepad: what its buttons do / what is where | `platform/src/gamepad.rs` / `games/thesting/src/fingers.rs` |
+| The manual: its entry and files / the viewer over the game / input for it | `games/thesting/src/manual.rs`, `information.rs` / `viewer/` / `platform/src/capture.rs` |
 | Saved games and plans (JSON, every value) | `games/thesting-save/`, `games/thesting/src/saves.rs` |
 | The program's start, settings, window defaults | `games/thesting/src/lib.rs`, `hle/src/config.rs` |
 | Window, mouse, keyboard, gamepads, full screen | `platform/src/bevy_app.rs`; scripted input and video skipping: `hle/src/lib.rs` |
