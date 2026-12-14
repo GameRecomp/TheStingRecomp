@@ -1,5 +1,9 @@
 # Release notes
 
+## v1.0.1 (not released yet)
+
+How to get it and what is new beside the original: see v1.0.0 below.
+
 ## v1.0.0 (2026-12-14)
 
 The first version: *The Sting!* / *Der Clou! 2* (neo Software, JoWooD, 2001) as a native program, recompiled from your
