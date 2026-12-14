@@ -1,14 +1,18 @@
 # Release notes
 
-## v1.0.1 (not released yet)
+## v1.0.2 (2026-12-15)
 
 How to get it and what is new beside the original: see v1.0.0 below.
 
 ### New
 
-- **The manual** in the options menu, in the releases whose CD has one as a PDF: German, Polish and Hungarian. Its pages
+- **The manual** in the options menu, in the releases that have one as a PDF: German, Polish and Hungarian. Its pages
   are scrolled, moved, zoomed and turned with keyboard, mouse, gamepad and fingers; the buttons and the scroll bar look
-  like the game's own. A package made with 1.0.0 has the Hungarian one only: convert the game again for the others.
+  like the game's own. The converter takes it from the CD: convert the game again to get it.
+
+## v1.0.1 (2026-12-14)
+
+How to get it and what is new beside the original: see v1.0.0 below.
 
 ### Faster
 

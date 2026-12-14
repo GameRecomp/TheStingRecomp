@@ -313,7 +313,8 @@ Binary treatment (German; the others in TARGETS):
 - [ ] Played through on Linux, Windows and in the browser, German and English
 - [ ] Release notes with the known issues (`docs/RELEASE-NOTES.md`); README for players
 - [x] Tag `v1.0.0` (2026-12-14), the release workflow attaches the converter
-- [ ] Tag `v1.0.1` (the version is set; what is changed until the tag belongs to it)
+- [x] Tag `v1.0.1`
+- [ ] Tag `v1.0.2` (the version is set, dated 2026-12-15)
 
 ### M10 – Improvements
 
