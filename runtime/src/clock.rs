@@ -66,6 +66,32 @@ pub fn wall_ms() -> u64 {
     }
 }
 
+/// A moment on the guest's clock, for what lasts a while there (a sound, a film).
+#[derive(Debug, Clone, Copy)]
+pub struct Moment(u64);
+
+impl Moment {
+    pub fn now() -> Moment {
+        Moment(if is_virtual() {
+            VIRTUAL_MS.load(Ordering::Relaxed) * 1_000_000
+        } else {
+            since_start()
+        })
+    }
+
+    pub fn elapsed_ns(self) -> u64 {
+        Moment::now().0.saturating_sub(self.0)
+    }
+
+    pub fn elapsed_ms(self) -> u64 {
+        self.elapsed_ns() / 1_000_000
+    }
+
+    pub fn elapsed_secs(self) -> f64 {
+        self.elapsed_ns() as f64 / 1e9
+    }
+}
+
 /// Move the virtual clock on.
 pub fn advance_ms(ms: u64) {
     VIRTUAL_MS.fetch_add(ms, Ordering::Relaxed);

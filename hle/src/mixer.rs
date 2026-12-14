@@ -6,7 +6,7 @@
 //! Without an audio device (headless) nothing pulls the mixer; voices then end by the clock, so
 //! the game's waits for a sound still end.
 
-use rc_runtime::host::Stamp;
+use rc_runtime::clock::Moment;
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
@@ -40,7 +40,7 @@ pub struct Voice {
     pub pan: f32,
     pub playing: bool,
     /// When it started, for the clock fallback, and the position it started from.
-    pub started: Stamp,
+    pub started: Moment,
     pub start_pos: f64,
     /// A streaming buffer (DirectSound): played round and round from this shared copy, which
     /// the game refills ahead of the play position.
@@ -50,7 +50,7 @@ pub struct Voice {
 struct Mixer {
     voices: BTreeMap<u32, Voice>,
     /// When the audio device last pulled samples.
-    pulled: Option<Stamp>,
+    pulled: Option<Moment>,
 }
 
 static MIXER: Mutex<Mixer> = Mutex::new(Mixer {
@@ -74,7 +74,7 @@ pub fn play(id: u32, pcm: Arc<Pcm>, rate: u32, loops: u32, volume: f32, pan: f32
             volume,
             pan,
             playing: true,
-            started: Stamp::now(),
+            started: Moment::now(),
             start_pos: 0.0,
             stream: None,
         },
@@ -104,7 +104,7 @@ pub fn play_stream(
             volume,
             pan,
             playing: true,
-            started: Stamp::now(),
+            started: Moment::now(),
             start_pos: 0.0,
             stream: Some(buf),
         },
@@ -134,7 +134,7 @@ pub fn seek(id: u32, pos: f64) {
     if let Some(v) = mx().voices.get_mut(&id) {
         v.pos = pos;
         v.start_pos = pos;
-        v.started = Stamp::now();
+        v.started = Moment::now();
     }
 }
 
@@ -185,7 +185,7 @@ pub fn playing(id: u32) -> bool {
 pub fn mix(out: &mut [f32]) {
     out.fill(0.0);
     let mut m = mx();
-    m.pulled = Some(Stamp::now());
+    m.pulled = Some(Moment::now());
     let out_rate = f64::from(rc_platform::audio::RATE);
     for v in m.voices.values_mut() {
         if !v.playing {

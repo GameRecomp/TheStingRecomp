@@ -60,10 +60,10 @@ struct Stream {
     /// No picture is left.
     ended: bool,
     /// When the stream started running (the clock without sound), and the time it started at.
-    started: Option<host::Stamp>,
+    started: Option<rc_runtime::clock::Moment>,
     start_time: f64,
     /// When the game last asked for a picture.
-    asked: Option<host::Stamp>,
+    asked: Option<rc_runtime::clock::Moment>,
     /// The frames the game has shown since.
     unasked: u32,
 }
@@ -172,7 +172,7 @@ pub fn frame_shown() {
         if s.unasked >= 10 && s.asked.is_some_and(|t| t.elapsed_secs() > 0.5) {
             s.start_time = s.time();
             mixer::stop(VOICE);
-            s.started = Some(host::Stamp::now());
+            s.started = Some(rc_runtime::clock::Moment::now());
             s.sound = None;
         }
     }
@@ -277,7 +277,7 @@ fn mms_SetState(c: &mut Cpu) {
                 mixer::play(VOICE, pcm.clone(), 0, 1, 1.0, 0.0);
                 mixer::seek(VOICE, at);
             }
-            s.started = Some(host::Stamp::now());
+            s.started = Some(rc_runtime::clock::Moment::now());
             s.running = true;
         } else {
             s.start_time = s.time();
@@ -321,7 +321,7 @@ fn mms_Seek(c: &mut Cpu) {
             m.rewind();
             s.ended = false;
             s.start_time = 0.0;
-            s.started = Some(host::Stamp::now());
+            s.started = Some(rc_runtime::clock::Moment::now());
             s.next_picture();
             if s.running && s.sound.is_some() {
                 mixer::seek(VOICE, 0.0);
@@ -491,7 +491,7 @@ fn smp_Update(c: &mut Cpu) {
     let (this, sid) = (c.arg(0), id(c));
     let surface = m.ld32(this + 12);
     with(sid, |s| {
-        s.asked = Some(host::Stamp::now());
+        s.asked = Some(rc_runtime::clock::Moment::now());
         s.unasked = 0;
     });
     // Wait for the next picture (as DirectShow's synchronous Update), in short sleeps.
