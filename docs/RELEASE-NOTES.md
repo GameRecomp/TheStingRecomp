@@ -4,6 +4,11 @@
 
 How to get it and what is new beside the original: see v1.0.0 below.
 
+### Fixes
+
+- The round buttons of the city map (its cross, its glasses) have the gloss over them that all others have; without it the
+  ball looked half white and half black. The original leaves it out.
+
 ## v1.0.0 (2026-12-14)
 
 The first version: *The Sting!* / *Der Clou! 2* (neo Software, JoWooD, 2001) as a native program, recompiled from your

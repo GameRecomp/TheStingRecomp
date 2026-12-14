@@ -34,6 +34,8 @@ use std::sync::{Mutex, OnceLock};
 mod action_menu;
 #[path = "fingers.rs"]
 mod fingers;
+#[path = "gloss.rs"]
+mod gloss;
 #[path = "information.rs"]
 mod information;
 #[path = "language_slider.rs"]
@@ -223,6 +225,13 @@ struct Build {
     own: u32,
     visible: u32,
     carried: u32,
+    /// Where a window has drawn its elements (`this` in esi), the function that draws one which is
+    /// a picture (`this`, and how near), and the globals with the round buttons' textures: the ball
+    /// and the gloss over it.
+    listed: u32,
+    element: u32,
+    ball: u32,
+    gloss: u32,
     /// The global with the list of the interface's rectangles (left, top, right, bottom in the
     /// screen's pixels), how many there are after it; the globals that are not 0 while a window is
     /// open.
@@ -272,6 +281,10 @@ const BUILDS: [Build; 5] = [
         own: 0x579910,
         visible: 0x5796f8,
         carried: 0x579290,
+        listed: 0x42eece,
+        element: 0x43fce0,
+        ball: 0x575fcc,
+        gloss: 0x575fd4,
         interface: 0x5793b0,
         windows: [0x579a40, 0x576ec8],
         typing: 0x576ece,
@@ -305,6 +318,10 @@ const BUILDS: [Build; 5] = [
         own: 0x57f100,
         visible: 0x57eec8,
         carried: 0x57ea5c,
+        listed: 0x42f84e,
+        element: 0x440fc0,
+        ball: 0x57b654,
+        gloss: 0x57b65c,
         interface: 0x57eb80,
         windows: [0x57f234, 0x57c664],
         typing: 0x57c66b,
@@ -338,6 +355,10 @@ const BUILDS: [Build; 5] = [
         own: 0x57f100,
         visible: 0x57eec8,
         carried: 0x57ea5c,
+        listed: 0x42f81e,
+        element: 0x440f90,
+        ball: 0x57b654,
+        gloss: 0x57b65c,
         interface: 0x57eb80,
         windows: [0x57f234, 0x57c664],
         typing: 0x57c66b,
@@ -371,6 +392,10 @@ const BUILDS: [Build; 5] = [
         own: 0x57efb0,
         visible: 0x57ed78,
         carried: 0x57e90c,
+        listed: 0x42f8ce,
+        element: 0x440fc0,
+        ball: 0x57b504,
+        gloss: 0x57b50c,
         interface: 0x57ea30,
         windows: [0x57f0e4, 0x57c514],
         typing: 0x57c51b,
@@ -404,6 +429,10 @@ const BUILDS: [Build; 5] = [
         own: 0x57f110,
         visible: 0x57eed8,
         carried: 0x57ea6c,
+        listed: 0x42f8ce,
+        element: 0x440fc0,
+        ball: 0x57b664,
+        gloss: 0x57b66c,
         interface: 0x57eb90,
         windows: [0x57f244, 0x57c674],
         typing: 0x57c67b,
@@ -1454,6 +1483,7 @@ pub fn register(exe: &[u8]) {
     hook(w.sprite, sprite);
     hook(w.action_menu, action_menu::draw);
     on_point(w.lit, fingers::light_up);
+    on_point(w.listed, gloss::after_list);
     rc_hle::ddraw::set_overlay_fn(over_frame);
     fingers::register();
     hook(w.loading, loading);

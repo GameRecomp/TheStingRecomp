@@ -142,6 +142,10 @@ German `Clou2.exe` V1.0d (the plain 2.x builds alike):
   talk, 61,20 use, 99,30 look. The same in all five builds. The
   button let go sends the action drawn as chosen last; with none (it still opens, the mouse is beside all three) the
   player only walks there, and over the interface's rectangles nothing happens.
+- **A window's elements** are in a list at its 0x48 (its length 0x10 before it) and are drawn in order (German: to
+  `0x42eece`, pictures by `0x43fce0`): shown at 0x10, the texture at 0xb0, how drawn at 0x134 (2 adding light, 4 what is
+  transparent left out). A round button (`0x42f100`) is a ball, a mesh on it and, if its last argument says so, a gloss; the
+  map asks for none. The map finds its elements by their number.
 - **What is on the screen**: a list (German: `[0x5796f8]`, how many at `0x5796fc`, 20 bytes each, the object at 8) by which
   the object under the mouse is found (`0x577328`), if its properties say it can be clicked. `0x4bd280` draws an object
   lit up, once a frame for that one. `0x579290` is the thing of the inventory the pointer carries.
