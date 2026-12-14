@@ -22,6 +22,7 @@ mod bevy_screen;
 /// The Nintendo Switch: its own Bevy host in the place of the one on winit.
 #[cfg(all(feature = "bevy", target_os = "horizon"))]
 pub use horizon::bevy_app;
+pub mod capture;
 pub mod gamepad;
 pub mod gestures;
 #[cfg(feature = "gpu")]
@@ -52,7 +53,7 @@ pub fn system_language() -> Option<String> {
 }
 
 /// Input from the host, in the terms the HLE layer needs.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Input {
     /// A key: DirectInput scan code and Windows virtual key.
     Key { scan: u8, vk: u32, down: bool },
@@ -70,6 +71,17 @@ pub enum Input {
     TouchButtons { held: u32 },
     /// The gamepads, as one PlayStation pad.
     Pad(pad::PadState),
+    /// The wheel or a touchpad again, as finely as the system has it (the game has [`Input::Wheel`]'s
+    /// steps): a wheel's notch is 1, right and down positive; `zoom` for the gesture that zooms.
+    /// Only for what is over the game ([`capture`]).
+    Scroll { dx: f32, dy: f32, zoom: bool },
+    /// A finger of the touch screen, only while input is captured ([`capture`]).
+    Finger {
+        id: u64,
+        phase: touch::Phase,
+        x: f32,
+        y: f32,
+    },
 }
 
 /// The touch screen's on-screen buttons (a game patch's, drawn by it): where they are (the
@@ -242,6 +254,9 @@ pub mod touch {
     /// the finger; the others are the mouse's (the menus). A game that has the fingers make
     /// gestures (`gestures::set`) has them all there.
     pub fn finger(id: u64, phase: Phase, x: f32, y: f32, width: f32) -> bool {
+        if crate::capture::finger(id, phase, x, y) {
+            return true;
+        }
         if CATCH.get().is_some_and(|f| f(id, phase, x, y)) {
             return true;
         }
@@ -552,8 +567,15 @@ pub fn set_input_sink(f: fn(Input)) {
     let _ = INPUT_SINK.set(f);
 }
 
-/// Input from the system, for the HLE layer.
+/// Input from the system, for the HLE layer, or for what is shown over the game ([`capture`]).
 pub fn input(i: Input) {
+    if let Some(i) = capture::pass(i) {
+        to_game(i);
+    }
+}
+
+/// Input for the game.
+fn to_game(i: Input) {
     gamepad::other(&i);
     hand_on(i);
 }

@@ -17,7 +17,7 @@
 //! | `rc_load_code(ptr, len, table_base) -> i32` | the code module's `rc.code` section; 0 or an error |
 //! | `rc_main() -> i32` | run the game (suspends); its exit code, or 2 on an error |
 //! | `rc_thread_main(id)` | guest thread `id`'s body (suspends) |
-//! | `rc_key(scan, vk, down)`, `rc_mouse(dx, dy)`, `rc_button(b, down)`, `rc_wheel(dz)`, `rc_cursor(x, y)`, `rc_finger(id, phase, x, y)`, `rc_touch_used(on)`, `rc_pad(buttons, x, y, rx, ry, l, r)` | input |
+//! | `rc_key(scan, vk, down)`, `rc_mouse(dx, dy)`, `rc_button(b, down)`, `rc_wheel(dz)`, `rc_scroll(dx, dy, zoom)`, `rc_cursor(x, y)`, `rc_finger(id, phase, x, y)`, `rc_touch_used(on)`, `rc_pad(buttons, x, y, rx, ry, l, r)` | input |
 //! | `rc_rumble()` | the gamepads' vibration (thousandths) |
 //! | `rc_mix(ptr, n)` | `n` interleaved stereo f32 samples at 44.1 kHz into `ptr` |
 
@@ -280,6 +280,17 @@ mod web {
     #[no_mangle]
     pub extern "C" fn rc_wheel(dz: i32) {
         rc_platform::input(Input::Wheel { dz });
+    }
+
+    /// The wheel or touchpad as finely as the page has it (a wheel's notch is 1, right and down
+    /// positive), `zoom` not 0 for the gesture that zooms: for the manual over the game.
+    #[no_mangle]
+    pub extern "C" fn rc_scroll(dx: f32, dy: f32, zoom: u32) {
+        rc_platform::input(Input::Scroll {
+            dx,
+            dy,
+            zoom: zoom != 0,
+        });
     }
 
     /// The size the page shows the picture in (device pixels): widescreen takes its proportions,

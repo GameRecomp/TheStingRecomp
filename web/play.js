@@ -485,7 +485,12 @@ function hookInput(canvas) {
   canvas.addEventListener('wheel', (e) => {
     if (!player) return;
     e.preventDefault();
-    player.wheel(e.deltaY < 0 ? 120 : -120);
+    if (e.deltaY) player.wheel(e.deltaY < 0 ? 120 : -120);
+    // In notches: lines (three) or pixels (about a hundred). A touchpad's pinch comes as a wheel
+    // with Ctrl and small steps, each a hundredth of the zoom.
+    const notch = e.deltaMode === 1 ? 1 / 3 : e.deltaMode === 2 ? 5 : 1 / 100;
+    const pinch = e.ctrlKey && e.deltaMode === 0 && Math.abs(e.deltaY) < 50 ? 5 : 1;
+    player.scroll(e.deltaX * notch, e.deltaY * notch * pinch, e.ctrlKey);
   }, { passive: false });
 }
 

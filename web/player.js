@@ -194,6 +194,8 @@ export async function run({ runtime, code, fs, present, presentCanvas, pointer, 
     mouse: (dx, dy) => ex.rc_mouse(dx, dy),
     button: (b, down) => ex.rc_button(b, down ? 1 : 0),
     wheel: (dz) => ex.rc_wheel(dz),
+    /* The wheel or touchpad as finely as it comes (a notch is 1; right, down), for the manual. */
+    scroll: (dx, dy, zoom) => ex.rc_scroll(dx, dy, zoom ? 1 : 0),
     cursor: (x, y) => ex.rc_cursor(x, y),
     /* A finger (phase 0 down, 1 moved, 2 lifted, 3 taken away): true when the game's gestures took it. */
     finger: (id, phase, x, y) => ex.rc_finger(id, phase, x, y) !== 0,

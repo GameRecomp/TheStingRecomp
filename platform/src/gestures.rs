@@ -501,7 +501,8 @@ fn with(frame: bool, f: impl FnOnce(&mut Gestures)) {
         f(&mut g);
         g.due(frame)
     };
-    due.into_iter().for_each(crate::input);
+    // (The game's, also while something is over it: the end of what brought that up.)
+    due.into_iter().for_each(crate::to_game);
 }
 
 /// A finger at a point of the game's screen.
@@ -529,6 +530,13 @@ pub fn back() -> bool {
     let Some(keys) = keys.filter(|_| on()) else {
         return false;
     };
+    if crate::capture::on() {
+        let (scan, vk) = keys.cancel;
+        for down in [true, false] {
+            crate::input(Input::Key { scan, vk, down });
+        }
+        return true;
+    }
     with(false, |g| g.back(keys));
     true
 }

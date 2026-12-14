@@ -719,6 +719,11 @@ fn mouse(
         if dz != 0 {
             input(Input::Wheel { dz });
         }
+        input(Input::Scroll {
+            dx: -w.x * notch / 120.0,
+            dy: -w.y * notch / 120.0,
+            zoom: false,
+        });
     }
     for b in buttons.read() {
         if b.state == ButtonState::Pressed {
@@ -1159,6 +1164,11 @@ fn android_mouse(mut state: Local<(Vec2, u32)>, windows: Query<&Window>, screen:
             MouseEvent::Wheel(v) => {
                 input(Input::Wheel {
                     dz: (v * 120.0) as i32,
+                });
+                input(Input::Scroll {
+                    dx: 0.0,
+                    dy: -v,
+                    zoom: false,
                 });
                 continue;
             }
