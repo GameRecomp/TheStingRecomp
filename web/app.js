@@ -7,7 +7,7 @@
 // play.html runs it.
 
 import { GAMES, gameOf, showIcon } from './games.js';
-import { summary as localSummary, t, translatePage } from './i18n.js';
+import { nameOf, summary as localSummary, t, translatePage } from './i18n.js';
 import { cacheSize, clearCache as clearMediaCache, download as fetchMedium, forget } from './cache.js';
 
 const $ = (id) => document.getElementById(id);
@@ -742,8 +742,9 @@ function checkPlayer(g) {
 
 /* The page for the chosen game: its texts, tab, address and stored copy. */
 function showGame() {
-  document.title = t('converter_title', { name: game.name });
+  document.title = t('converter_title', { name: nameOf(game) });
   showIcon(game);
+  $('heading').textContent = nameOf(game);
   $('game-name').textContent = game.full || game.name;
   $('download-note').textContent = '';
   showLanguages();

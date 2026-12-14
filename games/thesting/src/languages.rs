@@ -96,17 +96,22 @@ pub fn choose_next(language: &str) {
     config::save();
 }
 
-fn system() -> Option<String> {
-    host::env("RC_SYSTEM_LANGUAGE").or_else(rc_platform::system_language)
+/// The system's language (`de`).
+pub fn system() -> Option<String> {
+    let tag = host::env("RC_SYSTEM_LANGUAGE").or_else(rc_platform::system_language);
+    tag.as_deref().map(primary)
+}
+
+/// The language of a tag: `de` of `de_AT.UTF-8`, `en` of `en-GB`.
+fn primary(tag: &str) -> String {
+    let end = tag.find(|c: char| !c.is_ascii_alphabetic());
+    tag[..end.unwrap_or(tag.len())].to_ascii_lowercase()
 }
 
 /// Which of `list`: the player's choice, the system's language (a tag: `de_AT.UTF-8`, `en-GB`),
 /// English, the first.
 fn choose(list: &[String], chosen: Option<&str>, system: Option<&str>) -> usize {
-    let system = system.map(|s| {
-        let end = s.find(|c: char| !c.is_ascii_alphabetic());
-        s[..end.unwrap_or(s.len())].to_ascii_lowercase()
-    });
+    let system = system.map(primary);
     let found = [chosen, system.as_deref(), Some("en")]
         .into_iter()
         .flatten()

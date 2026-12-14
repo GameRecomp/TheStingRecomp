@@ -127,6 +127,12 @@ aarch64-none-elf-gcc -specs="$DEVKITPRO/libnx/switch.specs" \
     -L"$DEVKITPRO/portlibs/switch/lib" -lEGL -lGLESv2 -lglapi -ldrm_nouveau -Wl,--end-group \
     -lstdc++ -L"$DEVKITPRO/libnx/lib" -lnx -lm
 nacptool --create "The Sting!" "GameRecomp" "$(cat VERSION)" "$work/thesting.nacp" > /dev/null
+# Its German name: nacptool writes one name for all languages. An entry is 0x300 bytes, the name
+# (0x200) first; German is the fifth.
+python3 -c 'import sys
+with open(sys.argv[1], "r+b") as f:
+    f.seek(4 * 0x300)
+    f.write(sys.argv[2].encode().ljust(0x200, b"\0"))' "$work/thesting.nacp" "Der Clou! 2"
 mkdir -p "$(dirname "$out")"
 elf2nro "$work/thesting.elf" "$out" --icon="$icon" --nacp="$work/thesting.nacp" > /dev/null
 echo "build-switch: $out ($(du -h "$out" | cut -f1))"

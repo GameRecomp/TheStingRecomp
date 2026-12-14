@@ -12,7 +12,7 @@
 //   renderer's WebGL canvas); audio through Web Audio.
 // - The game's mouse pointer is the canvas's cursor (CSS), as natively the system's.
 import { gameOf, showIcon } from './games.js';
-import { t, translatePage } from './i18n.js';
+import { nameOf, t, translatePage } from './i18n.js';
 import { run } from './player.js';
 
 const GAME = gameOf(window.location);
@@ -588,7 +588,7 @@ async function start() {
 async function main() {
   const prefs = loadPrefs();
   showIcon(GAME);
-  document.title = t('player_title', { name: GAME.name });
+  document.title = t('player_title', { name: nameOf(GAME) });
   $('title').textContent = GAME.full || GAME.name;
   $('sharp').checked = !!prefs.sharp;
   document.body.classList.toggle('sharp', !!prefs.sharp);

@@ -21,6 +21,9 @@ function pick() {
 
 export const LANG = pick();
 
+/* What a game (games.js) is called in the page's language. */
+export const nameOf = (game) => game.names?.[LANG] || game.name;
+
 const TEXTS = {
   en: {
     converter_title: '{name} Converter',

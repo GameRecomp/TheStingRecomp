@@ -64,6 +64,32 @@ pub fn stem(game: &str) -> &'static str {
     }
 }
 
+/// What a game is called on a German system, where that is another name: the app's on iOS and
+/// macOS ([`app_names`]). Linux has it in the desktop entry, Android in `android/res/values-de`,
+/// the Switch from `tools/build-switch`.
+fn german_name(game: &str) -> Option<&'static str> {
+    match game {
+        "thesting" => Some("Der Clou! 2"),
+        _ => None,
+    }
+}
+
+/// An Apple app's name by the system's language, as files for its resources: `Info.plist`'s name
+/// in `en.lproj` (for every language but German, as the development region) and the German one.
+fn app_names(game: &str) -> Vec<(String, String)> {
+    let Some(german) = german_name(game) else {
+        return Vec::new();
+    };
+    [("en", stem(game)), ("de", german)]
+        .map(|(language, name)| {
+            (
+                format!("{language}.lproj/"),
+                format!("CFBundleName = \"{name}\";\nCFBundleDisplayName = \"{name}\";\n"),
+            )
+        })
+        .into()
+}
+
 /// What an AppImage template holds besides the shell: the AppImage runtime for its machine (the
 /// type2-runtime's `runtime-<arch>`), the game's icon (SVG, and a PNG of 256 pixels for
 /// `.DirIcon`) and the game's desktop integration.
@@ -211,6 +237,15 @@ pub fn make_template(
             ios_info_plist(game, shell_name, !icons.is_empty()).as_bytes(),
         )
         .map_err(io)?;
+        for (dir, names) in app_names(game) {
+            z.dir(&format!("{app}{dir}")).map_err(io)?;
+            z.file(
+                &format!("{app}{dir}InfoPlist.strings"),
+                0o644,
+                names.as_bytes(),
+            )
+            .map_err(io)?;
+        }
         // (Packed: its code section is empty.)
         z.file_packed(&format!("{app}{shell_name}"), 0o755, shell)
             .map_err(io)?;
@@ -239,6 +274,16 @@ pub fn make_template(
             info_plist(game, shell_name).as_bytes(),
         )
         .map_err(io)?;
+        let names = app_names(game);
+        if !names.is_empty() {
+            z.dir(&format!("{app}Contents/Resources/")).map_err(io)?;
+        }
+        for (dir, names) in names {
+            let dir = format!("{app}Contents/Resources/{dir}");
+            z.dir(&dir).map_err(io)?;
+            z.file(&format!("{dir}InfoPlist.strings"), 0o644, names.as_bytes())
+                .map_err(io)?;
+        }
         let macos = format!("{app}Contents/MacOS/");
         z.dir(&macos).map_err(io)?;
         z.file(&format!("{macos}{shell_name}"), 0o755, shell)
@@ -287,10 +332,12 @@ fn info_plist(game: &str, program: &str) -> String {
   <key>CFBundleIdentifier</key><string>io.github.gamerecomp.{id}</string>
   <key>CFBundleName</key><string>{name}</string>
   <key>CFBundleDisplayName</key><string>{name}</string>
+  <key>CFBundleDevelopmentRegion</key><string>en</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>{version}</string>
   <key>CFBundleVersion</key><string>{version}</string>
   <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+  <key>LSHasLocalizedDisplayName</key><true/>
   <key>LSMinimumSystemVersion</key><string>11.0</string>
   <key>LSApplicationCategoryType</key><string>public.app-category.games</string>
   <key>NSHighResolutionCapable</key><true/>
@@ -334,6 +381,7 @@ fn ios_info_plist(game: &str, program: &str, icons: bool) -> String {
   <key>CFBundleIdentifier</key><string>io.github.gamerecomp.{id}</string>
   <key>CFBundleName</key><string>{name}</string>
   <key>CFBundleDisplayName</key><string>{name}</string>
+  <key>CFBundleDevelopmentRegion</key><string>en</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>{version}</string>
   <key>CFBundleVersion</key><string>{version}</string>
@@ -1008,6 +1056,26 @@ mod tests {
             plist.matches("<dict>").count(),
             plist.matches("</dict>").count()
         );
+    }
+
+    #[test]
+    fn an_apple_app_has_its_german_name() {
+        let shell = macho::tests::program(1 << 16);
+        for (system, shell, resources) in [
+            ("ios", &shell[..], "Payload/TheSting.app/"),
+            ("macos", b"shell", "TheSting.app/Contents/Resources/"),
+        ] {
+            let zip = make_template("thesting", system, "thesting", shell, None, &[], &[]).unwrap();
+            let entries = zip::read_stored(&zip).unwrap();
+            for (language, name) in [("en", "TheSting"), ("de", "Der Clou! 2")] {
+                let path = format!("{resources}{language}.lproj/InfoPlist.strings");
+                let file = entries.iter().find(|e| e.name == path).expect(&path);
+                assert_eq!(
+                    String::from_utf8_lossy(&file.data),
+                    format!("CFBundleName = \"{name}\";\nCFBundleDisplayName = \"{name}\";\n")
+                );
+            }
+        }
     }
 
     #[test]

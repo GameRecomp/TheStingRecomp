@@ -541,7 +541,12 @@ pub fn main() -> ExitCode {
             check: false,
             headless: false,
         };
-        rc_platform::bevy_app::run("TheSting", APP_ID, move || {
+        // As the app is called in the system's menu.
+        let title = match languages::system().as_deref() {
+            Some("de") => "Der Clou! 2",
+            _ => "TheSting",
+        };
+        rc_platform::bevy_app::run(title, APP_ID, move || {
             if let Err(e) = run(&a) {
                 eprintln!("thesting: {e}");
                 std::process::exit(2);

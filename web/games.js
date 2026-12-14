@@ -15,6 +15,7 @@ export const GAMES = {
   thesting: {
     id: 'thesting',
     name: 'The Sting!',
+    names: { de: 'Der Clou! 2' }, // where a language calls it something else
     full: 'The Sting! (Der Clou! 2)',
     stem: 'TheSting',
     size: '800 MiB',

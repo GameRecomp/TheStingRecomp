@@ -215,6 +215,10 @@ the game's art. **A new version** needs its `<release>` there; a test (`rc-cli`,
 holds the newest one to the workspace's version. After a change: `appstreamcli validate --pedantic
 games/thesting/linux/*.metainfo.xml` and `desktop-file-validate games/thesting/linux/*.desktop`.
 
+**The app's name** is *Der Clou! 2* on a German system: `Name[de]` in the desktop entry, `android/res/values-de`,
+`german_name` in `rc-convert` (iOS, macOS), `tools/build-switch`, the window's title in `games/thesting/src/lib.rs`,
+`names` in `web/games.js`.
+
 **Nintendo Switch** (homebrew; from TechnoMageRecomp). The shell is built in devkitPro's image, pinned by its digest:
 
 ```sh
