@@ -585,6 +585,34 @@ struct Target {
     spare: Option<wgpu::Texture>,
 }
 
+/// Whether the depth buffer is still needed after a frame. A game that begins each with clearing it has
+/// no use for the last one's, and on a GPU that draws in tiles it never leaves the chip then (with
+/// antialiasing it is four times as large as the picture).
+#[derive(Default)]
+struct Depths {
+    /// How many batches in a row began with clearing it.
+    cleared: u32,
+    /// What it held was not kept.
+    lost: bool,
+}
+
+impl Depths {
+    /// So many have to: what a game does in a menu or a film is another thing.
+    const SURE: u32 = 60;
+
+    /// A batch begins, with clearing it or not; whether what it holds is to be had.
+    fn begin(&mut self, clears: bool) -> bool {
+        self.cleared = if clears { self.cleared + 1 } else { 0 };
+        !std::mem::take(&mut self.lost)
+    }
+
+    /// The batch is done, the frame's last one or not; whether to keep what it holds.
+    fn keep(&mut self, last: bool) -> bool {
+        self.lost = last && self.cleared >= Self::SURE;
+        !self.lost
+    }
+}
+
 /// The renderer: a wgpu device of its own and the caches.
 pub struct Renderer {
     device: wgpu::Device,
@@ -640,6 +668,7 @@ pub struct Renderer {
     binds: QuickMap<BindKey, (wgpu::BindGroup, u64)>,
     /// The target kept on the GPU (see `resident`).
     resident: Option<resident::Resident>,
+    depths: Depths,
 }
 
 impl Renderer {
@@ -788,6 +817,7 @@ impl Renderer {
             pending: Vec::new(),
             pending_present: false,
             resident: None,
+            depths: Depths::default(),
             device,
             queue,
             shader,
@@ -1113,7 +1143,7 @@ impl Renderer {
         commands: &[Command],
     ) -> Vec<u8> {
         let mut out = self
-            .render_inner(width, height, view, Some(rgba), commands, true)
+            .render_inner(width, height, view, Some(rgba), commands, (true, false))
             .unwrap_or_else(|| rgba.to_vec());
         let started = std::time::Instant::now();
         let samples = self.target.as_ref().map_or(1, |t| t.samples);
@@ -1131,7 +1161,7 @@ impl Renderer {
 
     /// Draw `commands` into the target (`width` × `height`, showing a screen of `view`): over
     /// `background` uploaded first, or over what the target holds; the result read back when
-    /// `read` asks (else it stays on the GPU: `None`).
+    /// `read` asks (else it stays on the GPU: `None`). `ends`: they are the last of a frame.
     pub(crate) fn render_inner(
         &mut self,
         width: u32,
@@ -1139,11 +1169,14 @@ impl Renderer {
         view: (u32, u32),
         background: Option<&[u8]>,
         commands: &[Command],
-        read: bool,
+        (read, ends): (bool, bool),
     ) -> Option<Vec<u8>> {
         let started = std::time::Instant::now();
         // Drawn over whole first (`covers`), or uploaded: what the target holds is not needed.
         self.settle(background.is_none() && !super::covers(commands, view));
+        // A picture cleared first begins so; what comes is the rest.
+        let start = super::cleared(commands, view);
+        let commands = &commands[start.map_or(0, |s| s.commands)..];
         // What is recorded before goes first: the queue's writes below (the kept uniform and
         // vertex buffers, textures) come before everything in the submit they go with.
         self.submit();
@@ -1626,17 +1659,26 @@ impl Renderer {
         // Drawn over whole first (`covers`): what the target and its depth held is not loaded
         // (on a GPU that draws in tiles, reading them in is much of a frame's work), nor copied
         // into the samples.
-        let fresh = super::covers(commands, view);
+        let fresh = start.is_some() || super::covers(commands, view);
+        let [r, g, b, a] = start.map_or([0.0, 0.0, 0.0, 1.0], |s| s.colour.map(f64::from));
+        let begins = wgpu::Color { r, g, b, a };
         let blit = blit.filter(|_| !fresh);
         // A render pass per run of draws between depth clears: `k` steps and `drawn` draws done.
         let mut k = 0;
         let (mut drawn, mut passed) = (0, 0);
         let mut i = 0;
-        let mut depth_load = if fresh {
-            wgpu::LoadOp::Clear(1.0)
-        } else {
-            wgpu::LoadOp::Load
+        let mut depth_load = match start {
+            Some(s) => s.depth.map_or(wgpu::LoadOp::Load, wgpu::LoadOp::Clear),
+            None if fresh => wgpu::LoadOp::Clear(1.0),
+            None => wgpu::LoadOp::Load,
         };
+        let had = self
+            .depths
+            .begin(matches!(depth_load, wgpu::LoadOp::Clear(_)));
+        if !had && matches!(depth_load, wgpu::LoadOp::Load) {
+            // (Nothing there is nearer than the farthest.)
+            depth_load = wgpu::LoadOp::Clear(1.0);
+        }
         while i <= commands.len() {
             let run_end = commands[i..]
                 .iter()
@@ -1644,7 +1686,8 @@ impl Renderer {
                 .map_or(commands.len(), |p| i + p);
             let n = passes.get(passed).copied().unwrap_or(0);
             passed += 1;
-            if n > 0 || matches!(depth_load, wgpu::LoadOp::Clear(_)) {
+            let due = first && start.is_some();
+            if n > 0 || due || matches!(depth_load, wgpu::LoadOp::Clear(_)) {
                 // The samples are kept for a later pass of this batch, else only resolved.
                 let last = run_end == commands.len();
                 let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -1655,7 +1698,7 @@ impl Renderer {
                         resolve_target: resolve_view.as_ref(),
                         ops: wgpu::Operations {
                             load: if first && (fresh || blit.is_some()) {
-                                wgpu::LoadOp::Clear(wgpu::Color::BLACK)
+                                wgpu::LoadOp::Clear(begins)
                             } else {
                                 wgpu::LoadOp::Load
                             },
@@ -1670,7 +1713,11 @@ impl Renderer {
                         view: &depth_view,
                         depth_ops: Some(wgpu::Operations {
                             load: depth_load,
-                            store: wgpu::StoreOp::Store,
+                            store: if !last || self.depths.keep(ends) {
+                                wgpu::StoreOp::Store
+                            } else {
+                                wgpu::StoreOp::Discard
+                            },
                         }),
                         stencil_ops: None,
                     }),
@@ -2695,6 +2742,25 @@ mod tests {
         l.full = true;
         assert!(l.begin(1) && !l.begin(2));
         assert_eq!(l.room(&device, 64, 60), Some((0, 0, 0)));
+    }
+
+    #[test]
+    fn a_depth_buffer_nobody_needs_is_not_kept() {
+        let mut d = Depths::default();
+        let mut frame = |clears: bool| (d.begin(clears), d.keep(true));
+        assert!((1..Depths::SURE).all(|_| frame(true) == (true, true)));
+        assert_eq!(frame(true), (true, false));
+        assert_eq!(frame(true), (false, false));
+        // One that does not clear it: there is nothing, and it is kept for a while again.
+        assert_eq!(frame(false), (false, true));
+        assert_eq!(frame(false), (true, true));
+        assert_eq!(frame(true), (true, true));
+        // Within a frame it is kept whatever was before.
+        let mut d = Depths {
+            cleared: 1000,
+            lost: false,
+        };
+        assert!(d.begin(true) && d.keep(false) && d.begin(false));
     }
 
     #[test]

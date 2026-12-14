@@ -234,6 +234,11 @@ pub(crate) struct Resident {
     /// The margins to be black in the target before anything is drawn or read there
     /// (`clear_margins`).
     margins_due: Option<Guest>,
+    /// The target, and the front's picture, are still to be rounded to these surfaces' format
+    /// (`Pass::Quantize`): done when somebody needs their pixels. A frame shown does not (`rounds`),
+    /// and the next one mostly draws over all of it.
+    unrounded: Option<Guest>,
+    front_unrounded: Option<Guest>,
     /// Overlay pictures by key, and the frame each was last used in.
     images: std::collections::HashMap<u64, (wgpu::Texture, u64)>,
     frame: u64,
@@ -343,6 +348,8 @@ impl Resident {
             present: None,
             front: None,
             front_is_target: false,
+            unrounded: None,
+            front_unrounded: None,
             free: None,
             margins_due: None,
             images: std::collections::HashMap::new(),
@@ -561,21 +568,25 @@ impl Renderer {
 
     /// Draw `commands` on the target (uploading `background` first if given) and make it what
     /// guest memory would hold: rounded to the surface's format, or (drawn larger) its edge
-    /// strips filled. Nothing is read back.
+    /// strips filled. Nothing is read back. `ends`: the frame is shown after them.
     pub fn draw_resident(
         &mut self,
         size: (u32, u32),
         view: (u32, u32),
         guest: &Guest,
         background: Option<&[u8]>,
-        commands: &[crate::gpu::Command],
+        (commands, ends): (&[crate::gpu::Command], bool),
     ) {
-        let _ = self.render_inner(size.0, size.1, view, background, commands, false);
+        let how = (false, ends);
+        let _ = self.render_inner(size.0, size.1, view, background, commands, how);
         let mut enc = self
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
         if size == (guest.width, guest.height) {
-            if guest.bits.iter().any(|&b| b != 8 && b != 0) {
+            if guest.rgb565() {
+                // (Shown, its colours are rounded in the same way again, which changes nothing.)
+                self.resident().unrounded = Some(*guest);
+            } else if guest.bits.iter().any(|&b| b != 8 && b != 0) {
                 self.target_pass(&mut enc, Pass::Quantize, uniforms(size, guest, 0, (0, 0)));
             }
         } else {
@@ -637,6 +648,9 @@ impl Renderer {
     /// What the target holds comes along if it is `kept`; a frame that draws over all of it
     /// first (`covers`) needs neither.
     pub(crate) fn settle(&mut self, kept: bool) {
+        if kept {
+            self.round();
+        }
         let Some(color) = self.target.as_ref().map(|t| t.color.clone()) else {
             return;
         };
@@ -655,7 +669,9 @@ impl Renderer {
                 copy(&mut enc, &color, &next, size);
                 self.defer(enc);
             }
-            self.resident().front = Some(color);
+            let r = self.resident();
+            r.front = Some(color);
+            r.front_unrounded = r.unrounded.take();
             if let Some(t) = self.target.as_mut() {
                 t.color = next;
             }
@@ -663,6 +679,22 @@ impl Renderer {
         if let Some(guest) = margins.filter(|_| kept) {
             self.black_margins(&guest);
         }
+    }
+
+    /// The target's pixels rounded as the surface holds them, if that is still to be done.
+    fn round(&mut self) {
+        if self.target.is_none() {
+            return;
+        }
+        let Some(guest) = self.resident().unrounded.take() else {
+            return;
+        };
+        let size = (guest.width, guest.height);
+        let mut enc = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        self.target_pass(&mut enc, Pass::Quantize, uniforms(size, &guest, 0, (0, 0)));
+        self.defer(enc);
     }
 
     /// After a flip: the margins black, as the HLE clears them in guest memory; done before the
@@ -770,6 +802,7 @@ impl Renderer {
     /// The target read back whole (RGBA8 at its size).
     pub fn read_target(&mut self) -> Option<Vec<u8>> {
         self.margins_done();
+        self.round();
         let color = self.target.as_ref()?.color.clone();
         Some(self.read_texture(&color))
     }
@@ -787,11 +820,28 @@ impl Renderer {
         if !front {
             self.margins_done();
         }
-        let src = match self.resident.as_ref()? {
-            r if front && !r.front_is_target => r.front.clone()?,
-            _ => self.target.as_ref()?.color.clone(),
+        let (src, due) = match self.resident.as_mut()? {
+            r if front && !r.front_is_target => (r.front.clone()?, r.front_unrounded.take()),
+            _ => {
+                self.round();
+                (self.target.as_ref()?.color.clone(), None)
+            }
         };
         let size = size_of(&src);
+        let src = match due {
+            Some(of) => {
+                let rounded = texture(&self.device, "front", size, ALL);
+                let mut enc = self
+                    .device
+                    .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+                let u = uniforms(size, &of, 0, (0, 0));
+                self.run_pass(&mut enc, Pass::Quantize, u, &src, &rounded, false, None);
+                self.defer(enc);
+                self.resident().front = Some(rounded.clone());
+                rounded
+            }
+            None => src,
+        };
         if size == (guest.width, guest.height) {
             return Some(self.read_texture(&src));
         }
@@ -824,6 +874,7 @@ impl Renderer {
         if let Some(t) = r.front.take() {
             r.free = Some(t);
         }
+        r.front_unrounded = None;
         r.front_is_target = true;
     }
 

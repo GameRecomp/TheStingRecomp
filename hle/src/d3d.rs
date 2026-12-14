@@ -852,7 +852,7 @@ mod batch {
                 (info.width, info.height),
                 &guest,
                 background.as_deref(),
-                commands,
+                (commands, false),
             )
         });
         split_render();
@@ -984,7 +984,7 @@ mod batch {
             if reduce {
                 r.reduce(&guest);
             }
-            r.draw_resident(size, view, &guest, None, &commands);
+            r.draw_resident(size, view, &guest, None, (&commands, true));
             if front.is_some() {
                 r.keep_front();
             }

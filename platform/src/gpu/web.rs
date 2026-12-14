@@ -280,7 +280,7 @@ impl Renderer {
         view: (u32, u32),
         guest: &Guest,
         background: Option<&[u8]>,
-        commands: &[Command],
+        (commands, _): (&[Command], bool),
     ) {
         self.encode(commands);
         let bg = background.map_or(std::ptr::null(), <[u8]>::as_ptr);

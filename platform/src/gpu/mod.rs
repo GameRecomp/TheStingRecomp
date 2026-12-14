@@ -476,12 +476,69 @@ impl Command {
     }
 }
 
+/// How a batch that clears the whole picture begins.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Cleared {
+    pub colour: [f32; 4],
+    /// The depth, if that is cleared with it.
+    pub depth: Option<f32>,
+    /// How many commands do that.
+    pub commands: usize,
+}
+
+/// Whether `commands` begin by filling all of a `view`-sized screen with one colour (a game clears its
+/// picture so; the HLE draws it as a rectangle), and the depth buffer right after: that can be how
+/// the pass of the draws after it begins. Drawn, it needed what was there before brought in, and the
+/// samples went through memory once more between the two.
+pub(crate) fn cleared(commands: &[Command], view: (u32, u32)) -> Option<Cleared> {
+    let Some(Command::Draw(d)) = commands.first() else {
+        return None;
+    };
+    // (The one stage takes the corners' colour as it is, if there is one.)
+    let as_it_is = |s: &Stage| (s.cop, s.ca1, s.aop, s.aa1) == (2, 0, 2, 0);
+    let plain = d.mesh.is_none()
+        && d.vertices.len() == 6
+        && d.textures.iter().all(Option::is_none)
+        && d.stages.iter().all(as_it_is)
+        && !d.specular_add
+        && d.fog.is_none()
+        && d.blend.is_none()
+        && d.alpha_test.is_none()
+        && d.depth.is_none();
+    if !plain {
+        return None;
+    }
+    let mut colour = d.vertices[0].diffuse;
+    // From edge to edge of the target: the screen's pixels have their centres at whole coordinates.
+    let (w, h) = (view.0 as f32 - 0.5, view.1 as f32 - 0.5);
+    let whole = |r: &[f32; 4]| r[0] <= -0.5 && r[1] <= -0.5 && r[2] >= w && r[3] >= h;
+    if !d.vertices.iter().all(|v| v.diffuse == colour) || !quads(&d.vertices).iter().any(whole) {
+        return None;
+    }
+    if !d.target_alpha {
+        // (Its alpha is not drawn to, and full.)
+        colour[3] = 1.0;
+    }
+    let depth = match commands.get(1) {
+        Some(Command::ClearDepth(z)) => Some(*z),
+        _ => None,
+    };
+    Some(Cleared {
+        colour,
+        depth,
+        commands: 1 + usize::from(depth.is_some()),
+    })
+}
+
 /// Whether `commands` begin by drawing over every pixel of a `view`-sized screen (each sample
 /// too) without reading anything: opaque draws (no blending, no alpha test, no colour key) that
 /// write depth with the test always passing, whose rectangles (triangle pairs) cover it. What
 /// the target and its depth held before then does not matter: they need not be brought in.
 /// (TechnoMage: the background's quads, which the game draws first in each frame.)
 pub fn covers(commands: &[Command], view: (u32, u32)) -> bool {
+    if cleared(commands, view).is_some() {
+        return true;
+    }
     let mut rects: Vec<[f32; 4]> = Vec::new();
     for c in commands {
         let d = match c {
@@ -756,6 +813,58 @@ mod tests {
         // (0, 0), (10, 0), (0, 10) and (10, 0), (10, 10), (0, 0): both below one diagonal.
         let open = [t[0], t[1], t[2], t[1], t[5], t[0]];
         assert!(quads(&open).is_empty());
+    }
+
+    #[test]
+    fn a_cleared_picture_is_how_it_begins() {
+        let rect = |x0: f32, y0: f32, x1: f32, y1: f32| {
+            let at = |x, y| Vertex {
+                pos: [x, y, 0.0, 1.0],
+                diffuse: [0.2, 0.4, 0.6, 1.0],
+                ..Vertex::default()
+            };
+            let (a, b, c, d) = (at(x0, y0), at(x1, y0), at(x0, y1), at(x1, y1));
+            vec![a, b, c, c, b, d]
+        };
+        let fill = |vertices: Vec<Vertex>| Draw {
+            vertices,
+            mesh: None,
+            textures: [None, None],
+            stages: Stages::default(),
+            factor: [1.0; 4],
+            specular_add: false,
+            keyed: false,
+            alpha_test: None,
+            blend: None,
+            depth: None,
+            fog: None,
+            pixel_exact: false,
+            enlarged: 1,
+            target_alpha: false,
+        };
+        let view = (852, 480);
+        let whole = fill(rect(-0.5, -0.5, 851.5, 479.5));
+        let of = |d: &Draw| Command::Draw(Box::new(d.clone()));
+        let start = cleared(&[of(&whole), Command::ClearDepth(0.5), of(&whole)], view);
+        let want = Cleared {
+            colour: [0.2, 0.4, 0.6, 1.0],
+            depth: Some(0.5),
+            commands: 2,
+        };
+        assert_eq!(start, Some(want));
+        assert!(covers(&[of(&whole)], view));
+        let alone = cleared(&[of(&whole), of(&whole)], view).expect("cleared");
+        assert_eq!((alone.depth, alone.commands), (None, 1));
+        // A part of it, one that blends, one of two colours, and one that is not the first.
+        let part = fill(rect(0.0, -0.5, 851.5, 479.5));
+        let mut blends = whole.clone();
+        blends.blend = Some((5, 6));
+        let mut two = whole.clone();
+        two.vertices[4].diffuse[0] = 0.3;
+        for d in [&part, &blends, &two] {
+            assert!(cleared(&[of(d)], view).is_none());
+        }
+        assert!(cleared(&[Command::ClearDepth(1.0), of(&whole)], view).is_none());
     }
 
     #[test]
