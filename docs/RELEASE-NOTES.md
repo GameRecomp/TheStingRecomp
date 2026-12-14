@@ -59,7 +59,7 @@ with the screen; the original's is 122 pixels wide in every resolution.
 | Two fingers on the screen | light up everything that can be clicked |
 | Two fingers apart or together | zooms |
 | Two fingers held still | looks through Matt's eyes; drawn, they look around |
-| Tap CASH, tap with two fingers, Android's Back | the menu; in one, a step back (the last two) |
+| Tap CASH, or Android's Back | the menu (Back: in a menu a step back) |
 | In menus and on the bar | the mouse: things are dragged and dropped, sliders drawn |
 
 For the names of saved games and plans a keyboard comes up on the screen, in the game's language, while fingers are used;

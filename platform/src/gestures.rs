@@ -373,7 +373,7 @@ impl Gestures {
         }
     }
 
-    fn up(&mut self, id: u64, p: Point, cancelled: bool, keys: Option<Keys>) {
+    fn up(&mut self, id: u64, p: Point, cancelled: bool) {
         let Some(i) = self.fingers.iter().position(|f| f.id == id) else {
             return;
         };
@@ -391,11 +391,6 @@ impl Gestures {
                 self.state = State::Mouse;
             }
             State::Key(r, key) if !cancelled && within(&r, p) => self.key(key),
-            State::Two(..) if !cancelled => {
-                if let Some(keys) = keys {
-                    self.back(keys);
-                }
-            }
             // Beside the finger that is the mouse another one was lifted.
             State::Mouse if i != 0 => return,
             _ => {}
@@ -511,13 +506,12 @@ fn with(frame: bool, f: impl FnOnce(&mut Gestures)) {
 
 /// A finger at a point of the game's screen.
 pub(crate) fn finger(id: u64, phase: Phase, x: f32, y: f32) {
-    let keys = *KEYS.lock().expect("gesture keys");
     let now = crate::now_ms();
     with(false, |g| match phase {
         Phase::Start => g.down(id, (x, y), now),
         Phase::Move => g.moved(id, (x, y), now),
-        Phase::End => g.up(id, (x, y), false, keys),
-        Phase::Cancel => g.up(id, (x, y), true, keys),
+        Phase::End => g.up(id, (x, y), false),
+        Phase::Cancel => g.up(id, (x, y), true),
     });
 }
 
@@ -585,7 +579,7 @@ mod tests {
             self.note(false);
         }
         fn up(&mut self, id: u64, x: f32, y: f32) {
-            self.0.up(id, (x, y), false, Some(KEYS));
+            self.0.up(id, (x, y), false);
             self.note(false);
         }
         fn frames(&mut self, n: u32, now: u64) {
@@ -649,7 +643,7 @@ mod tests {
     }
 
     #[test]
-    fn two_fingers_zoom_turn_look_or_go_back() {
+    fn two_fingers_zoom_turn_or_look() {
         let mut h = Hand::new(false);
         h.down(1, 100.0, 200.0, 0);
         h.down(2, 200.0, 200.0, 50);
@@ -692,13 +686,14 @@ mod tests {
         h.up(1, 148.0, 200.0);
         assert_eq!(h.all(), "+2 by 20,0 -2");
 
-        for (menu, key) in [(false, "+key 70 -key 70"), (true, "+key 1b -key 1b")] {
+        // A short touch of two is nothing.
+        for menu in [false, true] {
             let mut h = Hand::new(menu);
             h.down(1, 100.0, 200.0, 0);
             h.down(2, 200.0, 200.0, 50);
             h.up(2, 200.0, 200.0);
             h.up(1, 100.0, 200.0);
-            assert_eq!(h.all(), key);
+            assert_eq!(h.all(), "");
         }
     }
 
@@ -783,12 +778,12 @@ mod tests {
     fn a_finger_the_system_takes_is_no_tap() {
         let mut h = Hand::new(false);
         h.down(1, 100.0, 200.0, 0);
-        h.0.up(1, (100.0, 200.0), true, Some(KEYS));
+        h.0.up(1, (100.0, 200.0), true);
         assert_eq!(h.all(), "");
         let mut h = Hand::new(true);
         h.down(1, 100.0, 200.0, 0);
         h.frames(1, 90);
-        h.0.up(1, (100.0, 200.0), true, Some(KEYS));
+        h.0.up(1, (100.0, 200.0), true);
         let want = "at 100,200 +0 -0 at -4000,-4000";
         assert_eq!(h.all(), want, "nothing stays held");
     }
