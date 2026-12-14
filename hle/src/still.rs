@@ -282,6 +282,7 @@ fn make(
                 uv1: v.uv[1],
                 box0,
                 back,
+                light: [0; 4],
             });
         }
     }

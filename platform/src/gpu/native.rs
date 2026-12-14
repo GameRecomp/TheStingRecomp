@@ -101,6 +101,8 @@ struct Out {
     @location(4) eye: f32,
     @location(5) @interpolate(flat) exact: f32,
     @location(6) @interpolate(flat) box0: vec4<f32>,
+    // The part of its page a light map is (0: it has none to itself).
+    @location(7) @interpolate(flat) light: vec4<f32>,
 };
 
 @vertex
@@ -119,6 +121,7 @@ fn vs(i: In) -> Out {
     o.eye = i.eye;
     o.exact = i.exact;
     o.box0 = i.box0;
+    o.light = vec4<f32>(0.0);
     return o;
 }
 
@@ -132,6 +135,7 @@ struct MeshIn {
     @location(5) uv1: vec2<f32>,
     @location(6) box0: vec4<f32>,
     @location(7) back: f32,
+    @location(8) light: vec4<u32>,
 };
 
 // A point of the world in the target's clip space (pixel centres as above); what is farther than
@@ -161,6 +165,8 @@ fn mesh_out(i: MeshIn, clip: vec4<f32>) -> Out {
     o.eye = dot(u.depth, vec4<f32>(i.at, 1.0));
     o.exact = 0.0;
     o.box0 = i.box0;
+    // (In halves of a texel.)
+    o.light = vec4<f32>(i.light) / 4096.0;
     return o;
 }
 
@@ -339,6 +345,8 @@ fn fs(i: Out) -> @location(0) vec4<f32> {
         uv0 = coords0(i, d);
         if (EXACT) { uv1 = i.uv1 + dpdx(i.uv1) * d.x + dpdy(i.uv1) * d.y; }
     }
+    // A light map on a page with others: to its edge and no farther, as if it were by itself.
+    uv1 = select(uv1, clamp(uv1, i.light.xy, i.light.zw), i.light.z > 0.0);
     // The textures are sampled in uniform control flow, then used as the stages say.
     var c0 = vec4<f32>(1.0);
     var c1 = vec4<f32>(1.0);
@@ -620,6 +628,7 @@ pub struct Renderer {
     seen: Vec<Vertex>,
     /// The meshes that stay on the GPU, and which of their vertices the batch draws.
     meshes: Meshes,
+    lights: Lights,
     index_buffer: Option<wgpu::Buffer>,
     indices: Vec<u32>,
     /// The buffers those two are written into on their way to the GPU's, used again once the GPU is
@@ -793,6 +802,7 @@ impl Renderer {
             vbytes: Vec::new(),
             seen: Vec::new(),
             meshes: Meshes::default(),
+            lights: Lights::default(),
             index_buffer: None,
             indices: Vec::new(),
             belt: None,
@@ -813,11 +823,11 @@ impl Renderer {
         self.pipelines.entry(key).or_insert_with(|| {
             let constants = key.5.constants();
             let attrs = wgpu::vertex_attr_array![0 => Float32x4, 1 => Float32x4, 2 => Float32x4, 3 => Float32x2, 4 => Float32x2, 5 => Float32, 6 => Float32, 7 => Float32x4];
-            let of_mesh = wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x3, 3 => Unorm8x4, 4 => Float32x2, 5 => Float32x2, 6 => Float32x4, 7 => Float32];
+            let of_mesh = wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x3, 3 => Unorm8x4, 4 => Float32x2, 5 => Float32x2, 6 => Float32x4, 7 => Float32, 8 => Uint16x4];
             let (entry, stride, attributes) = match (key.6, key.3) {
-                (false, _) => ("vs", std::mem::size_of::<Vertex>(), &attrs),
-                (true, false) => ("vs_mesh", std::mem::size_of::<MeshVertex>(), &of_mesh),
-                (true, true) => ("vs_mesh_rim", std::mem::size_of::<MeshVertex>(), &of_mesh),
+                (false, _) => ("vs", std::mem::size_of::<Vertex>(), &attrs[..]),
+                (true, false) => ("vs_mesh", std::mem::size_of::<MeshVertex>(), &of_mesh[..]),
+                (true, true) => ("vs_mesh_rim", std::mem::size_of::<MeshVertex>(), &of_mesh[..]),
             };
             let blend = key.0.map(|(s, d)| wgpu::BlendState {
                 color: wgpu::BlendComponent {
@@ -1267,7 +1277,18 @@ impl Renderer {
         ubytes.clear();
         vbytes.clear();
         indices.clear();
-        let meshes = draws.iter().filter_map(|d| Some(&*d.mesh.as_ref()?.0));
+        if self.lights.begin(self.frame) {
+            // (Those on the GPU say where their light maps were.)
+            self.meshes.forget();
+        }
+        let lit: Vec<Option<Lit>> = draws
+            .iter()
+            .map(|d| self.lights.place(&self.device, &self.queue, d))
+            .collect();
+        // What each draw's textures are bound as.
+        let bound: Vec<Bound> = draws.iter().zip(&lit).map(|(d, l)| bound(d, l)).collect();
+        let meshes = draws.iter().zip(&lit);
+        let meshes = meshes.filter_map(|(d, l)| Some((&*d.mesh.as_ref()?.0, *l)));
         self.meshes
             .place(&self.device, &self.queue, meshes, self.frame);
         // Draws one after the other in the same state are one draw to the GPU: the game draws its
@@ -1330,7 +1351,8 @@ impl Renderer {
                         boxed: r.special.boxed,
                         ..special
                     };
-                    r.special == alike && joins(draws[r.draws.start], d)
+                    let first = r.draws.start;
+                    r.special == alike && bound[first] == bound[k] && joins(draws[first], d)
                 });
             match runs.last_mut() {
                 Some(r) if joins => {
@@ -1377,9 +1399,9 @@ impl Renderer {
             }
             r.rim = r.own.end..here(&vbytes);
         }
-        let steps = steps(&mut runs, &draws, &cleared, |mesh| {
+        let steps = steps(&mut runs, (&draws, &bound), &cleared, |k, mesh| {
             let start = indices.len() as u32;
-            indices.extend(self.meshes.vertices(mesh));
+            indices.extend(self.meshes.vertices(mesh, lit[k]));
             start..indices.len() as u32
         });
         if ubytes.is_empty() {
@@ -1487,16 +1509,13 @@ impl Renderer {
                 r.mesh,
             );
             self.pipeline((key.0, key.1, key.2, s.rim, key.4, key.5, key.6));
-            let bkey: BindKey = [0, 1].map(|i| match &d.textures[i] {
-                Some(t) => (
-                    Some(t.key),
-                    (
-                        t.bilinear,
-                        t.clamp.0,
-                        t.clamp.1,
-                        if t.bilinear { r.mips } else { 0 },
-                    ),
-                ),
+            let bkey: BindKey = bound[r.draws.start].map(|b| match b {
+                Some((key, bilinear, clamp)) => {
+                    // (A page of light maps has none.)
+                    let mips = bilinear && key.0 != PAGE;
+                    let mips = if mips { r.mips } else { 0 };
+                    (Some(key), (bilinear, clamp.0, clamp.1, mips))
+                }
                 None => (None, (false, false, false, 0)),
             });
             let frame = self.frame;
@@ -1508,10 +1527,12 @@ impl Renderer {
                 None => {
                     let mut views = Vec::new();
                     let mut samplers = Vec::new();
-                    for (t, (_, sampler)) in d.textures.iter().zip(bkey) {
-                        views.push(match t {
-                            Some(t) => self.texture_view(t, sampler.3),
-                            None => self.white.clone(),
+                    for (t, (key, sampler)) in d.textures.iter().zip(bkey) {
+                        let page = key.filter(|k| k.0 == PAGE);
+                        views.push(match (t, page) {
+                            (_, Some((_, n, _))) => self.lights.pages[n as usize].view.clone(),
+                            (Some(t), _) => self.texture_view(t, sampler.3),
+                            (None, _) => self.white.clone(),
                         });
                         samplers.push(self.sampler(sampler));
                     }
@@ -1761,7 +1782,8 @@ impl Renderer {
 #[derive(Default)]
 struct Meshes {
     buffer: Option<wgpu::Buffer>,
-    held: QuickMap<u64, (std::ops::Range<u32>, u64)>,
+    /// By their number and the light map they have from a page.
+    held: QuickMap<(u64, LightKey), (std::ops::Range<u32>, u64)>,
     /// How many vertices are in it.
     used: u32,
 }
@@ -1778,14 +1800,17 @@ impl Meshes {
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
-        meshes: impl Iterator<Item = &'a Mesh>,
+        meshes: impl Iterator<Item = (&'a Mesh, Option<Lit>)>,
         frame: u64,
     ) {
         let mut new: Vec<MeshVertex> = Vec::new();
-        for m in meshes {
+        for (m, lit) in meshes {
             let start = self.used + new.len() as u32;
-            let held = self.held.entry(m.id).or_insert_with(|| {
-                new.extend_from_slice(&m.vertices);
+            let held = self.held.entry((m.id, key(lit))).or_insert_with(|| {
+                match lit {
+                    Some(l) => new.extend(m.vertices.iter().map(|v| l.on_page(*v))),
+                    None => new.extend_from_slice(&m.vertices),
+                }
                 (start..start + m.vertices.len() as u32, frame)
             });
             held.1 = frame;
@@ -1843,9 +1868,227 @@ impl Meshes {
         self.used = kept;
     }
 
-    /// Which vertices are `mesh`'s.
-    fn vertices(&self, mesh: &Mesh) -> std::ops::Range<u32> {
-        self.held.get(&mesh.id).map_or(0..0, |h| h.0.clone())
+    /// Which vertices are `mesh`'s, with this light map.
+    fn vertices(&self, mesh: &Mesh, lit: Option<Lit>) -> std::ops::Range<u32> {
+        let held = self.held.get(&(mesh.id, key(lit)));
+        held.map_or(0..0, |h| h.0.clone())
+    }
+
+    /// All have to come anew.
+    fn forget(&mut self) {
+        self.held.clear();
+        self.used = 0;
+    }
+}
+
+/// `Texture::key` of a light map (0 for none).
+type LightKey = (u32, u32, u32);
+
+fn key(lit: Option<Lit>) -> LightKey {
+    lit.map_or((0, 0, 0), |l| l.key)
+}
+
+/// What a draw's textures are bound as: their key, whether bilinear, clamped in u and v.
+type Bound = [Option<((u32, u32, u32), bool, (bool, bool))>; 2];
+
+/// The first of the key a page of light maps is bound as, the second its number. (The HLE's surfaces
+/// have none such, its textures of one colour `u32::MAX`.)
+const PAGE: u32 = u32::MAX - 1;
+
+fn bound(d: &Draw, lit: &Option<Lit>) -> Bound {
+    [0, 1].map(|i| match lit {
+        Some(l) if l.stage == i => Some(((PAGE, l.page, 0), true, (true, true))),
+        _ => d.textures[i].as_ref().map(|t| (t.key, t.bilinear, t.clamp)),
+    })
+}
+
+/// Light maps, many to a page. The Sting has one for nearly each wall and floor, of 16 by 16 texels
+/// mostly, and each as a texture of its own kept the draws apart: of 588 states a view was drawn in
+/// 139 were left without them.
+#[derive(Default)]
+struct Lights {
+    pages: Vec<Page>,
+    /// Where each is.
+    at: QuickMap<LightKey, Lit>,
+    /// Those not on a page yet: the last frame, and how many they were seen in. (One that changes all
+    /// the time would fill the pages.)
+    young: QuickMap<LightKey, (u64, u32)>,
+    frame: u64,
+    /// There was no room in this frame.
+    full: bool,
+}
+
+struct Page {
+    texture: wgpu::Texture,
+    view: wgpu::TextureView,
+    /// Rows of light maps: their top, their height, how far they are filled.
+    rows: Vec<(u32, u32, u32)>,
+    /// Below the last row.
+    bottom: u32,
+}
+
+/// A draw's light map on a page.
+#[derive(Clone, Copy)]
+struct Lit {
+    key: LightKey,
+    /// Which of the draw's textures it is.
+    stage: usize,
+    page: u32,
+    /// x, y, width, height in texels.
+    place: [u32; 4],
+}
+
+impl Lit {
+    /// The vertex with its second coordinates on the page, and the light map's outermost texels'
+    /// middles, in halves of a texel (`SHADER`: beyond them it is clamped, as by itself).
+    fn on_page(&self, mut v: MeshVertex) -> MeshVertex {
+        let [x, y, w, h] = self.place;
+        let on = |u: f32, from: u32, n: u32| (from as f32 + u * n as f32) / Lights::SIDE as f32;
+        v.uv1 = [on(v.uv1[0], x, w), on(v.uv1[1], y, h)];
+        v.light = [2 * x + 1, 2 * y + 1, 2 * (x + w) - 1, 2 * (y + h) - 1].map(|n| n as u16);
+        v
+    }
+}
+
+impl Lights {
+    /// A page's width and height.
+    const SIDE: u32 = 2048;
+    const PAGES: usize = 2;
+    /// No larger ones.
+    const MOST: u32 = 64;
+    const STILL: u32 = 8;
+
+    /// A frame begins; whether all the pages were full and are empty again.
+    fn begin(&mut self, frame: u64) -> bool {
+        self.frame = frame;
+        if self.young.len() > 20_000 {
+            self.young.clear();
+        }
+        let full = std::mem::take(&mut self.full);
+        if full {
+            self.at.clear();
+            for p in &mut self.pages {
+                p.rows.clear();
+                p.bottom = 0;
+            }
+        }
+        full
+    }
+
+    /// Where the light map of `d` is, a mesh: the texture the second coordinates are for. Put there
+    /// now, if it was seen in some frames.
+    fn place(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, d: &Draw) -> Option<Lit> {
+        d.mesh.as_ref()?;
+        let stage = d.stages.iter().position(|s| s.coords == 1)?;
+        let others = d.stages.iter().filter(|s| s.coords == 1).count();
+        let t = d.textures[stage].as_ref()?;
+        let fits = others == 1
+            && t.bilinear
+            && t.clamp == (true, true)
+            && (1..=Self::MOST).contains(&t.width)
+            && (1..=Self::MOST).contains(&t.height);
+        if !fits {
+            return None;
+        }
+        if let Some(l) = self.at.get(&t.key) {
+            return Some(Lit { stage, ..*l });
+        }
+        let (last, times) = self.young.entry(t.key).or_insert((self.frame, 1));
+        if *last != self.frame {
+            (*last, *times) = (self.frame, *times + 1);
+        }
+        if *times < Self::STILL || self.full {
+            return None;
+        }
+        let Some((page, x, y)) = self.room(device, t.width, t.height) else {
+            self.full = true;
+            return None;
+        };
+        self.young.remove(&t.key);
+        queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &self.pages[page].texture,
+                mip_level: 0,
+                origin: wgpu::Origin3d { x, y, z: 0 },
+                aspect: wgpu::TextureAspect::All,
+            },
+            bytemuck::cast_slice(&t.rgba),
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(4 * t.width),
+                rows_per_image: Some(t.height),
+            },
+            wgpu::Extent3d {
+                width: t.width,
+                height: t.height,
+                depth_or_array_layers: 1,
+            },
+        );
+        let lit = Lit {
+            key: t.key,
+            stage,
+            page: page as u32,
+            place: [x, y, t.width, t.height],
+        };
+        self.at.insert(t.key, lit);
+        Some(lit)
+    }
+
+    /// Room for one more: the page and where.
+    fn room(&mut self, device: &wgpu::Device, w: u32, h: u32) -> Option<(usize, u32, u32)> {
+        for (i, p) in self.pages.iter_mut().enumerate() {
+            if let Some((x, y)) = p.room(w, h) {
+                return Some((i, x, y));
+            }
+        }
+        if self.pages.len() >= Self::PAGES {
+            return None;
+        }
+        let texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("light maps"),
+            size: wgpu::Extent3d {
+                width: Self::SIDE,
+                height: Self::SIDE,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+        self.pages.push(Page {
+            texture,
+            view,
+            rows: Vec::new(),
+            bottom: 0,
+        });
+        let i = self.pages.len() - 1;
+        let (x, y) = self.pages[i].room(w, h)?;
+        Some((i, x, y))
+    }
+}
+
+impl Page {
+    /// Room in a row as high as it is, or a new one.
+    fn room(&mut self, w: u32, h: u32) -> Option<(u32, u32)> {
+        let h = h.next_power_of_two();
+        let row = self
+            .rows
+            .iter_mut()
+            .find(|r| r.1 == h && r.2 + w <= Lights::SIDE);
+        if let Some(r) = row {
+            r.2 += w;
+            return Some((r.2 - w, r.0));
+        }
+        if self.bottom + h > Lights::SIDE {
+            return None;
+        }
+        self.rows.push((self.bottom, h, w));
+        self.bottom += h;
+        Some((0, self.bottom - h))
     }
 }
 
@@ -1873,16 +2116,16 @@ struct Step {
     range: std::ops::Range<u32>,
 }
 
-/// The draw calls for `runs`. Those of meshes (`place` puts one's indices at the end of them) are
+/// The draw calls for `runs`. Those of meshes (`place` puts a draw's indices at the end of them) are
 /// drawn by their state: of opaque ones that keep the nearest the depth test decides what shows,
 /// not the order, so all between two other draws go together, those in the same state as one and
 /// their rims after them (from a mesh's pipeline to the rims' and back costs a driver more than
 /// the triangles).
 fn steps(
     runs: &mut [Run],
-    draws: &[&Draw],
+    (draws, bound): (&[&Draw], &[Bound]),
     cleared: &std::collections::HashSet<usize>,
-    mut place: impl FnMut(&Mesh) -> std::ops::Range<u32>,
+    mut place: impl FnMut(usize, &Mesh) -> std::ops::Range<u32>,
 ) -> Vec<Step> {
     let mut out: Vec<Step> = Vec::with_capacity(2 * runs.len());
     let mut k = 0;
@@ -1915,17 +2158,13 @@ fn steps(
         let mut by_state = QuickMap::default();
         for (n, r) in runs[k..end].iter().enumerate() {
             let d = draws[r.draws.start];
-            let textures = [0, 1].map(|i| {
-                let t = d.textures[i].as_ref();
-                t.map(|t| (t.key, t.bilinear, t.clamp))
-            });
             let special = Special {
                 boxed: false,
                 ..r.special
             };
             let state = (
                 r.uniforms,
-                textures,
+                bound[r.draws.start],
                 special,
                 r.mips,
                 d.depth,
@@ -1943,11 +2182,11 @@ fn steps(
             runs[first].special.boxed = group.iter().any(|&g| runs[g].special.boxed);
             let mut range = 0..0;
             for &g in group {
-                for d in &draws[runs[g].draws.clone()] {
-                    let Some((mesh, _)) = &d.mesh else {
+                for n in runs[g].draws.clone() {
+                    let Some((mesh, _)) = &draws[n].mesh else {
                         continue;
                     };
-                    let at = place(mesh);
+                    let at = place(n, mesh);
                     range = if range.is_empty() {
                         at.start
                     } else {
@@ -2042,17 +2281,16 @@ fn has_rims(d: &Draw) -> bool {
     d.blend.is_none() && d.depth.is_some_and(|(_, write)| write)
 }
 
-/// Whether draw `b` can go to the GPU in one with `a` before it, their uniforms being the same.
+/// Whether draw `b` can go to the GPU in one with `a` before it, their uniforms and what their
+/// textures are bound as being the same.
 /// With rims only under a depth test that keeps the nearest (`D3DCMP_LESS` 2, `LESSEQUAL` 4):
 /// `b`'s triangles then come before `a`'s rims.
 fn joins(a: &Draw, b: &Draw) -> bool {
-    let texture = |t: &Option<Texture>| t.as_ref().map(|t| (t.key, t.bilinear, t.clamp));
     a.mesh.is_some() == b.mesh.is_some()
         && a.blend == b.blend
         && a.depth == b.depth
         && a.target_alpha == b.target_alpha
         && (!has_rims(a) || a.depth.is_some_and(|(test, _)| matches!(test, 2 | 4)))
-        && (0..2).all(|i| texture(&a.textures[i]) == texture(&b.textures[i]))
 }
 
 /// A screen drawn larger: the screen's pixel centres are at whole coordinates (Direct3D), so
@@ -2080,6 +2318,54 @@ fn fill_edges(rgba: &mut [u8], (width, height): (u32, u32), strips: (u32, u32)) 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_light_map_on_a_page_is_sampled_as_by_itself() {
+        let lit = Lit {
+            key: (1, 1, 0),
+            stage: 1,
+            page: 0,
+            place: [64, 32, 16, 8],
+        };
+        let at = |u: f32, v: f32| {
+            let v = MeshVertex {
+                uv1: [u, v],
+                ..MeshVertex::default()
+            };
+            let v = lit.on_page(v);
+            (v.uv1.map(|n| n * Lights::SIDE as f32), v.light)
+        };
+        assert_eq!(at(0.0, 0.0).0, [64.0, 32.0]);
+        assert_eq!(at(1.0, 0.5).0, [80.0, 36.0]);
+        // Clamped to the middles of its outermost texels.
+        assert_eq!(at(0.0, 0.0).1, [129, 65, 159, 79]);
+    }
+
+    #[test]
+    fn a_page_of_light_maps_fills_up() {
+        let (device, _) = pollster::block_on(async {
+            let instance = wgpu::Instance::default();
+            let adapter = instance.request_adapter(&Default::default()).await.ok()?;
+            adapter.request_device(&Default::default()).await.ok()
+        })
+        .unzip();
+        let Some(device) = device else {
+            return; // no GPU here
+        };
+        let mut l = Lights::default();
+        let mut taken: Vec<(usize, u32, u32)> = Vec::new();
+        while let Some(at) = l.room(&device, 64, 60) {
+            taken.push(at);
+        }
+        let side = (Lights::SIDE / 64) as usize;
+        assert_eq!(taken.len(), Lights::PAGES * side * side);
+        let places: std::collections::HashSet<_> = taken.iter().collect();
+        assert_eq!(places.len(), taken.len());
+        // Then all begins anew.
+        l.full = true;
+        assert!(l.begin(1) && !l.begin(2));
+        assert_eq!(l.room(&device, 64, 60), Some((0, 0, 0)));
+    }
 
     #[test]
     fn mipmaps_halve() {

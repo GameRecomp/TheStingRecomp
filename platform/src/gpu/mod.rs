@@ -374,6 +374,8 @@ pub struct MeshVertex {
     /// How much farther away its triangle is put, seen from the side its normal points to (from the
     /// other side as much nearer).
     pub back: f32,
+    /// The renderer's own: where its light map lies on a page of them (`native::Lights`).
+    pub light: [u16; 4],
 }
 
 /// Triangles that stand still in the world, lit already: they stay on the GPU, which does the rest.
