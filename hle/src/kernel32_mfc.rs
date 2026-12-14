@@ -880,7 +880,11 @@ fn GetFileTime(c: &mut Cpu) {
     })
     .flatten()
     .unwrap_or(0);
-    let ft = filetime(if ms == 0 { host::wall_ms() } else { ms });
+    let ft = filetime(if ms == 0 {
+        rc_runtime::clock::wall_ms()
+    } else {
+        ms
+    });
     for k in 1..4 {
         let p = arg(c, k);
         if p != 0 {

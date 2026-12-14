@@ -56,6 +56,16 @@ pub fn ticks_ns() -> u64 {
     }
 }
 
+/// Milliseconds since 1970 (UTC). With the virtual clock a day of 2001 and what it has moved since: the
+/// game's dice are cast by it.
+pub fn wall_ms() -> u64 {
+    if is_virtual() {
+        1_000_000_000_000 + ticks_ms()
+    } else {
+        crate::host::wall_ms()
+    }
+}
+
 /// Move the virtual clock on.
 pub fn advance_ms(ms: u64) {
     VIRTUAL_MS.fetch_add(ms, Ordering::Relaxed);

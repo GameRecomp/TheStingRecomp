@@ -395,7 +395,7 @@ fn send(all: Vec<Sent>) {
 
 /// The keyboard is wanted on a screen of this size (margins included): called each frame.
 pub fn show(layout: Layout, size: (f32, f32)) {
-    let now = rc_runtime::host::wall_ms();
+    let now = rc_runtime::clock::wall_ms();
     let sent = {
         let mut board = BOARD.lock().expect("keyboard");
         match board.as_mut() {
@@ -421,7 +421,7 @@ pub fn hide() {
 /// A finger on the screen: whether the keyboard took it (`touch::set_catch`).
 pub(crate) fn finger(id: u64, phase: Phase, x: f32, y: f32) -> bool {
     let (taken, sent) = match BOARD.lock().expect("keyboard").as_mut() {
-        Some(b) => b.finger(id, phase, (x, y), rc_runtime::host::wall_ms()),
+        Some(b) => b.finger(id, phase, (x, y), rc_runtime::clock::wall_ms()),
         None => return false,
     };
     send(sent);
@@ -432,7 +432,7 @@ pub(crate) fn finger(id: u64, phase: Phase, x: f32, y: f32) -> bool {
 pub(crate) fn pad(state: PadState) -> bool {
     *HELD.lock().expect("pad") = state;
     let sent = match BOARD.lock().expect("keyboard").as_mut() {
-        Some(b) => b.pad(state, rc_runtime::host::wall_ms()),
+        Some(b) => b.pad(state, rc_runtime::clock::wall_ms()),
         None => return false,
     };
     send(sent);

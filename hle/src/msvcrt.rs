@@ -925,7 +925,7 @@ fn rand(c: &mut Cpu) {
 
 /// Seconds since 1970 (UTC; the game's clock: real or virtual).
 fn now() -> i64 {
-    (host::wall_ms() / 1000) as i64
+    (rc_runtime::clock::wall_ms() / 1000) as i64
 }
 
 fn time(c: &mut Cpu) {
