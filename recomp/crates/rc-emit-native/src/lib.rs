@@ -405,6 +405,8 @@ struct Emitter<'a, 'b> {
     trap_no: u32,
     /// The x87 registers as far as they are known here.
     x87: Option<x87::Stack>,
+    /// Within a piece of code made for one precision: whether that is the single one.
+    single: Option<bool>,
     /// The instructions that others than the one before them in the text go to.
     targets: BTreeSet<u32>,
 }
@@ -452,6 +454,7 @@ impl<'a, 'b> Emitter<'a, 'b> {
             loops: Vec::new(),
             trap_no: 0,
             x87: None,
+            single: None,
             targets: targets(f),
         }
     }
@@ -1106,7 +1109,11 @@ impl<'a, 'b> Emitter<'a, 'b> {
             }
         }
         let mut carried = None;
+        let mut done = 0;
         for (i, ins) in f.insns.iter().enumerate() {
+            if i < done {
+                continue;
+            }
             let blk = self.block_of(ins.addr);
             self.b.switch_to_block(blk);
             self.trap_no = 0;
@@ -1115,9 +1122,21 @@ impl<'a, 'b> Emitter<'a, 'b> {
                 self.fpu_forget();
             }
             carried = None;
-            self.stmts(&ins.stmts, ins.addr);
+            let piece = self.opts.fpu_inline.then(|| self.piece_len(&f.insns[i..]));
+            let ins = match piece.flatten() {
+                Some(n) => {
+                    done = i + n;
+                    self.piece(&f.insns[i..done]);
+                    &f.insns[done - 1]
+                }
+                None => {
+                    done = i + 1;
+                    self.stmts(&ins.stmts, ins.addr);
+                    ins
+                }
+            };
             let next = ins.next();
-            let next_emitted = f.insns.get(i + 1).map(|n| n.addr);
+            let next_emitted = f.insns.get(done).map(|n| n.addr);
             match &ins.term {
                 Term::Next => carried = self.fall(next, next_emitted, ins.addr),
                 Term::Jump(t) => self.transfer(*t, ins.addr),

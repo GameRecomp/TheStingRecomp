@@ -9,7 +9,7 @@
 
 use cranelift_codegen::ir::condcodes::FloatCC;
 use cranelift_codegen::ir::{BlockArg, InstBuilder, MemFlagsData, Value, types};
-use rc_ir::{FArith, FConst, FLoc, FUnary, Fpu};
+use rc_ir::{FArith, FConst, FLoc, FUnary, Fpu, Insn, Stmt, Term};
 
 use crate::{Emitter, layout};
 
@@ -330,9 +330,68 @@ impl Emitter<'_, '_> {
         }
     }
 
-    /// `v` rounded to single precision when the control word's precision is that (0).
-    fn fpu_round(&mut self, v: Value) -> Value {
-        let precision = match self.stack().precise {
+    /// How long a piece of straight code from the first of `insns` on is (but for how its last one goes
+    /// on) that does enough for [`Self::piece`]: which are alone come to from the one before, `targets`
+    /// says.
+    pub(crate) fn piece_len(&self, insns: &[Insn]) -> Option<usize> {
+        let mut n = 0;
+        let mut rounds = 0;
+        for (k, ins) in insns.iter().enumerate() {
+            if !ins.stmts.iter().all(straight) {
+                break;
+            }
+            let of =
+                |s: &&Stmt| matches!(s, Stmt::Fpu(Fpu::Arith { .. } | Fpu::Unary(FUnary::Sqrt)));
+            rounds += ins.stmts.iter().filter(of).count();
+            n = k + 1;
+            let next = ins.next();
+            let goes_on = matches!(ins.term, Term::Next)
+                && insns.get(n).is_some_and(|i| i.addr == next)
+                && !self.targets.contains(&next);
+            if !goes_on {
+                break;
+            }
+        }
+        (rounds >= 2).then_some(n)
+    }
+
+    /// The statements of `insns`, a piece of straight code, twice: for a control word that asks for more
+    /// than single precision, as nearly always, and for one that does not. So that is asked once,
+    /// not after each operation.
+    pub(crate) fn piece(&mut self, insns: &[Insn]) {
+        let precise = self.precision();
+        let (on, cold) = (self.b.create_block(), self.b.create_block());
+        let end = self.b.create_block();
+        self.b.set_cold_block(cold);
+        self.b.ins().brif(precise, on, &[], cold, &[]);
+        let before = self.x87.clone();
+        for (block, single) in [(on, false), (cold, true)] {
+            self.b.switch_to_block(block);
+            self.x87 = before.clone();
+            self.single = Some(single);
+            for ins in insns {
+                self.stmts(&ins.stmts, ins.addr);
+            }
+            self.single = None;
+            // The same registers are known after either way, with other values.
+            let s = self.x87.as_ref().expect("the precision was asked");
+            let values = s.st.iter().flatten();
+            let values: Vec<_> = values.map(|(v, _)| BlockArg::Value(*v)).collect();
+            self.b.ins().jump(end, &values);
+        }
+        self.b.switch_to_block(end);
+        for n in 0..8 {
+            let known = self.x87.as_ref().expect("as above").st[n];
+            if let Some((_, open)) = known {
+                let v = self.b.append_block_param(end, types::F64);
+                self.x87.as_mut().expect("as above").st[n] = Some((v, open));
+            }
+        }
+    }
+
+    /// Not zero when the control word asks for more than single precision.
+    fn precision(&mut self) -> Value {
+        match self.stack().precise {
             Some(p) => p,
             None => {
                 let flags = MemFlagsData::trusted();
@@ -345,7 +404,24 @@ impl Emitter<'_, '_> {
                 self.stack().precise = Some(precision);
                 precision
             }
-        };
+        }
+    }
+
+    /// `v` rounded to single precision when the control word's precision is that (0).
+    fn fpu_round(&mut self, v: Value) -> Value {
+        if self.single == Some(false) {
+            return v;
+        }
+        if self.single.is_none() {
+            return self.fpu_round_if(v);
+        }
+        let single = self.b.ins().fdemote(types::F32, v);
+        self.b.ins().fpromote(types::F64, single)
+    }
+
+    /// The same where it is not known.
+    fn fpu_round_if(&mut self, v: Value) -> Value {
+        let precision = self.precision();
         // Beside the way: a program computes in one precision, and this is asked after each
         // operation. (As a choice between the two, the rounding was done each time.)
         let round = self.b.create_block();
@@ -385,6 +461,23 @@ impl Emitter<'_, '_> {
         self.b
             .ins()
             .store(flags, status, self.c, layout::FPU_STATUS);
+    }
+}
+
+/// Whether a statement goes on to the next one whatever happens, without a call of the runtime.
+fn straight(s: &Stmt) -> bool {
+    match s {
+        Stmt::Let(..) | Stmt::SetReg(..) | Stmt::SetFlag(..) | Stmt::Store(..) => true,
+        Stmt::Fpu(op) => match op {
+            Fpu::Load(l) | Fpu::Arith { src: l, .. } | Fpu::Compare { src: l, .. } => readable(l),
+            Fpu::Store { dst, .. } => matches!(dst, FLoc::St(_) | FLoc::F32(_) | FLoc::F64(_)),
+            Fpu::Unary(u) => {
+                matches!(u, FUnary::Chs | FUnary::Abs | FUnary::Sqrt | FUnary::Tst)
+            }
+            Fpu::Const(_) | Fpu::Xch(_) => true,
+            _ => false,
+        },
+        _ => false,
     }
 }
 
