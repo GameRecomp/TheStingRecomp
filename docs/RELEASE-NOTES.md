@@ -4,6 +4,16 @@
 
 How to get it and what is new beside the original: see v1.0.0 below.
 
+### Faster
+
+- The game's own thread, which sets the frame rate on most machines, computes 10.3 ms a frame instead of 14.9 in the first
+  room and the city around it, the thread that draws 6.8 instead of 8.3 (a virtual machine; by how much the frame
+  rate rises depends on the machine).
+- The graphics card has about 15 % less to do, and on phones and tablets fewer ways through their memory: a frame is
+  drawn in one go, and what closes gaps between walls is drawn only where there can be one.
+- No more frames that stand still because a shader is compiled while one plays: they are made at the start.
+- The pictures are the same, but for outlines here and there that are half a pixel thinner.
+
 ### Fixes
 
 - The round buttons of the city map (its cross, its glasses) have the gloss over them that all others have; without it the

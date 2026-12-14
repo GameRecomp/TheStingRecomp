@@ -134,7 +134,16 @@ the others. The slower of the two threads sets the frame rate.
   half. A menu over the room is a still picture and much faster than the room; look at the screenshot.
 - `perf record -F 999 -g` names the game's functions only from a file it can read; Cranelift's code is shown as
   addresses. `perf` copies every program it sees into `~/.debug` (a gigabyte each) unless given `-N`.
-- Reference, German, the room at 1280x720 with all options on, in a virtual machine: 35 to 42 frames a second.
+- In a virtual machine its graphics card may set the time of a frame (15 ms here, for an empty one too): then compare what
+  each thread computes, from `/proc/PID/task/TID/schedstat` at two frames (`RC_TRACE=fps` names each hundredth).
+  Reference, German, the room at 1280x720 with all options on, the camera turning: 10.3 ms a frame the game's thread,
+  6.8 the render thread (2026-12-14).
+- The GPU's work can be compared with a Vulkan driver that draws on the processors (`WGPU_BACKEND=vulkan` where there is
+  only Mesa's `lavapipe`): what its threads compute. It is slow (five frames a second), so over a hundred frames.
+- Whether a change shows: the same script on the virtual clock with the old and the new program, and their
+  `RC_FRAME_HASHES` compared. The film before the first room ends with the right mouse button, the camera turns once the
+  first message is gone (some 600 frames on). The whole city has to come into the picture: what looks right from
+  one side may have seams from another.
 
 ## The project's changes to the game
 
