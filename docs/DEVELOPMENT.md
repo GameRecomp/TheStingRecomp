@@ -84,7 +84,7 @@ stack goes through them. There are no lines or variables of lifted code; the reg
 | `RC_MOUSE=cursor` | the camera follows the cursor's way, not the mouse's raw movements ("The mouse pointer") |
 | `RC_AUDIO_DUMP=file.wav` | the mixed sound into a file (to check sound without speakers) |
 | `RC_AUDIO=alsa` | Linux: the sound through Bevy's audio (ALSA) rather than straight to PulseAudio or PipeWire's server for its clients (`libpulse-simple`, loaded at run time; ALSA when it is missing) |
-| `RC_CLOCK=virtual` | the guest's clock advances by frames (reproducible runs; smooth textures and fonts are enlarged at once, not in the background); it stands still between frames, so the game waits for ever where it polls `QueryPerformanceCounter` without drawing (after loading, frame 1600 or so of a scripted run): the real clock for anything longer |
+| `RC_CLOCK=virtual` | the guest's clock advances by frames (reproducible runs; smooth textures and fonts are enlarged at once, not in the background); between frames it moves only where a game asks for the time over and over (2,000 times). The loading screen draws at each step with it: the first room comes at frame 12,300 or so |
 | `RC_TRACE=imports,files,fps,debug,rumble` | trace import calls (every one, COM methods too, without a filter: `grep` the output for the function), file opens, frame rate and where its time goes, `OutputDebugString`, the force feedback's strength |
 | `RC_TRACE=d3d,cursor` | the Direct3D commands of a frame without the GPU; the pointer's images |
 | `RC_TRACE=windows` | `ShowWindow` and window positions (and the WebBrowser's rectangles) |
@@ -96,6 +96,7 @@ stack goes through them. There are no lines or variables of lifted code; the reg
 | `RC_GPU_SYNC=1` | wait for the GPU at each frame's end (measuring its work with `RC_TRACE=profile`) |
 | `RC_WINDOW_SHOT=frame:file.ppm` | the window's picture as Bevy rendered it, once that frame has been shown (under `xvfb-run` too, where a screen capture shows no Vulkan window) |
 | `RC_FRAME_HASHES=file` | a line per frame shown: its size and a hash of its pixels; two scripted runs (virtual clock) before and after a change compared frame by frame show any change in the picture |
+| `RC_FRAME_HASHES_OF=a-b/step` | of those frames only (reading one back takes ten times as long as drawing it) |
 
 ### Scripted runs
 

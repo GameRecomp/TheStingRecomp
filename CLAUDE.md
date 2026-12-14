@@ -110,8 +110,8 @@ coordinates. More in `docs/DEVELOPMENT.md`, "Scripted runs" and "Measuring".
 ## Traps
 
 - Changing `hooks` or `points` in `game.toml` needs a new lift. The CMake build does it; a plain cargo build stops.
-- `RC_CLOCK=virtual` makes runs reproducible but stands still between frames: after loading (about frame 1600) the
-  game waits for ever. Use the real clock for anything longer.
+- `RC_CLOCK=virtual` makes runs reproducible, also past the loading screen, but that takes some 12,000 frames with it
+  (four minutes): `RC_FRAME_HASHES_OF` from there on. Two programs are the same if all hashes are.
 - With the real clock two runs never give the same picture: the figure moves and the lanterns flicker. Compare
   against a second run of the **old** program before calling a difference a bug.
 - Frame times depend on what else the machine does. Measure old and new back to back, more than once.

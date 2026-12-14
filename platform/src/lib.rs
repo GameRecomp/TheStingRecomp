@@ -1386,13 +1386,17 @@ pub fn next_frame() -> u64 {
 }
 
 /// `RC_FRAME_HASHES=file`: each frame's size and a hash of its pixels, a line a frame (to compare
-/// whole scripted runs before and after a change).
+/// whole scripted runs before and after a change). `RC_FRAME_HASHES_OF=a-b/step`: of those frames
+/// only (`frame_asked`), as reading one back takes ten times as long as drawing it.
 fn hash_if_asked(n: u64) {
     use std::io::Write;
     static OUT: Mutex<Option<std::fs::File>> = Mutex::new(None);
     let Ok(path) = std::env::var("RC_FRAME_HASHES") else {
         return;
     };
+    if std::env::var("RC_FRAME_HASHES_OF").is_ok_and(|of| !frame_asked(&of, n)) {
+        return;
+    }
     let f = latest_frame();
     let rgba = pixels(&f);
     // FNV-1a over the pixels, 8 bytes at a time.
