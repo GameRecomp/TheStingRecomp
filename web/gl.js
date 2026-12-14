@@ -565,6 +565,10 @@ export function createGL(memory) {
         if (dfn === 4 && !dwrite) {
           gl.enable(gl.POLYGON_OFFSET_FILL);
           gl.polygonOffset(0, -128);
+        } else if (src === 1 && dst === 2 && dwrite) {
+          // Its depth alone, for a draw of the same triangles after it (gpu::only_depth).
+          gl.enable(gl.POLYGON_OFFSET_FILL);
+          gl.polygonOffset(0, 128);
         } else {
           gl.disable(gl.POLYGON_OFFSET_FILL);
         }

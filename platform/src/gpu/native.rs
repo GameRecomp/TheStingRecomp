@@ -93,7 +93,8 @@ struct In {
     @location(7) box0: vec4<f32>,
 };
 struct Out {
-    @builtin(position) clip: vec4<f32>,
+    // (The same in each pipeline: several draw the same triangles and compare their depths.)
+    @invariant @builtin(position) clip: vec4<f32>,
     @location(0) diffuse: vec4<f32>,
     @location(1) specular: vec4<f32>,
     @location(2) uv0: vec2<f32>,
@@ -940,6 +941,11 @@ impl Renderer {
                             constant: 16,
                             slope_scale: 2.0,
                             clamp: 0.0,
+                        }
+                    } else if super::only_depth(key.0, key.1) {
+                        wgpu::DepthBiasState {
+                            constant: super::LIES_ON,
+                            ..Default::default()
                         }
                     } else if key.1.is_some_and(super::lies_on) {
                         wgpu::DepthBiasState {

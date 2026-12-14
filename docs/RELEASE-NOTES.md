@@ -16,6 +16,8 @@ How to get it and what is new beside the original: see v1.0.0 below.
 
 ### Fixes
 
+- On some graphics cards the things on the round buttons (the cross of the city map) were hollow: only their outlines
+  were there.
 - The round buttons of the city map (its cross, its glasses) have the gloss over them that all others have; without it the
   ball looked half white and half black. The original leaves it out.
 

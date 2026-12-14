@@ -249,6 +249,16 @@ pub(crate) fn lies_on((test, write): (u32, bool)) -> bool {
     test == 4 && !write
 }
 
+/// Whether a draw only puts its depth there, for one of the same triangles after it that is drawn where
+/// it is as near (The Sting's buttons and the things on them): its blend (D3DBLEND_ZERO and ONE) leaves
+/// the colours. The two go through shaders of their own, and a GPU may work out another last digit
+/// for the one than for the other: then all but the edges of the thing was missing. So this one is
+/// put back by as much as [`lies_on`] pulls forward.
+#[cfg(not(target_family = "wasm"))]
+pub(crate) fn only_depth(blend: Option<(u32, u32)>, depth: Option<(u32, bool)>) -> bool {
+    blend == Some((1, 2)) && depth.is_some_and(|(_, write)| write)
+}
+
 /// [`Vertex::box0`] of a triangle sampled freely.
 pub const NO_BOX: [f32; 4] = [1.0, 1.0, 0.0, 0.0];
 
