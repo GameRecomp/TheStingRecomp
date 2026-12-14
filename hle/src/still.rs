@@ -7,7 +7,7 @@
 //! on as before, each vertex worked out here (`gpu_draw`).
 
 use super::*;
-use rc_platform::gpu::{self, Eye, Mesh, MeshVertex};
+use rc_platform::gpu::{self, Eye, Mesh, MeshVertex, Placed};
 use rc_platform::quick::QuickMap;
 use std::sync::{Arc, Mutex};
 
@@ -20,24 +20,28 @@ const A_FRAME: usize = 30_000;
 /// The bytes meshes may take in memory (those drawn lately stay whatever they take).
 const MEMORY: usize = 64 << 20;
 
-/// A mesh, and the least box of the world it is in.
+/// A mesh, and the sphere of the world it is in.
 struct Kept {
     mesh: Arc<Mesh>,
-    from: [f32; 3],
-    to: [f32; 3],
+    /// `Mesh::id`.
+    id: u64,
+    boxed: bool,
+    whole: bool,
+    middle: [f32; 3],
+    radius: f32,
 }
 
 #[derive(Default)]
 struct Still {
     /// Draws not known to stand still: the last frame, and how many they were seen in.
     young: QuickMap<u64, (u64, u32)>,
-    made: Option<crate::kept::Kept<u64, Arc<Kept>>>,
+    made: Option<crate::kept::Kept<u64, Kept>>,
     /// How many were made, for `Mesh::id`.
     number: u64,
     /// The last frame some were made in, and of how many vertices.
     spent: (u64, usize),
     /// The eye of the last draw, and what it was made from: most have the same.
-    eye: Option<(Seen, Arc<Eye>, [f32; 4])>,
+    eye: Option<(Seen, Arc<Eye>, [[f32; 4]; 5])>,
 }
 
 /// View, projection, viewport and the target's size.
@@ -119,14 +123,11 @@ pub(super) fn key(
 
 /// The draw `key` as a mesh and the eye it is seen with, if it is known to stand still; then whether
 /// any of it can be on the screen.
-pub(super) fn find(st: &State, size: (u32, u32), key: u64) -> Option<(Arc<Mesh>, Arc<Eye>, bool)> {
+pub(super) fn find(st: &State, size: (u32, u32), key: u64) -> Option<(Placed, bool)> {
     let mut all = STILL_ONES.lock().expect("still");
     let all = all.as_mut()?;
-    let kept = all
-        .made
-        .as_mut()?
-        .get(&key, rc_platform::frame_number())?
-        .clone();
+    let kept = all.made.as_mut()?;
+    let kept = kept.get(&key, rc_platform::frame_number())?;
     let same = |(view, projection, port, s): &Seen| {
         alike(view, &st.view)
             && alike(projection, &st.projection)
@@ -135,12 +136,19 @@ pub(super) fn find(st: &State, size: (u32, u32), key: u64) -> Option<(Arc<Mesh>,
     };
     if !all.eye.as_ref().is_some_and(|e| same(&e.0)) {
         let seen = (st.view, st.projection, st.viewport, size);
-        let (eye, edges) = eye(&seen);
-        all.eye = Some((seen, Arc::new(eye), edges));
+        let eye = eye(&seen);
+        let sides = sides(&eye.matrix, &seen);
+        all.eye = Some((seen, Arc::new(eye), sides));
     }
-    let (_, eye, edges) = all.eye.as_ref()?;
-    let visible = on_screen(&kept, &eye.matrix, *edges);
-    Some((kept.mesh.clone(), eye.clone(), visible))
+    let (_, eye, sides) = all.eye.as_ref()?;
+    let placed = Placed {
+        mesh: kept.mesh.clone(),
+        eye: eye.clone(),
+        id: kept.id,
+        boxed: kept.boxed,
+        whole: kept.whole,
+    };
+    Some((placed, on_screen(kept, sides)))
 }
 
 /// Whether two lists are the same to the last bit (all looked at, which is several at a time).
@@ -149,56 +157,51 @@ fn alike(a: &[f32], b: &[f32]) -> bool {
     a.iter().zip(b).map(differ).fold(0, |all, d| all | d) == 0
 }
 
-/// The eye, and the screen's left, right, lower and upper edge in the clip space of `Eye::matrix` (a
-/// few pixels on; the viewport may be a part of the screen, and what is beside it is drawn).
-fn eye((view, projection, port, size): &Seen) -> (Eye, [f32; 4]) {
+/// Where the view is from.
+fn eye((view, projection, port, _): &Seen) -> Eye {
     // The eye's place: what the view moves to 0 (a view turns and moves, nothing else).
     let back = |k: usize| {
         -(view[12] * view[4 * k] + view[13] * view[4 * k + 1] + view[14] * view[4 * k + 2])
     };
-    let eye = Eye {
+    Eye {
         matrix: mul(view, projection),
         depth: [view[2], view[6], view[10], view[14]],
         at: [0, 1, 2].map(back),
         port: [port[0], port[1], port[2], port[3]],
         far: port[5],
-    };
-    let at = |pixel: f32, from: f32, n: f32| (pixel - from) / n * 2.0 - 1.0;
-    let (w, h) = (size.0 as f32 + 3.0, size.1 as f32 + 3.0);
-    let edges = [
-        at(-3.0, port[0], port[2]),
-        at(w, port[0], port[2]),
-        -at(h, port[1], port[3]),
-        -at(-3.0, port[1], port[3]),
-    ];
-    (eye, edges)
+    }
 }
 
-/// Whether the box of a mesh is not altogether beside the screen or behind the near plane.
-fn on_screen(k: &Kept, matrix: &[f32; 16], [left, right, low, high]: [f32; 4]) -> bool {
-    // For each side, whether all corners are beyond it.
-    let mut beyond = [true; 5];
-    for corner in 0..8 {
-        let p = [0, 1, 2].map(|i| {
-            if corner >> i & 1 == 0 {
-                k.from[i]
-            } else {
-                k.to[i]
-            }
-        });
-        let [x, y, z, w] = transform([p[0], p[1], p[2], 1.0], matrix);
-        let out = [
-            x < left * w,
-            x > right * w,
-            y < low * w,
-            y > high * w,
-            z < 0.0,
-        ];
-        for (all, out) in beyond.iter_mut().zip(out) {
-            *all &= out;
-        }
-    }
-    !beyond.contains(&true)
+/// The planes of the world that bound what is seen, through the screen's edges (a few pixels on; the
+/// viewport may be a part of the screen, and what is beside it is drawn) and the nearest there is:
+/// a point's distance from each, positive inside, is the plane's product with (x, y, z, 1).
+fn sides(m: &[f32; 16], (_, _, port, size): &Seen) -> [[f32; 4]; 5] {
+    let at = |pixel: f32, from: f32, n: f32| (pixel - from) / n * 2.0 - 1.0;
+    let (w, h) = (size.0 as f32 + 3.0, size.1 as f32 + 3.0);
+    let (left, right) = (at(-3.0, port[0], port[2]), at(w, port[0], port[2]));
+    let (low, high) = (-at(h, port[1], port[3]), -at(-3.0, port[1], port[3]));
+    // The clip space's x, y, z and w of a point, each such a product.
+    let column = |k: usize| [m[k], m[4 + k], m[8 + k], m[12 + k]];
+    let (x, y, z, w) = (column(0), column(1), column(2), column(3));
+    let plane = |a: [f32; 4], s: f32, b: [f32; 4], t: f32| {
+        let p: [f32; 4] = std::array::from_fn(|i| a[i] * s + b[i] * t);
+        let len = dot([p[0], p[1], p[2]], [p[0], p[1], p[2]]).sqrt();
+        p.map(|v| v / len.max(1e-20))
+    };
+    [
+        plane(x, 1.0, w, -left),
+        plane(x, -1.0, w, right),
+        plane(y, 1.0, w, -low),
+        plane(y, -1.0, w, high),
+        plane(z, 1.0, w, 0.0),
+    ]
+}
+
+/// Whether the sphere of a mesh is not altogether beside the screen or behind the near plane.
+fn on_screen(k: &Kept, sides: &[[f32; 4]; 5]) -> bool {
+    let [x, y, z] = k.middle;
+    let off = |p: &[f32; 4]| p[0] * x + p[1] * y + p[2] * z + p[3];
+    sides.iter().all(|p| off(p) >= -k.radius)
 }
 
 /// The draw `key` was made of these vertices, its triangles' corners and layers: seen often enough it
@@ -235,7 +238,7 @@ pub(super) fn note(
     let bytes = kept.mesh.vertices.len() * std::mem::size_of::<MeshVertex>();
     all.made
         .get_or_insert_with(|| crate::kept::Kept::new(MEMORY))
-        .insert(key, Arc::new(kept), bytes, frame);
+        .insert(key, kept, bytes, frame);
 }
 
 fn make(
@@ -292,7 +295,17 @@ fn make(
         boxed,
         whole,
     });
-    Kept { mesh, from, to }
+    let middle = [0, 1, 2].map(|i| (from[i] + to[i]) / 2.0);
+    let half = [0, 1, 2].map(|i| (to[i] - from[i]) / 2.0);
+    Kept {
+        mesh,
+        id,
+        boxed,
+        whole,
+        middle,
+        // (A little more, for what rounding takes.)
+        radius: dot(half, half).sqrt() * 1.001 + 1e-4,
+    }
 }
 
 #[cfg(test)]
@@ -333,7 +346,7 @@ mod tests {
                 [0.0, 0.0, 640.0, 480.0, 0.0, 1.0],
                 (640, 480),
             );
-            let (eye, _) = eye(&seen);
+            let eye = eye(&seen);
             for i in 0..3 {
                 assert!((eye.at[i] - at[i]).abs() < 1e-5, "{:?}", eye.at);
             }
@@ -376,7 +389,7 @@ mod tests {
                 p[0] * q[1] - p[1] * q[0],
             ];
             let seen = (view, PERSPECTIVE, port, (640, 480));
-            let side = dot(normal, sub(eye(&seen).0.at, t[0]));
+            let side = dot(normal, sub(eye(&seen).at, t[0]));
             if side.abs() > 1e-3 {
                 assert_eq!(side.signum(), faces, "{n}");
                 looked += 1;
@@ -393,7 +406,7 @@ mod tests {
             [0.0, 0.0, 640.0, 480.0, 0.0, 1.0],
             (640, 480),
         );
-        let (eye, edges) = eye(&seen);
+        let sides = sides(&eye(&seen).matrix, &seen);
         let mesh = Arc::new(Mesh {
             id: 1,
             vertices: Vec::new(),
@@ -403,10 +416,13 @@ mod tests {
         let at = |x: f32, z: f32| {
             let k = Kept {
                 mesh: mesh.clone(),
-                from: [x, -0.5, z],
-                to: [x + 1.0, 0.5, z + 1.0],
+                id: 1,
+                boxed: false,
+                whole: true,
+                middle: [x + 0.5, 0.0, z + 0.5],
+                radius: 0.87,
             };
-            on_screen(&k, &eye.matrix, edges)
+            on_screen(&k, &sides)
         };
         assert!(at(-0.5, 5.0));
         assert!(!at(-0.5, -5.0), "behind");

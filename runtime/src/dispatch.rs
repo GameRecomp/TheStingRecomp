@@ -4,6 +4,7 @@
 
 use crate::cpu::{Cpu, EBP, ESP};
 use std::cell::RefCell;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::RwLock;
 
 pub use rc_abi::lifted::GuestFn;
@@ -41,7 +42,6 @@ struct Registry {
     hooks: Vec<(u32, GuestFn)>,
     points: Vec<(u32, GuestFn)>,
     resolver: Option<ImportResolver>,
-    generation: u64,
 }
 
 static REGISTRY: RwLock<Registry> = RwLock::new(Registry {
@@ -50,8 +50,10 @@ static REGISTRY: RwLock<Registry> = RwLock::new(Registry {
     hooks: Vec::new(),
     points: Vec::new(),
     resolver: None,
-    generation: 0,
 });
+
+/// Counts the registry's changes, to be asked at each call without its lock.
+static GENERATION: AtomicU64 = AtomicU64::new(0);
 
 const CACHE: usize = 4096;
 
@@ -62,22 +64,24 @@ thread_local! {
     static LOOKUP: RefCell<Cache> = RefCell::new((u64::MAX, vec![(0, None); CACHE]));
 }
 
-fn changed(r: &mut Registry) {
-    r.generation += 1;
+/// (With the registry locked.)
+fn changed() {
+    GENERATION.fetch_add(1, Ordering::Release);
+    crate::imports::forget();
 }
 
 /// Add a lifted binary's table (sorted by address).
 pub fn add_lifted(table: &'static [(u32, GuestFn)]) {
     let mut r = REGISTRY.write().expect("registry");
     r.tables.push(table);
-    changed(&mut r);
+    changed();
 }
 
 /// Add a table of native code (sorted by address).
 pub fn add_native(table: &'static [(u32, crate::native::NativeFn)]) {
     let mut r = REGISTRY.write().expect("registry");
     r.native.push(table);
-    changed(&mut r);
+    changed();
 }
 
 /// Remove every table, hook, point and the resolver (tests).
@@ -87,19 +91,19 @@ pub fn reset() {
     r.hooks.clear();
     r.points.clear();
     r.resolver = None;
-    changed(&mut r);
+    changed();
 }
 
 pub fn set_import_resolver(f: ImportResolver) {
     let mut r = REGISTRY.write().expect("registry");
     r.resolver = Some(f);
-    changed(&mut r);
+    changed();
 }
 
 /// Replace the function at `addr` (a game patch); returns the one it replaces, if any hook did.
 pub fn hook(addr: u32, f: GuestFn) -> Option<GuestFn> {
     let mut r = REGISTRY.write().expect("registry");
-    changed(&mut r);
+    changed();
     if let Some(h) = r.hooks.iter_mut().find(|h| h.0 == addr) {
         return Some(std::mem::replace(&mut h.1, f));
     }
@@ -115,7 +119,7 @@ pub fn on_point(addr: u32, f: GuestFn) {
     } else {
         r.points.push((addr, f));
     }
-    changed(&mut r);
+    changed();
 }
 
 #[export_name = "rc_rt_point"]
@@ -176,12 +180,19 @@ pub fn is_known(addr: u32) -> bool {
 
 /// The function at `addr`: a hook, a lifted function or an import.
 fn lookup(addr: u32) -> Option<Callable> {
-    // Reserved import addresses resolve by index, cheaply, and are not cached: the traced
-    // wrapper (`RC_TRACE=imports`) must know which import it stands for.
+    // Reserved import addresses are in a table of their own, but for the traced wrapper
+    // (`RC_TRACE=imports`), which must know which import it stands for.
     if addr >= crate::imports::IMPORT_BASE {
-        return resolve(addr);
+        if let Some(f) = crate::imports::kept(addr) {
+            return Some(Callable::Rust(f));
+        }
+        let found = resolve(addr);
+        if let Some(Callable::Rust(f)) = found {
+            crate::imports::keep(addr, f);
+        }
+        return found;
     }
-    let generation = REGISTRY.read().expect("registry").generation;
+    let generation = GENERATION.load(Ordering::Acquire);
     LOOKUP.with(|cache| {
         let mut cache = cache.borrow_mut();
         if cache.0 != generation {

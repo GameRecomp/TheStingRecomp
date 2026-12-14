@@ -404,13 +404,24 @@ pub struct Eye {
     pub far: f32,
 }
 
+/// A mesh and from where it is seen. What the renderer asks of each in each frame is here too: to
+/// look into what the game's thread counts the users of takes that from its cache.
+#[derive(Debug, Clone)]
+pub struct Placed {
+    pub mesh: Arc<Mesh>,
+    pub eye: Arc<Eye>,
+    pub id: u64,
+    pub boxed: bool,
+    pub whole: bool,
+}
+
 /// One draw: triangles (three vertices each) and the state they are drawn in.
 #[derive(Debug, Clone)]
 pub struct Draw {
     /// On the screen already (none with a `mesh`).
     pub vertices: Vec<Vertex>,
-    /// Instead of them a mesh in the world, and from where it is seen (natively only).
-    pub mesh: Option<(Arc<Mesh>, Arc<Eye>)>,
+    /// Instead of them a mesh in the world (natively only).
+    pub mesh: Option<Placed>,
     pub textures: [Option<Texture>; 2],
     pub stages: Stages,
     pub factor: [f32; 4],

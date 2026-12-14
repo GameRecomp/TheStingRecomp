@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 //! The renderer on wgpu: a device of its own, one WGSL shader for every draw.
 
-use super::{Command, Draw, Mesh, MeshVertex, Texture, Vertex};
+use super::{Command, Draw, Eye, MeshVertex, Placed, Texture, Vertex};
 
 #[path = "resident.rs"]
 mod resident;
@@ -473,7 +473,7 @@ impl Special {
             enlarged: sampled && d.pixel_exact && d.enlarged > 1,
             boxed: sampled
                 && match &d.mesh {
-                    Some((mesh, _)) => mesh.boxed,
+                    Some(p) => p.boxed,
                     None => d.vertices.iter().any(|v| !free(&v.box0)),
                 },
         }
@@ -1288,7 +1288,7 @@ impl Renderer {
         // What each draw's textures are bound as.
         let bound: Vec<Bound> = draws.iter().zip(&lit).map(|(d, l)| bound(d, l)).collect();
         let meshes = draws.iter().zip(&lit);
-        let meshes = meshes.filter_map(|(d, l)| Some((&*d.mesh.as_ref()?.0, *l)));
+        let meshes = meshes.filter_map(|(d, l)| Some((d.mesh.as_ref()?, *l)));
         self.meshes
             .place(&self.device, &self.queue, meshes, self.frame);
         // Draws one after the other in the same state are one draw to the GPU: the game draws its
@@ -1306,41 +1306,16 @@ impl Renderer {
             }
         }
         let anisotropic = crate::render::anisotropic();
-        let mut uniforms = <Uniforms as bytemuck::Zeroable>::zeroed();
+        let mut asked: Option<Asked> = None;
         for (k, d) in draws.iter().enumerate() {
-            let mut u = Uniforms {
-                factor: d.factor,
-                fog_color: d.fog.map_or([0.0; 4], |f| f.0),
-                view: [view.0 as f32, view.1 as f32, 0.0, 0.0],
-                alpha: [d.alpha_test.map_or(0.0, |a| a.1), 0.0, 0.0, 0.0],
-                snap: [
-                    width as f32 / view.0 as f32,
-                    height as f32 / view.1 as f32,
-                    0.0,
-                    if d.pixel_exact && d.enlarged > 1 {
-                        d.enlarged as f32
-                    } else {
-                        0.0
-                    },
-                ],
-                ..bytemuck::Zeroable::zeroed()
-            };
-            if let Some((_, eye)) = &d.mesh {
-                u.matrix = eye.matrix;
-                u.depth = eye.depth;
-                let [x, y, z] = eye.at;
-                u.eye = [x, y, z, eye.far];
-                u.port = eye.port;
-            }
-            if let Some((_, Some((s, e)))) = d.fog {
-                (u.view[2], u.view[3]) = (s, e);
-            }
             let special = Special::of(d, (width, height) != view);
-            let same_uniforms = k > 0 && bytemuck::bytes_of(&u) == bytemuck::bytes_of(&uniforms);
+            let of = Asked::of(d);
+            let same_uniforms = asked.as_ref() == Some(&of);
             if !same_uniforms {
+                let u = uniforms(d, (width, height), view);
                 ubytes.resize(ubytes.len().next_multiple_of(256), 0);
                 ubytes.extend_from_slice(bytemuck::bytes_of(&u));
-                uniforms = u;
+                asked = Some(of);
             }
             let mips = mips_of(d, anisotropic);
             let joins = same_uniforms
@@ -1800,13 +1775,14 @@ impl Meshes {
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
-        meshes: impl Iterator<Item = (&'a Mesh, Option<Lit>)>,
+        meshes: impl Iterator<Item = (&'a Placed, Option<Lit>)>,
         frame: u64,
     ) {
         let mut new: Vec<MeshVertex> = Vec::new();
         for (m, lit) in meshes {
             let start = self.used + new.len() as u32;
             let held = self.held.entry((m.id, key(lit))).or_insert_with(|| {
+                let m = &m.mesh;
                 match lit {
                     Some(l) => new.extend(m.vertices.iter().map(|v| l.on_page(*v))),
                     None => new.extend_from_slice(&m.vertices),
@@ -1869,7 +1845,7 @@ impl Meshes {
     }
 
     /// Which vertices are `mesh`'s, with this light map.
-    fn vertices(&self, mesh: &Mesh, lit: Option<Lit>) -> std::ops::Range<u32> {
+    fn vertices(&self, mesh: &Placed, lit: Option<Lit>) -> std::ops::Range<u32> {
         let held = self.held.get(&(mesh.id, key(lit)));
         held.map_or(0..0, |h| h.0.clone())
     }
@@ -2125,7 +2101,7 @@ fn steps(
     runs: &mut [Run],
     (draws, bound): (&[&Draw], &[Bound]),
     cleared: &std::collections::HashSet<usize>,
-    mut place: impl FnMut(usize, &Mesh) -> std::ops::Range<u32>,
+    mut place: impl FnMut(usize, &Placed) -> std::ops::Range<u32>,
 ) -> Vec<Step> {
     let mut out: Vec<Step> = Vec::with_capacity(2 * runs.len());
     let mut k = 0;
@@ -2183,7 +2159,7 @@ fn steps(
             let mut range = 0..0;
             for &g in group {
                 for n in runs[g].draws.clone() {
-                    let Some((mesh, _)) = &draws[n].mesh else {
+                    let Some(mesh) = &draws[n].mesh else {
                         continue;
                     };
                     let at = place(n, mesh);
@@ -2210,6 +2186,65 @@ fn steps(
     }
     out.retain(|s| !s.range.is_empty());
     out
+}
+
+/// What the uniforms of a draw are made of, to tell whether the next one's are the same without making
+/// them: an eye by its place in memory (while a batch holds it none other is there).
+#[derive(PartialEq)]
+struct Asked {
+    eye: *const Eye,
+    factor: [u32; 4],
+    fog: Option<super::Fog>,
+    alpha: f32,
+    enlarged: u32,
+}
+
+impl Asked {
+    fn of(d: &Draw) -> Asked {
+        let eye = d.mesh.as_ref().map(|p| std::sync::Arc::as_ptr(&p.eye));
+        Asked {
+            eye: eye.unwrap_or(std::ptr::null()),
+            factor: d.factor.map(f32::to_bits),
+            fog: d.fog,
+            alpha: d.alpha_test.map_or(0.0, |a| a.1),
+            enlarged: if d.pixel_exact && d.enlarged > 1 {
+                d.enlarged
+            } else {
+                0
+            },
+        }
+    }
+}
+
+fn uniforms(d: &Draw, (width, height): (u32, u32), view: (u32, u32)) -> Uniforms {
+    let mut u = Uniforms {
+        factor: d.factor,
+        fog_color: d.fog.map_or([0.0; 4], |f| f.0),
+        view: [view.0 as f32, view.1 as f32, 0.0, 0.0],
+        alpha: [d.alpha_test.map_or(0.0, |a| a.1), 0.0, 0.0, 0.0],
+        snap: [
+            width as f32 / view.0 as f32,
+            height as f32 / view.1 as f32,
+            0.0,
+            if d.pixel_exact && d.enlarged > 1 {
+                d.enlarged as f32
+            } else {
+                0.0
+            },
+        ],
+        ..bytemuck::Zeroable::zeroed()
+    };
+    if let Some(Placed { eye, .. }) = &d.mesh {
+        u.matrix = eye.matrix;
+        u.depth = eye.depth;
+        let [x, y, z] = eye.at;
+        u.eye = [x, y, z, eye.far];
+        u.port = eye.port;
+    }
+    if let Some((_, Some((s, e)))) = d.fog {
+        (u.view[2], u.view[3]) = (s, e);
+    }
+    u
 }
 
 /// Whether a draw is opaque and its depth test keeps the nearest (`D3DCMP_LESS` 2, `LESSEQUAL` 4).
@@ -2247,7 +2282,7 @@ fn mips_of(d: &Draw, anisotropic: bool) -> u8 {
 fn has_mips(d: &Draw) -> bool {
     let whole = super::whole;
     let all = || match &d.mesh {
-        Some((mesh, _)) => mesh.whole,
+        Some(p) => p.whole,
         None => d.vertices.iter().step_by(3).all(|v| whole(v.box0)),
     };
     d.depth.is_some() && !d.pixel_exact && all()

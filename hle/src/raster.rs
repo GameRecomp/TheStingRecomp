@@ -1522,19 +1522,19 @@ pub fn gpu_draw(
     // A mesh that stands still is on the GPU already.
     let still = still::key(st, primitive, fvf, data, indices);
     let with = ddraw::drawn_with(m, [0, 1].map(|s| st.textures[s].map(|t| t.0)), st.target);
-    if let Some((mesh, eye, seen)) = still.and_then(|key| still::find(st, with.size, key)) {
+    if let Some((mesh, seen)) = still.and_then(|key| still::find(st, with.size, key)) {
         if seen && places_wanted(true) {
             let place = |v: &gpu::MeshVertex| {
-                let [x, y, _, w] = transform([v.at[0], v.at[1], v.at[2], 1.0], &eye.matrix);
-                let [x0, y0, wide, high] = eye.port;
+                let [x, y, _, w] = transform([v.at[0], v.at[1], v.at[2], 1.0], &mesh.eye.matrix);
+                let [x0, y0, wide, high] = mesh.eye.port;
                 (
                     x0 + (x / w + 1.0) / 2.0 * wide,
                     y0 + (1.0 - y / w) / 2.0 * high,
                 )
             };
-            note_place(true, mesh.vertices.iter().map(place), with.size.1);
+            note_place(true, mesh.mesh.vertices.iter().map(place), with.size.1);
         }
-        return seen.then(|| finish(m, st, &with, false, Vec::new(), Some((mesh, eye))));
+        return seen.then(|| finish(m, st, &with, false, Vec::new(), Some(mesh)));
     }
     let mut verts = vertices(m, st, fvf, data);
     if verts.is_empty() {
@@ -1659,10 +1659,7 @@ fn finish(
     with: &ddraw::DrawnWith,
     flat: bool,
     mut out: Vec<rc_platform::gpu::Vertex>,
-    mesh: Option<(
-        std::sync::Arc<rc_platform::gpu::Mesh>,
-        std::sync::Arc<rc_platform::gpu::Eye>,
-    )>,
+    mesh: Option<rc_platform::gpu::Placed>,
 ) -> rc_platform::gpu::Draw {
     use rc_platform::gpu;
     let mut textures: [Option<gpu::Texture>; 2] = [None, None];

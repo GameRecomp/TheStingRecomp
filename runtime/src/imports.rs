@@ -10,6 +10,7 @@
 
 use crate::cpu::{Cpu, EAX, ESP};
 use crate::dispatch::{fatal, GuestFn};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::RwLock;
 
 pub const IMPORT_BASE: u32 = 0xf000_0000;
@@ -114,6 +115,7 @@ pub fn data_address(m: crate::mem::Mem, dll: &str, name: &str) -> Option<u32> {
 /// Log every import call (`RC_TRACE=imports`).
 pub fn set_trace(on: bool) {
     REG.write().expect("imports").trace = on;
+    forget();
 }
 
 /// Whether HLE implements `dll!name`.
@@ -187,6 +189,41 @@ fn traced(c: &mut Cpu) {
         f(c);
     }
     crate::log!("[import]   = {:#x}", c.r[EAX]);
+}
+
+/// What the dispatcher found at the reserved addresses, by their number: a `GuestFn`, or 0 for one
+/// to be looked for. A frame calls thousands.
+static FOUND: [AtomicUsize; IMPORT_MAX as usize] =
+    [const { AtomicUsize::new(0) }; IMPORT_MAX as usize];
+
+fn found_at(addr: u32) -> Option<&'static AtomicUsize> {
+    let i = addr.wrapping_sub(IMPORT_BASE);
+    i.is_multiple_of(IMPORT_STRIDE).then_some(())?;
+    FOUND.get((i / IMPORT_STRIDE) as usize)
+}
+
+/// What was found at a reserved address before ([`keep`]).
+#[inline]
+pub(crate) fn kept(addr: u32) -> Option<GuestFn> {
+    let f = found_at(addr)?.load(Ordering::Relaxed);
+    // SAFETY: only `keep` stores here, and only functions of this type.
+    (f != 0).then(|| unsafe { std::mem::transmute::<usize, GuestFn>(f) })
+}
+
+/// `f` is what is at a reserved address. (Not while calls are traced: the wrapper has to be told each
+/// time which it stands for.)
+pub(crate) fn keep(addr: u32, f: GuestFn) {
+    if REG.read().expect("imports").trace {
+        return;
+    }
+    if let Some(slot) = found_at(addr) {
+        slot.store(f as usize, Ordering::Relaxed);
+    }
+}
+
+/// Something else may be there from now on.
+pub(crate) fn forget() {
+    FOUND.iter().for_each(|f| f.store(0, Ordering::Relaxed));
 }
 
 /// The dispatcher's resolver for reserved addresses.

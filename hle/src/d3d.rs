@@ -524,13 +524,22 @@ mod batch {
     /// The last batch's memory for the next (a thousand draws and more).
     static SPARE: Mutex<Vec<Command>> = Mutex::new(Vec::new());
 
-    /// A batch drawn: its memory kept, the larger one of two.
-    fn spare(mut commands: Vec<Command>) {
-        commands.clear();
+    /// A batch drawn: its memory kept, the larger one of two. What is in it is let go by whoever
+    /// collects into it next, the game's thread: its draws share textures and meshes with those that
+    /// are being made, and two threads counting them up and down kept taking them from each other's
+    /// caches.
+    fn spare(commands: Vec<Command>) {
         let mut s = SPARE.lock().expect("spare");
         if commands.capacity() > s.capacity() {
             *s = commands;
         }
+    }
+
+    /// The batch collected, and that memory to collect into.
+    fn taken() -> Vec<Command> {
+        let mut next = std::mem::take(&mut *SPARE.lock().expect("spare"));
+        next.clear();
+        std::mem::replace(&mut BATCH.lock().expect("batch").1, next)
     }
     static RENDERER: Mutex<Option<Option<Renderer>>> = Mutex::new(None);
 
@@ -631,15 +640,15 @@ mod batch {
 
     /// Render what was collected into the target's pixels in guest memory.
     pub fn flush(m: Mem) {
-        let (target, commands) = {
-            let mut b = BATCH.lock().expect("batch");
+        let target = {
+            let b = BATCH.lock().expect("batch");
             if !b.1.iter().any(|c| matches!(c, Command::Draw(_))) {
                 // Only depth clears: they wait for the next draw.
                 return;
             }
-            let next = std::mem::take(&mut *SPARE.lock().expect("spare"));
-            (b.0, std::mem::replace(&mut b.1, next))
+            b.0
         };
+        let commands = taken();
         let Some(info) = crate::ddraw::info(m, target) else {
             return;
         };
@@ -933,10 +942,7 @@ mod batch {
         if !kept {
             return Err(overlays);
         }
-        let commands = {
-            let next = std::mem::take(&mut *SPARE.lock().expect("spare"));
-            std::mem::replace(&mut BATCH.lock().expect("batch").1, next)
-        };
+        let commands = taken();
         let reduce = size != view && !state.fresh && !rc_platform::gpu::covers(&commands, view);
         state.fresh = false;
         if let Some(f) = front {
@@ -1910,6 +1916,18 @@ fn record(c: &Cpu, primitive: u32, fvf: u32, vertices: Vec<u8>, indices: Vec<u16
     });
 }
 
+/// When a draw begins, if the frame rate's trace is to say how much of the time they take (the clock
+/// asked twice for each is a part of it).
+fn raster_time() -> Option<rc_runtime::host::Stamp> {
+    crate::traced("fps").then(rc_runtime::host::Stamp::now)
+}
+
+fn raster_took(since: Option<rc_runtime::host::Stamp>) {
+    if let Some(t) = since {
+        crate::RASTER_NS.fetch_add(t.elapsed_ns(), Ordering::Relaxed);
+    }
+}
+
 fn record_draw(c: &Cpu, primitive: u32, fvf: u32, mut vertices: Vec<u8>, indices: Vec<u16>) {
     let m = c.mem();
     let id = com::id_of(m, c.arg(0));
@@ -1927,7 +1945,7 @@ fn record_draw(c: &Cpu, primitive: u32, fvf: u32, mut vertices: Vec<u8>, indices
         // the draw is to see them: to copy its two kilobytes, for nearly each draw, took longer
         // than to find a mesh that is on the GPU already.
         static SPARE: Mutex<Option<Box<State>>> = Mutex::new(None);
-        let t = rc_runtime::host::Stamp::now();
+        let t = raster_time();
         let lit = lit(d);
         let spare = SPARE.lock().expect("spare").take().unwrap_or_default();
         let mut state = std::mem::replace(&mut d.state, spare);
@@ -1944,7 +1962,7 @@ fn record_draw(c: &Cpu, primitive: u32, fvf: u32, mut vertices: Vec<u8>, indices
             *SPARE.lock().expect("spare") = Some(spare);
         }
         read_again(vertices, indices);
-        crate::RASTER_NS.fetch_add(t.elapsed_ns(), std::sync::atomic::Ordering::Relaxed);
+        raster_took(t);
         return;
     }
     let mut state = snapshot(d);
@@ -1966,10 +1984,10 @@ fn record_draw(c: &Cpu, primitive: u32, fvf: u32, mut vertices: Vec<u8>, indices
         });
         return;
     }
-    let t = rc_runtime::host::Stamp::now();
+    let t = raster_time();
     // The software renderer draws now, into the target in guest memory.
     crate::raster::draw(m, &state, primitive, fvf, &vertices, &indices);
-    crate::RASTER_NS.fetch_add(t.elapsed_ns(), std::sync::atomic::Ordering::Relaxed);
+    raster_took(t);
     s.frame.push(Command::Draw {
         primitive,
         fvf,
@@ -1996,8 +2014,13 @@ fn read_bytes(m: Mem, a: u32, n: u32) -> Vec<u8> {
 
 fn read_indices(m: Mem, a: u32, n: u32) -> Vec<u16> {
     let mut v = std::mem::take(&mut READ.lock().expect("read").1);
+    static BYTES: Mutex<Vec<u8>> = Mutex::new(Vec::new());
+    let mut bytes = BYTES.lock().expect("read");
+    bytes.resize(2 * n as usize, 0);
+    m.read(a, &mut bytes);
     v.clear();
-    v.extend((0..n).map(|i| m.ld16(a + 2 * i)));
+    let pairs = bytes.as_chunks::<2>().0;
+    v.extend(pairs.iter().map(|b| u16::from_le_bytes(*b)));
     v
 }
 
