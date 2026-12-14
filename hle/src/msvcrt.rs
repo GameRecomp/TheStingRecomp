@@ -434,24 +434,39 @@ fn cmp_bytes(a: &[u8], b: &[u8], fold: bool) -> u32 {
     ord(a.iter().map(f).cmp(b.iter().map(f)))
 }
 
+/// Two strings in guest memory compared, at most `n` bytes of them, where they are: games look through
+/// lists of names with it, thousands a frame.
+fn compare(m: Mem, (a, b): (u32, u32), n: u32, fold: bool) -> u32 {
+    let at = |s: u32, i: u32| {
+        let x = m.ld8(s.wrapping_add(i));
+        if fold {
+            x.to_ascii_lowercase()
+        } else {
+            x
+        }
+    };
+    for i in 0..n {
+        let (x, y) = (at(a, i), at(b, i));
+        if x != y || x == 0 {
+            return ord(x.cmp(&y));
+        }
+    }
+    0
+}
+
 fn strncmp(c: &mut Cpu) {
-    let m = c.mem();
-    let n = arg(c, 2) as usize;
-    let (a, b) = (m.cstr(arg(c, 0), n), m.cstr(arg(c, 1), n));
-    ret_cdecl(c, cmp_bytes(&a, &b, false));
+    let v = compare(c.mem(), (arg(c, 0), arg(c, 1)), arg(c, 2), false);
+    ret_cdecl(c, v);
 }
 
 fn _stricmp(c: &mut Cpu) {
-    let m = c.mem();
-    let (a, b) = (bytes(m, arg(c, 0)), bytes(m, arg(c, 1)));
-    ret_cdecl(c, cmp_bytes(&a, &b, true));
+    let v = compare(c.mem(), (arg(c, 0), arg(c, 1)), u32::MAX, true);
+    ret_cdecl(c, v);
 }
 
 fn _strnicmp(c: &mut Cpu) {
-    let m = c.mem();
-    let n = arg(c, 2) as usize;
-    let (a, b) = (m.cstr(arg(c, 0), n), m.cstr(arg(c, 1), n));
-    ret_cdecl(c, cmp_bytes(&a, &b, true));
+    let v = compare(c.mem(), (arg(c, 0), arg(c, 1)), arg(c, 2), true);
+    ret_cdecl(c, v);
 }
 
 fn map_in_place(c: &mut Cpu, f: fn(u8) -> u8) {
@@ -1566,6 +1581,28 @@ pub fn register() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn strings_are_compared_where_they_are() {
+        let m = rc_runtime::mem::GuestMemory::get(1 << 20).mem();
+        let words: [&[u8]; 7] = [b"", b"a", b"A", b"light", b"LightMap", b"lamp", b"l\xe4mp"];
+        for (x, y) in words.iter().flat_map(|x| words.iter().map(move |y| (x, y))) {
+            for (n, fold) in [0, 1, 3, 5, 6, 100]
+                .map(|n| [(n, true), (n, false)])
+                .concat()
+            {
+                m.write(0x3000, &[x, &b"\0q"[..]].concat());
+                m.write(0x3100, &[y, &b"\0"[..]].concat());
+                let cut = |s: &[u8]| s[..s.len().min(n as usize)].to_vec();
+                let want = cmp_bytes(&cut(x), &cut(y), fold);
+                assert_eq!(
+                    compare(m, (0x3000, 0x3100), n, fold),
+                    want,
+                    "{x:?} {y:?} {n}"
+                );
+            }
+        }
+    }
 
     #[test]
     fn paths_split_as_the_crt_does() {

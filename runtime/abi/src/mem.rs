@@ -139,30 +139,56 @@ impl Mem {
     access!(ld32, st32, u32, 4);
     access!(ld64, st64, u64, 8);
 
+    /// The `n` bytes at `a` in one piece, unless they go round the end of the address space.
+    #[inline]
+    fn piece(self, a: u32, n: usize) -> Option<*mut u8> {
+        let end = u64::from(a) + n as u64;
+        if end > 1 << 32 {
+            return None;
+        }
+        if self.len != u64::MAX && end > self.len {
+            panic!(
+                "guest memory access at {a:#010x}, {n} bytes, beyond {:#x}",
+                self.len
+            );
+        }
+        // SAFETY: the whole address space is reserved, or the check above holds.
+        Some(unsafe { self.base.add(a as usize) })
+    }
+
     /// Copy guest bytes out.
+    #[inline]
     pub fn read(self, a: u32, out: &mut [u8]) {
-        for (i, b) in out.iter_mut().enumerate() {
-            *b = self.ld8(a.wrapping_add(i as u32));
+        match self.piece(a, out.len()) {
+            // SAFETY: `piece` has as many bytes; what is out of guest memory is not in it.
+            Some(p) => unsafe { p.copy_to_nonoverlapping(out.as_mut_ptr(), out.len()) },
+            None => {
+                for (i, b) in out.iter_mut().enumerate() {
+                    *b = self.ld8(a.wrapping_add(i as u32));
+                }
+            }
         }
     }
 
     /// Copy bytes into guest memory.
+    #[inline]
     pub fn write(self, a: u32, data: &[u8]) {
-        for (i, &b) in data.iter().enumerate() {
-            self.st8(a.wrapping_add(i as u32), b);
+        match self.piece(a, data.len()) {
+            // SAFETY: as in `read`.
+            Some(p) => unsafe { p.copy_from_nonoverlapping(data.as_ptr(), data.len()) },
+            None => {
+                for (i, &b) in data.iter().enumerate() {
+                    self.st8(a.wrapping_add(i as u32), b);
+                }
+            }
         }
     }
 
     /// A NUL-terminated guest string (bytes, without the NUL), at most `max` long.
     pub fn cstr(self, a: u32, max: usize) -> Vec<u8> {
-        let mut v = Vec::new();
-        for i in 0..max as u32 {
-            let b = self.ld8(a.wrapping_add(i));
-            if b == 0 {
-                break;
-            }
-            v.push(b);
-        }
+        let n = (0..max as u32).find(|&i| self.ld8(a.wrapping_add(i)) == 0);
+        let mut v = vec![0; n.map_or(max, |n| n as usize)];
+        self.read(a, &mut v);
         v
     }
 }
@@ -180,5 +206,14 @@ mod tests {
         assert_eq!(m.ld32(0x1001), 0x1122_3344);
         m.write(0x2000, b"abc\0def");
         assert_eq!(m.cstr(0x2000, 100), b"abc");
+        assert_eq!(m.cstr(0x2000, 2), b"ab");
+        assert!(m.cstr(0x2003, 5).is_empty());
+        let mut b = [1; 5];
+        m.read(0x2002, &mut b);
+        assert_eq!(&b, b"c\0def");
+        // Up to the last byte, and nothing at the end.
+        m.write((1 << 20) - 2, b"xy");
+        m.write(1 << 20, b"");
+        assert_eq!(m.ld16((1 << 20) - 2), 0x7978);
     }
 }

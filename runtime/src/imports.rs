@@ -259,6 +259,7 @@ pub fn missing() -> Vec<String> {
 ///
 /// While an exception unwinds (a callback the function made threw past it), the registers are
 /// the catching frame's already: nothing is changed.
+#[inline]
 pub fn ret_stdcall(c: &mut Cpu, result: u32, args: u32) {
     if c.unwind != 0 {
         return;
@@ -268,6 +269,7 @@ pub fn ret_stdcall(c: &mut Cpu, result: u32, args: u32) {
 }
 
 /// Return from a cdecl HLE function: the caller pops the arguments.
+#[inline]
 pub fn ret_cdecl(c: &mut Cpu, result: u32) {
     if c.unwind != 0 {
         return;

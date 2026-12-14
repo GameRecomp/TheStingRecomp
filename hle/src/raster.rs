@@ -213,9 +213,9 @@ struct Light {
 fn lights(st: &State) -> Vec<Light> {
     let f = |b: &[u8; 104], o: usize| f32::from_le_bytes([b[o], b[o + 1], b[o + 2], b[o + 3]]);
     st.lights
-        .values()
-        .filter(|(_, on)| *on)
-        .map(|(b, _)| Light {
+        .iter()
+        .filter(|(_, (_, on))| *on)
+        .map(|(_, (b, _))| Light {
             kind: u32::from_le_bytes([b[0], b[1], b[2], b[3]]),
             diffuse: [f(b, 4), f(b, 8), f(b, 12), f(b, 16)],
             ambient: [f(b, 36), f(b, 40), f(b, 44), f(b, 48)],

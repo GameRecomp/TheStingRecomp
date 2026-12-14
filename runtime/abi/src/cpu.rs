@@ -131,11 +131,13 @@ impl Cpu {
         self.of = ((f >> 11) & 1) as u8;
     }
 
+    #[inline]
     pub fn push32(&mut self, v: u32) {
         self.r[ESP] = self.r[ESP].wrapping_sub(4);
         self.mem().st32(self.r[ESP], v);
     }
 
+    #[inline]
     pub fn pop32(&mut self) -> u32 {
         let v = self.mem().ld32(self.r[ESP]);
         self.r[ESP] = self.r[ESP].wrapping_add(4);
@@ -143,6 +145,7 @@ impl Cpu {
     }
 
     /// The `n`th 32-bit stack argument of an stdcall/cdecl function just called (0 = first).
+    #[inline]
     pub fn arg(&self, n: u32) -> u32 {
         self.mem().ld32(self.r[ESP].wrapping_add(4 + 4 * n))
     }

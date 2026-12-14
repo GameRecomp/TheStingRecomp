@@ -55,7 +55,7 @@ pub type StageStates = crate::table::Table<32>;
 
 /// The lights by index: the 104-byte D3DLIGHT7, enabled. Shared by the copies of a state until
 /// one changes.
-type Lights = Arc<BTreeMap<u32, ([u8; 104], bool)>>;
+type Lights = Arc<crate::lights::Lights>;
 
 /// The fixed-function state a draw is made in.
 #[derive(Debug, Clone)]
@@ -174,7 +174,7 @@ struct StateBlock {
     projection: Option<Matrix>,
     viewport: Option<[f32; 6]>,
     material: Option<[f32; 17]>,
-    lights: BTreeMap<u32, ([u8; 104], bool)>,
+    lights: crate::lights::Lights,
 }
 
 impl StateBlock {
@@ -205,7 +205,7 @@ impl StateBlock {
         let lights = (!Arc::ptr_eq(&before.lights, &after.lights)).then_some(&after.lights);
         for (k, v) in lights.into_iter().flat_map(|l| l.iter()) {
             if before.lights.get(k) != Some(v) {
-                b.lights.insert(*k, *v);
+                b.lights.insert(k, *v);
             }
         }
         b
@@ -264,7 +264,8 @@ impl StateBlock {
             s.material = v;
         }
         if !self.lights.is_empty() {
-            Arc::make_mut(&mut s.lights).extend(self.lights.iter().map(|(k, v)| (*k, *v)));
+            let all = Arc::make_mut(&mut s.lights);
+            self.lights.iter().for_each(|(k, v)| all.insert(k, *v));
         }
     }
 
@@ -427,12 +428,12 @@ fn dev_EndStateBlock(c: &mut Cpu) {
 
 fn dev_ApplyStateBlock(c: &mut Cpu) {
     let h = c.arg(1);
-    let b = BLOCKS.lock().expect("state blocks").1.get(&h).cloned();
-    if let Some(b) = b {
+    let blocks = BLOCKS.lock().expect("state blocks");
+    if let Some(b) = blocks.1.get(&h) {
         with_dev(c, |d| {
             b.apply(&mut d.state);
-            for i in b.lights.keys() {
-                light_changed(d, *i);
+            for (i, _) in b.lights.iter() {
+                light_changed(d, i);
             }
         });
     }
@@ -1812,7 +1813,7 @@ fn lit(d: &mut Device) -> Lights {
     let st = &d.state;
     let lit = d.lit.get_or_insert_with(|| {
         let on = st.lights.iter().filter(|(_, (_, on))| *on);
-        Arc::new(on.map(|(k, v)| (*k, *v)).collect())
+        Arc::new(on.map(|(k, v)| (k, *v)).collect())
     });
     lit.clone()
 }
@@ -2301,15 +2302,15 @@ fn dev_GetMaterial(c: &mut Cpu) {
 /// Light `i` was set or switched: the lights that are on follow, without going through them all
 /// (there are ever more of them the longer The Sting runs).
 fn light_changed(d: &mut Device, i: u32) {
-    if let (Some(lit), Some(l)) = (&mut d.lit, d.state.lights.get(&i)) {
-        if !l.1 && !lit.contains_key(&i) {
+    if let (Some(lit), Some(l)) = (&mut d.lit, d.state.lights.get(i)) {
+        if !l.1 && lit.get(i).is_none() {
             return;
         }
         let lit = Arc::make_mut(lit);
         if l.1 {
             lit.insert(i, *l);
         } else {
-            lit.remove(&i);
+            lit.remove(i);
         }
     }
 }
@@ -2320,7 +2321,12 @@ fn dev_SetLight(c: &mut Cpu) {
     let mut l = [0u8; 104];
     m.read(p, &mut l);
     with_dev(c, |d| {
-        let on = d.state.lights.get(&i).is_some_and(|x| x.1);
+        let before = d.state.lights.get(i);
+        // (The Sting sets all of them anew in each frame.)
+        if before.is_some_and(|x| x.0 == l) {
+            return;
+        }
+        let on = before.is_some_and(|x| x.1);
         Arc::make_mut(&mut d.state.lights).insert(i, (l, on));
         light_changed(d, i);
     });
@@ -2330,7 +2336,7 @@ fn dev_SetLight(c: &mut Cpu) {
 fn dev_GetLight(c: &mut Cpu) {
     let m = c.mem();
     let (i, p) = (c.arg(1), c.arg(2));
-    let l = with_dev(c, |d| d.state.lights.get(&i).map(|x| x.0)).flatten();
+    let l = with_dev(c, |d| d.state.lights.get(i).map(|x| x.0)).flatten();
     match l {
         Some(l) => {
             m.write(p, &l);
@@ -2343,8 +2349,8 @@ fn dev_GetLight(c: &mut Cpu) {
 fn dev_LightEnable(c: &mut Cpu) {
     let (i, on) = (c.arg(1), c.arg(2) != 0);
     with_dev(c, |d| {
-        let lights = Arc::make_mut(&mut d.state.lights);
-        lights.entry(i).or_insert(([0; 104], false)).1 = on;
+        let light = d.state.lights.get(i).map_or([0; 104], |l| l.0);
+        Arc::make_mut(&mut d.state.lights).insert(i, (light, on));
         light_changed(d, i);
     });
     ret_stdcall(c, S_OK, 3);
@@ -2353,7 +2359,7 @@ fn dev_LightEnable(c: &mut Cpu) {
 fn dev_GetLightEnable(c: &mut Cpu) {
     let m = c.mem();
     let (i, p) = (c.arg(1), c.arg(2));
-    let on = with_dev(c, |d| d.state.lights.get(&i).is_some_and(|x| x.1)).unwrap_or(false);
+    let on = with_dev(c, |d| d.state.lights.get(i).is_some_and(|x| x.1)).unwrap_or(false);
     m.st32(p, u32::from(on));
     ret_stdcall(c, S_OK, 3);
 }

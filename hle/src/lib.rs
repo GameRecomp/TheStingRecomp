@@ -43,6 +43,7 @@ pub mod kernel32;
 pub mod kernel32_mfc;
 #[cfg(feature = "gpu")]
 mod layers;
+mod lights;
 pub mod mci;
 pub mod mfcdelay;
 pub mod mixer;

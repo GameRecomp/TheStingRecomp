@@ -101,7 +101,7 @@ pub(super) fn key(
     floats(&st.world);
     if rs(st, RS_LIGHTING, 1) != 0 {
         floats(&st.material);
-        for (light, _) in st.lights.values() {
+        for (_, (light, _)) in st.lights.iter() {
             let (eights, _) = light.as_chunks::<8>();
             eights.iter().for_each(|b| mix(u64::from_le_bytes(*b)));
         }
