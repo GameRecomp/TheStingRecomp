@@ -40,6 +40,8 @@ mod gloss;
 mod information;
 #[path = "language_slider.rs"]
 mod language_slider;
+#[path = "manual.rs"]
+mod manual;
 #[path = "typing.rs"]
 mod typing;
 
@@ -1189,7 +1191,7 @@ fn name_in_dictionary(m: Mem) -> bool {
 /// The menu found out what was clicked in this frame (`this` in esi).
 fn clicked(c: &mut Cpu) {
     let this = c.r[ESI];
-    information::clicked(c.mem(), this);
+    information::clicked(c, this);
     language_slider::clicked(c, this);
 }
 

@@ -10,9 +10,11 @@
 
 use super::*;
 
-/// The menu's dwords this needs, the same in every build: the element clicked in this frame, the
-/// page shown (0 the main one) and the main page's entries for the game's and the sound's settings.
+/// The menu's dwords this needs, the same in every build: the element under the mouse, which is the
+/// one clicked while the byte [`CLICK`] is set, and the main page's entries for the game's and the
+/// sound's settings.
 const CLICKED: u32 = 0x6c;
+const CLICK: u32 = 0x37;
 const GAME_ENTRY: u32 = 0x84;
 const SOUND_ENTRY: u32 = 0x7c;
 
@@ -29,6 +31,8 @@ const LINES: usize = 5;
 struct Page {
     menu: u32,
     entry: u32,
+    /// The entry of the manual (`manual`), where there is one.
+    manual: Option<u32>,
     title: u32,
     /// What a line is about, and what there is to say.
     names: [u32; LINES],
@@ -204,8 +208,8 @@ fn take_version(m: Mem, menu: u32) {
     }
 }
 
-/// The menu is being built (`this`: the menu): our entry after the sound's settings, the main
-/// page's lines a little closer together for it, and the page's elements.
+/// The menu is being built (`this`: the menu): our entries after the sound's settings, the main
+/// page's lines a little closer together for them, and the page's elements.
 pub(super) fn add(c: &mut Cpu, this: u32, line: &Line) {
     let m = c.mem();
     take_version(m, this);
@@ -214,14 +218,20 @@ pub(super) fn add(c: &mut Cpu, this: u32, line: &Line) {
     let Some(at) = before.iter().position(|l| Some(l.0) == sound) else {
         return;
     };
-    let entry = line(c, in_language(&INFORMATION_LABELS), 0.0, 0.0, CENTRED, 1.0);
-    let Some(e) = element_at(m, this, entry) else {
+    let mut order = before.clone();
+    let mut entry = |c: &mut Cpu, labels: &Labels, place: usize| {
+        let id = line(c, in_language(labels), 0.0, 0.0, CENTRED, 1.0);
+        let e = element_at(m, this, id)?;
+        m.st8(e + 0x15, 0);
+        m.st32(e + 0x0c, MAIN_PAGE);
+        order.insert(place, (e, before[at].1));
+        Some(id)
+    };
+    let manual = manual::file().and_then(|_| entry(c, &manual::LABELS, at + 1));
+    let place = at + 1 + usize::from(manual.is_some());
+    let Some(entry) = entry(c, &INFORMATION_LABELS, place) else {
         return;
     };
-    m.st8(e + 0x15, 0);
-    m.st32(e + 0x0c, MAIN_PAGE);
-    let mut order = before.clone();
-    order.insert(at + 1, (e, before[at].1));
     // The same groups (a wider step begins one), within the same two ends.
     let (first, last) = (before[0].1, before[before.len() - 1].1);
     let steps: Vec<f32> = before.windows(2).map(|w| w[1].1 - w[0].1).collect();
@@ -230,7 +240,9 @@ pub(super) fn add(c: &mut Cpu, this: u32, line: &Line) {
         .iter()
         .map(|&s| if s > 1.2 * least { 1.4 } else { 1.0 })
         .collect();
-    gaps.insert(at, 1.0);
+    for _ in before.len()..order.len() {
+        gaps.insert(at, 1.0);
+    }
     let unit = (last - first) / gaps.iter().sum::<f32>();
     let mut y = first;
     for (k, (e, _)) in order.iter().enumerate() {
@@ -254,6 +266,7 @@ pub(super) fn add(c: &mut Cpu, this: u32, line: &Line) {
     let p = Page {
         menu: this,
         entry,
+        manual,
         title,
         names,
         values,
@@ -289,11 +302,20 @@ const PUT_AWAY: u32 = 0x4000_0000;
 
 /// The menu found out what was clicked: our entry is taken as the one of the game's settings, and
 /// the two pages change places when the other of them is opened.
-pub(super) fn clicked(m: Mem, this: u32) {
+pub(super) fn clicked(c: &mut Cpu, this: u32) {
+    let m = c.mem();
     let Some(mut p) = page(this) else {
         return;
     };
     let id = m.ld32(this + CLICKED);
+    if Some(id) == p.manual {
+        if m.ld8(this + CLICK) != 0 {
+            manual::show(c);
+            // The click is done with.
+            m.st8(this + CLICK, 0);
+        }
+        return;
+    }
     let ours = id == p.entry;
     if !ours && id != m.ld32(this + GAME_ENTRY) {
         return;

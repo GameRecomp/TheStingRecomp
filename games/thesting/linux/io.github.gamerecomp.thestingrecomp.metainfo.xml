@@ -120,8 +120,8 @@
   <releases>
     <release version="1.0.1" date="2026-12-14">
       <description>
-        <p>Faster, and the first fixes.</p>
-        <p xml:lang="de">Schneller, und die ersten Korrekturen.</p>
+        <p>The manual in the menu (German, Polish, Hungarian), faster, and the first fixes.</p>
+        <p xml:lang="de">Das Handbuch im Menü (Deutsch, Polnisch, Ungarisch), schneller, und die ersten Korrekturen.</p>
       </description>
     </release>
     <release version="1.0.0" date="2026-12-14">

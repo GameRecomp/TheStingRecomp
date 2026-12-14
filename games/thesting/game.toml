@@ -26,6 +26,8 @@ executable Setup/Clou2.exe (copied by the installer, no copy protection) and the
 # its start program in the root (<CdPath>\..\DerClou!2.exe) and plays its music from the CD's
 # audio tracks, whose places in the image come from 2003-07.CUE (recomp cue).
 cd_dirs = ["Game", "DerClou!2.exe"]
+# Beside the game, in the magazine's menu: the manual.
+from_cd = [{ from = "Spiele/ClouHandbuch.pdf", to = "Manual.pdf" }]
 cd_audio = [
   { track = 2, start = 260343, sectors = 8645, lba = 260493 },
   { track = 3, start = 268988, sectors = 10730, lba = 269138 },
@@ -196,7 +198,10 @@ archived on archive.org (item the-sting-pl): a Nero image (the data track in 204
 eleven audio tracks, their table in the image's DAOX chunk), read as a raw image. InstallShield 6 \
 installer; its script copies the plain executable Setup/Sting.exe from the CD, which is lifted itself."""
 cd_dirs = ["Game", "TheSting!.exe"]
-from_cd = [{ from = "Setup/Sting.exe", to = "Sting.exe" }]
+from_cd = [
+  { from = "Setup/Sting.exe", to = "Sting.exe" },
+  { from = "Instrukcja/Instrukcja.pdf", to = "Manual.pdf" },
+]
 # from the Nero image's track list (recomp tracks)
 cd_audio = [
   { track = 2, start = 104565, sectors = 8697, lba = 104565 },
