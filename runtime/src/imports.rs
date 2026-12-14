@@ -211,9 +211,9 @@ pub(crate) fn kept(addr: u32) -> Option<GuestFn> {
 }
 
 /// `f` is what is at a reserved address. (Not while calls are traced: the wrapper has to be told each
-/// time which it stands for.)
+/// time which it stands for; nor while a value is watched, which is looked at before each.)
 pub(crate) fn keep(addr: u32, f: GuestFn) {
-    if REG.read().expect("imports").trace {
+    if REG.read().expect("imports").trace || crate::dispatch::watch().is_some() {
         return;
     }
     if let Some(slot) = found_at(addr) {

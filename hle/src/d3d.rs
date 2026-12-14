@@ -297,9 +297,10 @@ impl StateBlock {
         if self.material.is_some() {
             self.material = Some(s.material);
         }
-        for (k, v) in self.lights.iter_mut() {
+        let held: Vec<u32> = self.lights.iter().map(|(k, _)| k).collect();
+        for k in held {
             if let Some(x) = s.lights.get(k) {
-                *v = *x;
+                self.lights.insert(k, *x);
             }
         }
     }
@@ -1539,7 +1540,7 @@ fn blit_state(m: Mem, dst: u32) -> State {
 /// A rectangle (a triangle strip of four pre-transformed vertices) drawn onto `dst` on the GPU.
 #[cfg(feature = "gpu")]
 fn push_2d(m: Mem, dst: u32, state: &State, fvf: u32, data: &[u8]) -> bool {
-    match crate::raster::gpu_draw(m, state, 5, fvf, data, &[]) {
+    match crate::raster::gpu_draw(m, state, (5, fvf), data, &[], None) {
         Some(d) => {
             batch::push_made(m, dst, d);
             true
@@ -1932,9 +1933,28 @@ fn widen(m: Mem, state: &State, fvf: u32, vertices: &mut [u8]) -> u32 {
     ox
 }
 
-fn record(c: &Cpu, primitive: u32, fvf: u32, vertices: Vec<u8>, indices: Vec<u16>) {
+/// A draw's vertices (where, how many bytes) and indices (where, how many) in guest memory.
+#[derive(Clone, Copy)]
+struct Given {
+    vertices: (u32, u32),
+    indices: (u32, u32),
+}
+
+impl Given {
+    fn read(self, m: Mem) -> (Vec<u8>, Vec<u16>) {
+        let (at, n) = self.indices;
+        let indices = if n == 0 {
+            Vec::new()
+        } else {
+            read_indices(m, at, n)
+        };
+        (read_bytes(m, self.vertices.0, self.vertices.1), indices)
+    }
+}
+
+fn record(c: &Cpu, primitive: u32, fvf: u32, given: Given) {
     crate::profile::time(crate::profile::Section::Record, || {
-        record_draw(c, primitive, fvf, vertices, indices);
+        record_draw(c, primitive, fvf, given);
     });
 }
 
@@ -1950,7 +1970,7 @@ fn raster_took(since: Option<rc_runtime::host::Stamp>) {
     }
 }
 
-fn record_draw(c: &Cpu, primitive: u32, fvf: u32, mut vertices: Vec<u8>, indices: Vec<u16>) {
+fn record_draw(c: &Cpu, primitive: u32, fvf: u32, given: Given) {
     let m = c.mem();
     let id = com::id_of(m, c.arg(0));
     let mut s = g();
@@ -1974,8 +1994,36 @@ fn record_draw(c: &Cpu, primitive: u32, fvf: u32, mut vertices: Vec<u8>, indices
         drop(s);
         let all = std::mem::replace(&mut state.lights, lit);
         let x = state.viewport[0];
-        state.viewport[0] += widen(m, &state, fvf, &mut vertices) as f32;
-        if let Some(d) = crate::raster::gpu_draw(m, &state, primitive, fvf, &vertices, &indices) {
+        let mut read = None;
+        // What the world is made of moves only with its viewport.
+        let world = fvf & 0xe != 0x4;
+        if world {
+            state.viewport[0] += widen(m, &state, fvf, &mut []) as f32;
+        }
+        // Mostly a mesh that is there already: told by its vertices and indices where they are.
+        let (at, n) = given.vertices;
+        let (to, count) = given.indices;
+        let sought = m.look(at, n as usize, |data| {
+            m.look(to, 2 * count as usize, |indices| {
+                crate::raster::seek(m, &state, (primitive, fvf), data, indices)
+            })
+        });
+        use crate::raster::Sought;
+        let made = match sought.flatten().unwrap_or(Sought::New(None)) {
+            Sought::Made(d) => Some(d),
+            Sought::Unseen => None,
+            Sought::New(key) => {
+                let (mut vertices, indices) = given.read(m);
+                if !world {
+                    widen(m, &state, fvf, &mut vertices);
+                }
+                let made =
+                    crate::raster::gpu_draw(m, &state, (primitive, fvf), &vertices, &indices, key);
+                read = Some((vertices, indices));
+                made
+            }
+        };
+        if let Some(d) = made {
             batch::push_made(m, state.target, d);
         }
         (state.lights, state.viewport[0]) = (all, x);
@@ -1983,10 +2031,13 @@ fn record_draw(c: &Cpu, primitive: u32, fvf: u32, mut vertices: Vec<u8>, indices
             let spare = std::mem::replace(&mut d.state, state);
             *SPARE.lock().expect("spare") = Some(spare);
         }
-        read_again(vertices, indices);
+        if let Some((vertices, indices)) = read {
+            read_again(vertices, indices);
+        }
         raster_took(t);
         return;
     }
+    let (mut vertices, indices) = given.read(m);
     let mut state = snapshot(d);
     if !captured {
         let ox = widen(m, &state, fvf, &mut vertices);
@@ -2475,20 +2526,23 @@ fn dev_GetTexture(c: &mut Cpu) {
 }
 
 fn dev_DrawPrimitive(c: &mut Cpu) {
-    let m = c.mem();
     let (prim, fvf, verts, n) = (c.arg(1), c.arg(2), c.arg(3), c.arg(4));
-    let data = read_bytes(m, verts, fvf_stride(fvf) * n);
-    record(c, prim, fvf, data, Vec::new());
+    let given = Given {
+        vertices: (verts, fvf_stride(fvf) * n),
+        indices: (0, 0),
+    };
+    record(c, prim, fvf, given);
     ret_stdcall(c, S_OK, 6);
 }
 
 fn dev_DrawIndexedPrimitive(c: &mut Cpu) {
-    let m = c.mem();
     let (prim, fvf, verts, nv, idx, ni) =
         (c.arg(1), c.arg(2), c.arg(3), c.arg(4), c.arg(5), c.arg(6));
-    let data = read_bytes(m, verts, fvf_stride(fvf) * nv);
-    let indices = read_indices(m, idx, ni);
-    record(c, prim, fvf, data, indices);
+    let given = Given {
+        vertices: (verts, fvf_stride(fvf) * nv),
+        indices: (idx, ni),
+    };
+    record(c, prim, fvf, given);
     ret_stdcall(c, S_OK, 8);
 }
 
@@ -2502,8 +2556,11 @@ fn dev_DrawPrimitiveVB(c: &mut Cpu) {
     let (prim, vbo, start, n) = (c.arg(1), c.arg(2), c.arg(3), c.arg(4));
     if let Some((buf, fvf, _)) = vb(m, vbo) {
         let s = fvf_stride(fvf);
-        let data = read_bytes(m, buf + s * start, s * n);
-        record(c, prim, fvf, data, Vec::new());
+        let given = Given {
+            vertices: (buf + s * start, s * n),
+            indices: (0, 0),
+        };
+        record(c, prim, fvf, given);
     }
     ret_stdcall(c, S_OK, 6);
 }
@@ -2514,9 +2571,11 @@ fn dev_DrawIndexedPrimitiveVB(c: &mut Cpu) {
         (c.arg(1), c.arg(2), c.arg(3), c.arg(4), c.arg(5), c.arg(6));
     if let Some((buf, fvf, _)) = vb(m, vbo) {
         let s = fvf_stride(fvf);
-        let data = read_bytes(m, buf + s * start, s * nv);
-        let indices = read_indices(m, idx, ni);
-        record(c, prim, fvf, data, indices);
+        let given = Given {
+            vertices: (buf + s * start, s * nv),
+            indices: (idx, ni),
+        };
+        record(c, prim, fvf, given);
     }
     ret_stdcall(c, S_OK, 8);
 }

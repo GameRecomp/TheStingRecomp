@@ -3,8 +3,7 @@
 //! the import resolver (reserved import addresses → HLE). As the sister projects' `dispatch.c`.
 
 use crate::cpu::{Cpu, EBP, ESP};
-use std::cell::RefCell;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 use std::sync::RwLock;
 
 pub use rc_abi::lifted::GuestFn;
@@ -52,21 +51,61 @@ static REGISTRY: RwLock<Registry> = RwLock::new(Registry {
     resolver: None,
 });
 
-/// Counts the registry's changes, to be asked at each call without its lock.
-static GENERATION: AtomicU64 = AtomicU64::new(0);
+/// What was found at the addresses asked for last, in a table: asked thousands of times a frame. Guest
+/// threads run one at a time, so one table does for all, and no lock.
+struct Found {
+    /// 0: none.
+    addr: AtomicU32,
+    native: AtomicU32,
+    f: AtomicUsize,
+}
 
-const CACHE: usize = 4096;
+const FOUND: usize = 4096;
 
-/// A per-thread lookup cache: the registry generation it is valid for, and its slots.
-type Cache = (u64, Vec<(u32, Option<Callable>)>);
+static LAST: [Found; FOUND] = [const {
+    Found {
+        addr: AtomicU32::new(0),
+        native: AtomicU32::new(0),
+        f: AtomicUsize::new(0),
+    }
+}; FOUND];
 
-thread_local! {
-    static LOOKUP: RefCell<Cache> = RefCell::new((u64::MAX, vec![(0, None); CACHE]));
+impl Found {
+    fn at(addr: u32) -> &'static Found {
+        &LAST[((addr ^ (addr >> 12)) as usize) & (FOUND - 1)]
+    }
+
+    #[inline]
+    fn get(&self, addr: u32) -> Option<Callable> {
+        if self.addr.load(Ordering::Acquire) != addr || addr == 0 {
+            return None;
+        }
+        let f = self.f.load(Ordering::Relaxed);
+        // SAFETY: only `set` stores here, a function of the kind it says.
+        Some(unsafe {
+            if self.native.load(Ordering::Relaxed) != 0 {
+                Callable::Native(std::mem::transmute::<usize, crate::native::NativeFn>(f))
+            } else {
+                Callable::Rust(std::mem::transmute::<usize, GuestFn>(f))
+            }
+        })
+    }
+
+    fn set(&self, addr: u32, f: Callable) {
+        self.addr.store(0, Ordering::Release);
+        let (native, f) = match f {
+            Callable::Rust(f) => (0, f as usize),
+            Callable::Native(f) => (1, f as usize),
+        };
+        self.native.store(native, Ordering::Relaxed);
+        self.f.store(f, Ordering::Relaxed);
+        self.addr.store(addr, Ordering::Release);
+    }
 }
 
 /// (With the registry locked.)
 fn changed() {
-    GENERATION.fetch_add(1, Ordering::Release);
+    LAST.iter().for_each(|f| f.addr.store(0, Ordering::Release));
     crate::imports::forget();
 }
 
@@ -192,30 +231,21 @@ fn lookup(addr: u32) -> Option<Callable> {
         }
         return found;
     }
-    let generation = GENERATION.load(Ordering::Acquire);
-    LOOKUP.with(|cache| {
-        let mut cache = cache.borrow_mut();
-        if cache.0 != generation {
-            cache.0 = generation;
-            cache.1.iter_mut().for_each(|e| *e = (0, None));
-        }
-        let slot = ((addr ^ (addr >> 12)) as usize) & (CACHE - 1);
-        if let (a, Some(f)) = cache.1[slot] {
-            if a == addr {
-                return Some(f);
-            }
-        }
-        let f = resolve(addr);
-        if f.is_some() {
-            cache.1[slot] = (addr, f);
-        }
-        f
+    let at = Found::at(addr);
+    at.get(addr).or_else(|| {
+        let f = resolve(addr)?;
+        at.set(addr, f);
+        Some(f)
     })
 }
 
 /// An indirect call: the return address is already pushed.
 #[export_name = "rc_rt_dispatch"]
 pub fn dispatch(c: &mut Cpu, target: u32) {
+    // (What is watched is asked for each time: `imports::keep`.)
+    if let Some(f) = crate::imports::kept(target) {
+        return f(c);
+    }
     if let Some(a) = watch() {
         watch_check(c, a, target);
     }
@@ -282,7 +312,7 @@ pub fn unwind_begin(c: &mut Cpu, eip: u32) {
 
 /// `RC_WATCH=<address>`: a 32-bit value watched at every indirect call and import (a debugging
 /// aid: which call changed it, roughly).
-fn watch() -> Option<u32> {
+pub(crate) fn watch() -> Option<u32> {
     static AT: std::sync::OnceLock<Option<u32>> = std::sync::OnceLock::new();
     *AT.get_or_init(|| {
         let v = crate::host::env("RC_WATCH")?;

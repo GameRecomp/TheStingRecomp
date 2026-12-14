@@ -156,6 +156,15 @@ impl Mem {
         Some(unsafe { self.base.add(a as usize) })
     }
 
+    /// `f` with the `n` bytes at `a` where they are, if they are in one piece there. (For a look at them
+    /// from the guest's thread: nothing else writes them meanwhile, and `f` must not.)
+    #[inline]
+    pub fn look<R>(self, a: u32, n: usize, f: impl FnOnce(&[u8]) -> R) -> Option<R> {
+        // SAFETY: `piece` has as many bytes, and nobody writes them during the call (above).
+        self.piece(a, n)
+            .map(|p| f(unsafe { std::slice::from_raw_parts(p, n) }))
+    }
+
     /// Copy guest bytes out.
     #[inline]
     pub fn read(self, a: u32, out: &mut [u8]) {
@@ -211,6 +220,8 @@ mod tests {
         let mut b = [1; 5];
         m.read(0x2002, &mut b);
         assert_eq!(&b, b"c\0def");
+        assert_eq!(m.look(0x2004, 3, <[u8]>::to_vec), Some(b"def".to_vec()));
+        assert!(m.look(u32::MAX, 2, |_| ()).is_none());
         // Up to the last byte, and nothing at the end.
         m.write((1 << 20) - 2, b"xy");
         m.write(1 << 20, b"");

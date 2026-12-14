@@ -134,7 +134,7 @@ pub(super) fn key(
     primitive: u32,
     fvf: u32,
     data: &[u8],
-    indices: &[u16],
+    indices: &[u8],
 ) -> Option<u64> {
     // D3DFVF_XYZ, no specular colour; a perspective; D3DCULL_NONE.
     let fits = on()
@@ -153,14 +153,8 @@ pub(super) fn key(
         key = (key ^ x).wrapping_mul(0x9e37_79b9_7f4a_7c15);
         key ^= key >> 29;
     };
-    let (eights, rest) = data.as_chunks::<8>();
-    eights.iter().for_each(|b| mix(u64::from_le_bytes(*b)));
-    rest.iter().for_each(|b| mix(u64::from(*b)));
-    let (fours, rest) = indices.as_chunks::<4>();
-    for &[a, b, c, d] in fours {
-        mix(u64::from(a) << 48 | u64::from(b) << 32 | u64::from(c) << 16 | u64::from(d));
-    }
-    rest.iter().for_each(|i| mix(u64::from(*i)));
+    mix(sum(data));
+    mix(sum(indices));
     let mut floats = |f: &[f32]| {
         for f in f.chunks(2) {
             mix(f.iter().fold(0, |x, f| x << 32 | u64::from(f.to_bits())));
@@ -169,10 +163,7 @@ pub(super) fn key(
     floats(&st.world);
     if rs(st, RS_LIGHTING, 1) != 0 {
         floats(&st.material);
-        for (_, (light, _)) in st.lights.iter() {
-            let (eights, _) = light.as_chunks::<8>();
-            eights.iter().for_each(|b| mix(u64::from_le_bytes(*b)));
-        }
+        mix(st.lights.look());
         for state in [
             RS_AMBIENT,
             RS_COLORVERTEX,
@@ -187,6 +178,31 @@ pub(super) fn key(
     // Which have layers, and since when those are worked out.
     mix(u64::from(opaque(st)) << 32 | u64::from(crate::layers::begun()));
     Some(key)
+}
+
+/// A hash of `bytes`, four times eight of them at once: each step waits for the one before, and a
+/// processor does several beside each other.
+fn sum(bytes: &[u8]) -> u64 {
+    const BY: u64 = 0x9e37_79b9_7f4a_7c15;
+    let step = |h: u64, x: u64| {
+        let h = (h ^ x).wrapping_mul(BY);
+        h ^ h >> 29
+    };
+    let eight = |b: &[u8]| {
+        let mut x = [0; 8];
+        x[..b.len()].copy_from_slice(b);
+        u64::from_le_bytes(x)
+    };
+    let (blocks, rest) = bytes.as_chunks::<32>();
+    let mut lanes = [1, 2, 3, 4u64];
+    for b in blocks {
+        let (eights, _) = b.as_chunks::<8>();
+        for (h, x) in lanes.iter_mut().zip(eights) {
+            *h = step(*h, u64::from_le_bytes(*x));
+        }
+    }
+    let all = lanes.into_iter().fold(bytes.len() as u64, step);
+    rest.chunks(8).map(eight).fold(all, step)
 }
 
 /// The draw `key` as a mesh, if it is known to stand still.
@@ -457,6 +473,23 @@ mod tests {
     const PERSPECTIVE: [f32; 16] = [
         1.2, 0.0, 0.0, 0.0, 0.0, 1.6, 0.0, 0.0, 0.0, 0.0, 1.01, 1.0, 0.0, 0.0, -0.1, 0.0,
     ];
+
+    #[test]
+    fn each_byte_counts() {
+        let bytes: Vec<u8> = (0..100u32).map(|i| (i * 37) as u8).collect();
+        for n in [0, 1, 7, 8, 31, 32, 33, 64, 100] {
+            let all = sum(&bytes[..n]);
+            for i in 0..n {
+                let mut other = bytes[..n].to_vec();
+                other[i] ^= 0x40;
+                assert_ne!(sum(&other), all, "{i} of {n}");
+                // Two changed places too.
+                other.swap(i, n - 1);
+                assert_ne!(sum(&other), all, "{i} of {n}");
+            }
+            assert_ne!(sum(&[&bytes[..n], &[0][..]].concat()), all);
+        }
+    }
 
     #[test]
     fn the_eye_is_where_the_view_has_it() {

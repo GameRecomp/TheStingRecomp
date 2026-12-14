@@ -1514,60 +1514,101 @@ pub enum Made {
     Kept(u32, std::sync::Arc<rc_platform::gpu::Eye>),
 }
 
+/// What [`seek`] found.
+#[cfg(feature = "gpu")]
+pub enum Sought {
+    /// A mesh the renderer has.
+    Made(Made),
+    /// One that is not on the screen.
+    Unseen,
+    /// None (yet); what it is called if it can become one.
+    New(Option<u64>),
+}
+
+/// Whether a draw is of a mesh that stands still and is on the GPU already. `indices` are the bytes of
+/// 16-bit ones.
+#[cfg(feature = "gpu")]
+pub fn seek(
+    m: Mem,
+    st: &State,
+    (primitive, fvf): (u32, u32),
+    data: &[u8],
+    indices: &[u8],
+) -> Sought {
+    let Some(key) = still::key(st, primitive, fvf, data, indices) else {
+        return Sought::New(None);
+    };
+    let with = ddraw::drawn_with(m, [0, 1].map(|s| st.textures[s].map(|t| t.0)), st.target);
+    let look = still::look(st, &with);
+    let Some(found) = still::find(st, with.size, key, look) else {
+        return Sought::New(Some(key));
+    };
+    if !found.seen {
+        return Sought::Unseen;
+    }
+    let eye = found.eye.clone();
+    match kept_draw(m, st, &with, (key, look), found) {
+        Some(number) => Sought::Made(Made::Kept(number, eye)),
+        None => Sought::New(Some(key)),
+    }
+}
+
+/// The number of the draw of mesh `key`, `found` on the screen: the one it has, if it looks as before,
+/// or it is made.
+#[cfg(feature = "gpu")]
+fn kept_draw(
+    m: Mem,
+    st: &State,
+    with: &ddraw::DrawnWith,
+    (key, look): (u64, u64),
+    found: still::Found,
+) -> Option<u32> {
+    use rc_platform::gpu;
+    if places_wanted(true) {
+        let eye = &found.eye;
+        let place = |v: &gpu::MeshVertex| {
+            let [x, y, _, w] = transform([v.at[0], v.at[1], v.at[2], 1.0], &eye.matrix);
+            let [x0, y0, wide, high] = eye.port;
+            (
+                x0 + (x / w + 1.0) / 2.0 * wide,
+                y0 + (1.0 - y / w) / 2.0 * high,
+            )
+        };
+        if let Some(mesh) = still::mesh(key) {
+            note_place(true, mesh.mesh.vertices.iter().map(place), with.size.1);
+        }
+    }
+    // (Textures being enlarged are others from one frame to the next, and each is to be asked
+    // for in each: such a draw is made anew, and known only if it came out the same.)
+    let changing = rc_platform::render::smooth_textures()
+        || rc_platform::render::smooth_fonts() && crate::glyphs::any();
+    match found.known.filter(|_| !changing) {
+        Some(n) => Some(n),
+        None => {
+            let mesh = still::mesh(key)?;
+            still::know(
+                key,
+                look,
+                finish(m, st, with, false, Vec::new(), Some(mesh)),
+            )
+        }
+    }
+}
+
 /// The draw as the GPU renderer takes it: culled screen-space triangles, the textures decoded
 /// (shared with the software path's cache), the stage setup and the pixel state. `None` when
-/// it draws nothing.
+/// it draws nothing. `still` is what [`seek`] calls it.
 #[cfg(feature = "gpu")]
 pub fn gpu_draw(
     m: Mem,
     st: &State,
-    primitive: u32,
-    fvf: u32,
+    (primitive, fvf): (u32, u32),
     data: &[u8],
     indices: &[u16],
+    still: Option<u64>,
 ) -> Option<Made> {
     use rc_platform::gpu;
-    // A mesh that stands still is on the GPU already.
-    let still = still::key(st, primitive, fvf, data, indices);
     let with = ddraw::drawn_with(m, [0, 1].map(|s| st.textures[s].map(|t| t.0)), st.target);
-    if let Some((key, look, found)) = still.and_then(|key| {
-        let look = still::look(st, &with);
-        Some((key, look, still::find(st, with.size, key, look)?))
-    }) {
-        if !found.seen {
-            return None;
-        }
-        if places_wanted(true) {
-            let eye = &found.eye;
-            let place = |v: &gpu::MeshVertex| {
-                let [x, y, _, w] = transform([v.at[0], v.at[1], v.at[2], 1.0], &eye.matrix);
-                let [x0, y0, wide, high] = eye.port;
-                (
-                    x0 + (x / w + 1.0) / 2.0 * wide,
-                    y0 + (1.0 - y / w) / 2.0 * high,
-                )
-            };
-            if let Some(mesh) = still::mesh(key) {
-                note_place(true, mesh.mesh.vertices.iter().map(place), with.size.1);
-            }
-        }
-        // (Textures being enlarged are others from one frame to the next, and each is to be asked
-        // for in each: such a draw is made anew, and known only if it came out the same.)
-        let changing = rc_platform::render::smooth_textures()
-            || rc_platform::render::smooth_fonts() && crate::glyphs::any();
-        let number = match found.known.filter(|_| !changing) {
-            Some(n) => n,
-            None => {
-                let mesh = still::mesh(key)?;
-                still::know(
-                    key,
-                    look,
-                    finish(m, st, &with, false, Vec::new(), Some(mesh)),
-                )?
-            }
-        };
-        return Some(Made::Kept(number, found.eye));
-    }
     let mut verts = vertices(m, st, fvf, data);
     if verts.is_empty() {
         return None;

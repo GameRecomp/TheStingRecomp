@@ -12,6 +12,18 @@ pub struct Lights {
     /// Ascending; `all` has theirs at the same places.
     indices: Vec<u32>,
     all: Vec<Light>,
+    /// The sum of all of them, each scattered over the 64 bits (`look`).
+    look: u64,
+}
+
+fn scattered(i: u32, (light, on): &Light) -> u64 {
+    let (eights, _) = light.as_chunks::<8>();
+    let mut x = u64::from(i) << 1 | u64::from(*on);
+    for b in eights {
+        x = (x ^ u64::from_le_bytes(*b)).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        x ^= x >> 29;
+    }
+    x
 }
 
 impl Lights {
@@ -32,8 +44,12 @@ impl Lights {
     }
 
     pub fn insert(&mut self, i: u32, light: Light) {
+        self.look = self.look.wrapping_add(scattered(i, &light));
         match self.place(i) {
-            Ok(at) => self.all[at] = light,
+            Ok(at) => {
+                let old = std::mem::replace(&mut self.all[at], light);
+                self.look = self.look.wrapping_sub(scattered(i, &old));
+            }
             Err(at) => {
                 self.indices.insert(at, i);
                 self.all.insert(at, light);
@@ -44,7 +60,8 @@ impl Lights {
     pub fn remove(&mut self, i: u32) {
         if let Ok(at) = self.place(i) {
             self.indices.remove(at);
-            self.all.remove(at);
+            let old = self.all.remove(at);
+            self.look = self.look.wrapping_sub(scattered(i, &old));
         }
     }
 
@@ -57,8 +74,10 @@ impl Lights {
         self.indices.iter().copied().zip(&self.all)
     }
 
-    pub fn iter_mut(&mut self) -> impl Iterator<Item = (u32, &mut Light)> {
-        self.indices.iter().copied().zip(&mut self.all)
+    /// The same lights have the same, others (as good as) never: for a draw to tell whether it is lit
+    /// as before without going through them.
+    pub fn look(&self) -> u64 {
+        self.look
     }
 }
 
@@ -103,5 +122,10 @@ mod tests {
         assert!(map.iter().all(|(k, v)| lights.get(*k) == Some(v)));
         let again: Lights = map.into_iter().rev().collect();
         assert!(again.iter().eq(lights.iter()));
+        assert_eq!(again.look(), lights.look(), "whatever the way there");
+        let (i, mut light) = lights.iter().last().map(|(i, l)| (i, *l)).expect("some");
+        light.0[100] ^= 1;
+        lights.insert(i, light);
+        assert_ne!(again.look(), lights.look());
     }
 }
