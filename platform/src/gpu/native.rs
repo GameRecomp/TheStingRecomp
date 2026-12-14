@@ -479,47 +479,6 @@ impl Special {
         }
     }
 
-    /// The combinations The Sting draws its world with (counted in the city, a room and the menu):
-    /// compiled when the renderer starts, not when the first such draw comes in the middle of a
-    /// game.
-    fn usual() -> Vec<Special> {
-        let stage = |coords| Some([4, 2, 0, 4, 2, 0, coords]);
-        let mut out = Vec::new();
-        for fog in [0, 2] {
-            out.push(Special {
-                stages: [stage(0), None],
-                fog,
-                ..Special::default()
-            });
-            for (alpha, boxed) in [(0, true), (0, false), (5, true)] {
-                out.push(Special {
-                    stages: [stage(0), None],
-                    textures: [true, false],
-                    alpha,
-                    fog,
-                    boxed,
-                    ..Special::default()
-                });
-            }
-        }
-        // A light map alone, and one over the texture.
-        for boxed in [true, false] {
-            for (stages, textures) in [
-                ([stage(1), None], [true, false]),
-                ([stage(0), Some([4, 2, 1, 3, 2, 1, 1])], [true, true]),
-            ] {
-                out.push(Special {
-                    stages,
-                    textures,
-                    fog: 2,
-                    boxed,
-                    ..Special::default()
-                });
-            }
-        }
-        out
-    }
-
     fn constants(&self) -> Vec<(&'static str, f64)> {
         const NAMES: [[&str; 7]; 2] = [
             ["COP0", "CA10", "CA20", "AOP0", "AA10", "AA20", "COORDS0"],
@@ -545,6 +504,77 @@ impl Special {
         }
         out
     }
+}
+
+/// The pipelines The Sting draws its menu, a room and the city with (counted in a run): compiled when
+/// the renderer starts, not when the first such draw comes in the middle of a game, which then stood
+/// still for it.
+fn usual(samples: u32) -> Vec<PipelineKey> {
+    let stage = |coords| Some([4, 2, 0, 4, 2, 0, coords]);
+    let special = |stages, textures, alpha, fog, boxed| Special {
+        stages,
+        textures,
+        alpha,
+        fog,
+        boxed,
+        ..Special::default()
+    };
+    let (none, one, both) = ([false; 2], [true, false], [true; 2]);
+    let mut out = Vec::new();
+    // The world: in one colour, textured, cut out of the texture, by its light map alone, with both;
+    // itself and its rims, on the screen already and as meshes.
+    let over = [stage(0), Some([4, 2, 1, 3, 2, 1, 1])];
+    for (stages, textures, alpha) in [
+        ([stage(0), None], none, 0),
+        ([stage(0), None], one, 0),
+        ([stage(0), None], one, 5),
+        ([stage(1), None], one, 0),
+        (over, both, 0),
+    ] {
+        for (rim, mesh) in [(false, false), (true, false), (false, true), (true, true)] {
+            for boxed in [false, true] {
+                if !boxed || textures != none {
+                    let s = special(stages, textures, alpha, 2, boxed);
+                    out.push((None, Some((2, true)), samples, rim, false, s, mesh));
+                }
+            }
+        }
+    }
+    // What is laid over it (glows, shadows), and the interface.
+    let shadow = [Some([2, 2, 0, 3, 2, 0, 1]), None];
+    let blit = [Some([2, 2, 1, 2, 2, 1, 0]), None];
+    let plain = [stage(0), None];
+    let (cut, glow, alpha) = (Some((1, 2)), Some((2, 2)), Some((5, 6)));
+    for (blend, depth, s) in [
+        (
+            Some((1, 3)),
+            Some((4, false)),
+            special(shadow, one, 0, 2, true),
+        ),
+        (
+            Some((1, 3)),
+            Some((4, false)),
+            special(plain, none, 0, 2, false),
+        ),
+    ] {
+        for mesh in [false, true] {
+            out.push((blend, depth, samples, false, false, s, mesh));
+        }
+    }
+    for (blend, depth, s) in [
+        (alpha, Some((2, false)), special(plain, one, 0, 2, true)),
+        (glow, Some((4, false)), special(plain, one, 0, 2, true)),
+        (glow, Some((4, false)), special(plain, one, 0, 0, true)),
+        (alpha, Some((4, false)), special(plain, none, 0, 0, false)),
+        (alpha, Some((2, false)), special(plain, none, 0, 0, false)),
+        (cut, Some((8, true)), special(plain, one, 0, 0, true)),
+        (cut, None, special(plain, one, 0, 0, true)),
+        (None, None, special(plain, one, 5, 0, true)),
+        (None, None, special(blit, one, 0, 0, true)),
+    ] {
+        out.push((blend, depth, samples, false, false, s, false));
+    }
+    out
 }
 
 /// Whether a `Vertex::box0` leaves its triangle sampled freely ([`super::NO_BOX`]).
@@ -844,10 +874,19 @@ impl Renderer {
             target: None,
             frame: 0,
         };
-        for s in Special::usual() {
-            r.pipeline((None, Some((4, true)), 1, false, false, s, false));
+        for key in usual(r.samples()) {
+            r.pipeline(key);
         }
         r
+    }
+
+    /// Samples a pixel: several with antialiasing.
+    fn samples(&self) -> u32 {
+        if self.msaa && crate::render::antialias() {
+            MSAA
+        } else {
+            1
+        }
     }
 
     fn pipeline(&mut self, key: PipelineKey) -> &wgpu::RenderPipeline {
@@ -1181,11 +1220,7 @@ impl Renderer {
         // vertex buffers, textures) come before everything in the submit they go with.
         self.submit();
         self.frame += 1;
-        let samples = if self.msaa && crate::render::antialias() {
-            MSAA
-        } else {
-            1
-        };
+        let samples = self.samples();
         if self
             .target
             .as_ref()
