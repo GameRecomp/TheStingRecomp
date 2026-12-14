@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: MIT
+[package]
+name = "rc-viewer"
+description = "A document (PDF) shown over the game: scrolled, zoomed and moved with keyboard, mouse, gamepad and fingers"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+rc-platform.workspace = true
+# The PDF's pages as pixels, in plain Rust. Its own copies of the standard fonts and the CJK
+# character maps are left out: a manual brings its fonts, or is scanned.
+hayro = { version = "0.7", default-features = false }
+# The page number.
+ab_glyph = "0.2"
+
+[lints]
+workspace = true

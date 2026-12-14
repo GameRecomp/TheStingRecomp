@@ -10,6 +10,7 @@ members = [
   "hle",
   "platform",
   "mpeg",
+  "viewer",
   "games/thesting",
   "games/thesting-save",
   "games/thesting-web",
@@ -47,6 +48,7 @@ rc-abi = { path = "runtime/abi" }
 rc-hle = { path = "hle" }
 rc-platform = { path = "platform" }
 rc-mpeg = { path = "mpeg" }
+rc-viewer = { path = "viewer" }
 
 # The recompiler crates forbid unsafe code; the runtime and the platform layer, which need it
 # (guest memory, executable memory, the window), set their own lints.
@@ -78,6 +80,9 @@ opt-level = 2
 opt-level = 2
 
 # The videos' decoder, and the renderer under the HLE layer.
+[profile.dev.package.rc-viewer]
+opt-level = 2
+
 [profile.dev.package.rc-mpeg]
 opt-level = 2
 

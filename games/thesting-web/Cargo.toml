@@ -16,6 +16,7 @@ crate-type = ["cdylib", "rlib"]
 rc-runtime.workspace = true
 rc-hle = { workspace = true, features = ["gpu"] }
 rc-platform = { workspace = true, features = ["gpu"] }
+rc-viewer.workspace = true
 thesting-save = { path = "../thesting-save" }
 
 [lints.rust]
