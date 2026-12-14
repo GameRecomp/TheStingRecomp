@@ -403,6 +403,10 @@ struct Emitter<'a, 'b> {
     loops: Vec<ir::Block>,
     /// Traps seen so far in the current instruction.
     trap_no: u32,
+    /// The x87 registers as far as they are known here.
+    x87: Option<x87::Stack>,
+    /// The instructions that others than the one before them in the text go to.
+    targets: BTreeSet<u32>,
 }
 
 impl<'a, 'b> Emitter<'a, 'b> {
@@ -447,12 +451,15 @@ impl<'a, 'b> Emitter<'a, 'b> {
             helper_sigs: HashMap::new(),
             loops: Vec::new(),
             trap_no: 0,
+            x87: None,
+            targets: targets(f),
         }
     }
 
     // ---- state in `c` ----
 
     fn load_state(&mut self, flags: bool) {
+        self.fpu_forget();
         let t = MemFlagsData::trusted();
         for i in 0..8 {
             let v = self
@@ -473,6 +480,7 @@ impl<'a, 'b> Emitter<'a, 'b> {
     }
 
     fn spill(&mut self, flags: bool) {
+        self.fpu_settle();
         let t = MemFlagsData::trusted();
         for i in 0..8 {
             let v = self.b.use_var(self.regs[i]);
@@ -660,6 +668,7 @@ impl<'a, 'b> Emitter<'a, 'b> {
     /// or a trap.
     fn transfer(&mut self, t: u32, from: u32) {
         if self.blocks.contains_key(&t) {
+            self.fpu_settle();
             let blk = self.block_of(t);
             self.b.ins().jump(blk, &[]);
             self.dead();
@@ -768,6 +777,7 @@ impl<'a, 'b> Emitter<'a, 'b> {
                 self.b.ins().bor(status, top)
             }
             E::FpuStatus => {
+                self.fpu_settle();
                 let v = self.helper(helper::FSTSW, &[], true).unwrap_or(self.c);
                 self.b.ins().ireduce(types::I16, v)
             }
@@ -995,27 +1005,37 @@ impl<'a, 'b> Emitter<'a, 'b> {
             }
             S::If(c, body) => {
                 let c = self.expr(c);
+                self.fpu_settle();
+                self.fpu_forget();
                 let then = self.b.create_block();
                 let join = self.b.create_block();
                 self.b.ins().brif(c, then, &[], join, &[]);
                 self.b.switch_to_block(then);
                 self.stmts(body, addr);
+                self.fpu_settle();
+                self.fpu_forget();
                 self.b.ins().jump(join, &[]);
                 self.b.switch_to_block(join);
             }
             S::Loop(body) => {
                 let head = self.b.create_block();
                 let exit = self.b.create_block();
+                self.fpu_settle();
+                self.fpu_forget();
                 self.b.ins().jump(head, &[]);
                 self.b.switch_to_block(head);
                 self.loops.push(exit);
                 self.stmts(body, addr);
                 self.loops.pop();
+                self.fpu_settle();
+                self.fpu_forget();
                 self.b.ins().jump(head, &[]);
                 self.b.switch_to_block(exit);
             }
             S::BreakIf(c) => {
                 let c = self.expr(c);
+                self.fpu_settle();
+                self.fpu_forget();
                 let exit = *self.loops.last().expect("BreakIf inside a Loop");
                 let cont = self.b.create_block();
                 self.b.ins().brif(c, exit, &[], cont, &[]);
@@ -1038,7 +1058,9 @@ impl<'a, 'b> Emitter<'a, 'b> {
                     None => self.c32(0),
                 };
                 let code = self.c32(code);
+                self.fpu_settle();
                 self.helper(helper::FPU, &[code, arg], false);
+                self.fpu_forget();
             }
             S::Point(at) => {
                 self.spill(true);
@@ -1083,15 +1105,21 @@ impl<'a, 'b> Emitter<'a, 'b> {
                 self.b.ins().return_(&[]);
             }
         }
+        let mut carried = None;
         for (i, ins) in f.insns.iter().enumerate() {
             let blk = self.block_of(ins.addr);
             self.b.switch_to_block(blk);
             self.trap_no = 0;
+            // (Come to from the one before alone, what that knew of the x87 registers holds.)
+            if carried != Some(ins.addr) {
+                self.fpu_forget();
+            }
+            carried = None;
             self.stmts(&ins.stmts, ins.addr);
             let next = ins.next();
             let next_emitted = f.insns.get(i + 1).map(|n| n.addr);
             match &ins.term {
-                Term::Next => self.fall(next, next_emitted, ins.addr),
+                Term::Next => carried = self.fall(next, next_emitted, ins.addr),
                 Term::Jump(t) => self.transfer(*t, ins.addr),
                 Term::Branch(c, t) => {
                     let c = self.expr(c);
@@ -1099,10 +1127,13 @@ impl<'a, 'b> Emitter<'a, 'b> {
                     let not = self.b.create_block();
                     self.b.ins().brif(c, taken, &[], not, &[]);
                     self.b.switch_to_block(taken);
+                    // (Written back there only.)
+                    let x87 = self.x87.clone();
                     self.transfer(*t, ins.addr);
                     self.b.ins().return_(&[]);
                     self.b.switch_to_block(not);
-                    self.fall(next, next_emitted, ins.addr);
+                    self.x87 = x87;
+                    carried = self.fall(next, next_emitted, ins.addr);
                 }
                 Term::Call { target, ret } => {
                     if self.entries.contains(target) {
@@ -1116,7 +1147,7 @@ impl<'a, 'b> Emitter<'a, 'b> {
                     } else {
                         self.trap(ins.addr, trap::CALL, *target);
                     }
-                    self.fall(next, next_emitted, ins.addr);
+                    carried = self.fall(next, next_emitted, ins.addr);
                 }
                 Term::CallIndirect { target, ret } => {
                     let t = self.exact(target, W::B32);
@@ -1125,7 +1156,7 @@ impl<'a, 'b> Emitter<'a, 'b> {
                     self.helper(helper::DISPATCH, &[t], false);
                     self.unwind_check();
                     self.load_state(self.opts.flags_at_return);
-                    self.fall(next, next_emitted, ins.addr);
+                    carried = self.fall(next, next_emitted, ins.addr);
                 }
                 Term::Ret(n) => {
                     let esp = self.b.use_var(self.regs[4]);
@@ -1156,17 +1187,21 @@ impl<'a, 'b> Emitter<'a, 'b> {
                     }
                     let default = self.b.create_block();
                     sw.emit(&mut self.b, v, default);
+                    let x87 = self.x87.clone();
                     for (t, blk) in arms {
                         self.b.switch_to_block(blk);
+                        self.x87 = x87.clone();
                         self.transfer(t, ins.addr);
                         self.b.ins().return_(&[]);
                     }
+                    self.x87 = x87;
                     self.b.switch_to_block(default);
                     self.trap(ins.addr, trap::TABLE, 0);
                     self.b.ins().return_(&[]);
                     self.dead();
                 }
                 Term::Stop => {
+                    self.fpu_settle();
                     // As in C: what follows in the text runs next (after a
                     // trap that does not return, nothing does).
                     match next_emitted {
@@ -1202,14 +1237,43 @@ impl<'a, 'b> Emitter<'a, 'b> {
     }
 
     /// Continue with the next instruction: the next block if it follows in
-    /// the text, otherwise a transfer to it.
-    fn fall(&mut self, next: u32, next_emitted: Option<u32>, from: u32) {
+    /// the text, otherwise a transfer to it. Its address, if it is come to from here alone.
+    fn fall(&mut self, next: u32, next_emitted: Option<u32>, from: u32) -> Option<u32> {
         if next_emitted == Some(next) {
+            let alone = !self.targets.contains(&next);
+            if !alone {
+                self.fpu_settle();
+            }
             let blk = self.block_of(next);
             self.b.ins().jump(blk, &[]);
             self.dead();
+            alone.then_some(next)
         } else {
             self.transfer(next, from);
+            None
         }
     }
+}
+
+/// The instructions of `f` that a jump goes to, or that it begins with.
+fn targets(f: &Function) -> BTreeSet<u32> {
+    let mut out = BTreeSet::from([f.addr]);
+    out.extend(f.insns.first().map(|i| i.addr));
+    let mut ends = f.insns.iter().skip(1).zip(&f.insns);
+    // (One that does not follow in the text is gone to with a jump.)
+    out.extend(
+        ends.by_ref()
+            .filter(|(n, i)| i.next() != n.addr)
+            .map(|(_, i)| i.next()),
+    );
+    for i in &f.insns {
+        match &i.term {
+            Term::Jump(t) | Term::Branch(_, t) => {
+                out.insert(*t);
+            }
+            Term::JumpTable { cases, .. } => out.extend(cases),
+            _ => {}
+        }
+    }
+    out
 }

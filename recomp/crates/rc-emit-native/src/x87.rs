@@ -19,7 +19,115 @@ const C2: i64 = 0x0400;
 const C3: i64 = 0x4000;
 const CONDITIONS: i64 = 0x4700;
 
+/// The registers within a straight piece of code, where it is known which operation finds what: held
+/// in the host's registers, and written back ([`Emitter::fpu_settle`]) only where someone else can
+/// look, before a jump to a place with other ways to it, a call, a return. (A product of two
+/// matrices, The Sting does thousands a frame, was 140 operations that each looked for the top of
+/// the stack and wrote it back: 17 kB of code.)
+#[derive(Clone)]
+pub(crate) struct Stack {
+    /// The top as the piece began; the registers here are counted from it, around the eight.
+    base: Value,
+    /// Where the top is now.
+    top: u8,
+    /// The values known, and whether they are not written back yet.
+    st: [Option<(Value, bool)>; 8],
+    /// The registers filled or emptied since, as the tag word is to say.
+    filled: [Option<bool>; 8],
+    /// Whether the control word asks for more than single precision, once it was asked.
+    precise: Option<Value>,
+}
+
+impl Stack {
+    fn n(&self, i: u8) -> usize {
+        usize::from((self.top + i) & 7)
+    }
+}
+
 impl Emitter<'_, '_> {
+    /// The registers as they are known here (from the CPU state, if nothing is).
+    fn stack(&mut self) -> &mut Stack {
+        if self.x87.is_none() {
+            let flags = MemFlagsData::trusted();
+            let base = self.b.ins().load(types::I8, flags, self.c, layout::FPU_TOP);
+            self.x87 = Some(Stack {
+                base,
+                top: 0,
+                st: [None; 8],
+                filled: [None; 8],
+                precise: None,
+            });
+        }
+        self.x87.as_mut().expect("made above")
+    }
+
+    /// Everything into the CPU state; what is known stays so, until [`Self::fpu_forget`]. The values
+    /// of registers emptied meanwhile are not written: no one may ask for them.
+    pub(crate) fn fpu_settle(&mut self) {
+        let Some(mut s) = self.x87.take() else {
+            return;
+        };
+        let flags = MemFlagsData::trusted();
+        for n in 0..8 {
+            if let Some((v, true)) = s.st[n] {
+                if s.filled[n] != Some(false) {
+                    let at = self.around(s.base, n as i64);
+                    let at = self.slot(at);
+                    self.b.ins().store(flags, v, at, layout::ST);
+                }
+                s.st[n] = Some((v, false));
+            }
+        }
+        // The tag word's two bits of each, moved round to where the base is.
+        let mask = |want: bool| {
+            let of = |n: usize| {
+                if s.filled[n] == Some(want) {
+                    3u16 << (2 * n)
+                } else {
+                    0
+                }
+            };
+            (0..8).map(of).fold(0, |a, b| a | b)
+        };
+        let (filled, emptied) = (mask(true), mask(false));
+        if filled | emptied != 0 {
+            let by = self.b.ins().iadd(s.base, s.base);
+            let mut around = |m: u16| {
+                let m = self.b.ins().iconst(types::I16, i64::from(m));
+                self.b.ins().rotl(m, by)
+            };
+            let set = (emptied != 0).then(|| around(emptied));
+            let clear = (filled != 0).then(|| around(filled));
+            let mut tag = self
+                .b
+                .ins()
+                .load(types::I16, flags, self.c, layout::FPU_TAG);
+            if let Some(m) = set {
+                tag = self.b.ins().bor(tag, m);
+            }
+            if let Some(m) = clear {
+                tag = self.b.ins().band_not(tag, m);
+            }
+            self.b.ins().store(flags, tag, self.c, layout::FPU_TAG);
+            s.filled = [None; 8];
+        }
+        if s.top != 0 {
+            let top = self.around(s.base, i64::from(s.top));
+            self.b.ins().store(flags, top, self.c, layout::FPU_TOP);
+            // (Counted from there now.)
+            s.base = top;
+            s.st.rotate_left(usize::from(s.top));
+            s.top = 0;
+        }
+        self.x87 = Some(s);
+    }
+
+    /// Nothing is known any more: someone else may have changed it, or this place is come to from
+    /// elsewhere too.
+    pub(crate) fn fpu_forget(&mut self) {
+        self.x87 = None;
+    }
+
     /// Emit `op`; false (and nothing emitted) for one the runtime does.
     pub(crate) fn fpu(&mut self, op: &Fpu) -> bool {
         match op {
@@ -125,12 +233,14 @@ impl Emitter<'_, '_> {
         true
     }
 
-    /// The top of the stack (0 to 7), and the status word, as they are in the CPU state.
+    /// The top of the stack (0 to 7) now.
     pub(crate) fn fpu_top(&mut self) -> Value {
-        let flags = MemFlagsData::trusted();
-        self.b.ins().load(types::I8, flags, self.c, layout::FPU_TOP)
+        let s = self.stack();
+        let (base, top) = (s.base, i64::from(s.top));
+        self.around(base, top)
     }
 
+    /// The status word as it is in the CPU state.
     pub(crate) fn fpu_status(&mut self) -> Value {
         let flags = MemFlagsData::trusted();
         self.b
@@ -157,61 +267,39 @@ impl Emitter<'_, '_> {
         self.b.ins().band(sum, seven)
     }
 
-    fn st_at(&mut self, i: u8) -> Value {
-        let top = self.fpu_top();
-        let n = self.around(top, i64::from(i));
-        self.slot(n)
-    }
-
     fn st(&mut self, i: u8) -> Value {
-        let at = self.st_at(i);
+        let s = self.stack();
+        let (n, base) = (s.n(i), s.base);
+        if let Some((v, _)) = s.st[n] {
+            return v;
+        }
+        let at = self.around(base, n as i64);
+        let at = self.slot(at);
         let flags = MemFlagsData::trusted();
-        self.b.ins().load(types::F64, flags, at, layout::ST)
+        let v = self.b.ins().load(types::F64, flags, at, layout::ST);
+        self.stack().st[n] = Some((v, false));
+        v
     }
 
     fn set_st(&mut self, i: u8, v: Value) {
-        let at = self.st_at(i);
-        let flags = MemFlagsData::trusted();
-        self.b.ins().store(flags, v, at, layout::ST);
-    }
-
-    /// The tag word's two bits of register `n`, as a mask.
-    fn tag_of(&mut self, n: Value) -> Value {
-        let n = self.b.ins().uextend(types::I32, n);
-        let twice = self.b.ins().iadd(n, n);
-        let three = self.b.ins().iconst(types::I32, 3);
-        let mask = self.b.ins().ishl(three, twice);
-        self.b.ins().ireduce(types::I16, mask)
+        let s = self.stack();
+        let n = s.n(i);
+        s.st[n] = Some((v, true));
     }
 
     fn fpu_push(&mut self, v: Value) {
-        let flags = MemFlagsData::trusted();
-        let top = self.fpu_top();
-        let top = self.around(top, -1);
-        self.b.ins().store(flags, top, self.c, layout::FPU_TOP);
-        let at = self.slot(top);
-        self.b.ins().store(flags, v, at, layout::ST);
-        let used = self.tag_of(top);
-        let tag = self
-            .b
-            .ins()
-            .load(types::I16, flags, self.c, layout::FPU_TAG);
-        let tag = self.b.ins().band_not(tag, used);
-        self.b.ins().store(flags, tag, self.c, layout::FPU_TAG);
+        let s = self.stack();
+        s.top = (s.top + 7) & 7;
+        let n = s.n(0);
+        s.st[n] = Some((v, true));
+        s.filled[n] = Some(true);
     }
 
     fn fpu_pop(&mut self) {
-        let flags = MemFlagsData::trusted();
-        let top = self.fpu_top();
-        let empty = self.tag_of(top);
-        let tag = self
-            .b
-            .ins()
-            .load(types::I16, flags, self.c, layout::FPU_TAG);
-        let tag = self.b.ins().bor(tag, empty);
-        self.b.ins().store(flags, tag, self.c, layout::FPU_TAG);
-        let top = self.around(top, 1);
-        self.b.ins().store(flags, top, self.c, layout::FPU_TOP);
+        let s = self.stack();
+        let n = s.n(0);
+        s.filled[n] = Some(false);
+        s.top = (s.top + 1) & 7;
     }
 
     /// The value of an operand (`readable`).
@@ -244,13 +332,20 @@ impl Emitter<'_, '_> {
 
     /// `v` rounded to single precision when the control word's precision is that (0).
     fn fpu_round(&mut self, v: Value) -> Value {
-        let flags = MemFlagsData::trusted();
-        let control = self
-            .b
-            .ins()
-            .load(types::I16, flags, self.c, layout::FPU_CONTROL);
-        let precision = self.b.ins().iconst(types::I16, 0x300);
-        let precision = self.b.ins().band(control, precision);
+        let precision = match self.stack().precise {
+            Some(p) => p,
+            None => {
+                let flags = MemFlagsData::trusted();
+                let control = self
+                    .b
+                    .ins()
+                    .load(types::I16, flags, self.c, layout::FPU_CONTROL);
+                let precision = self.b.ins().iconst(types::I16, 0x300);
+                let precision = self.b.ins().band(control, precision);
+                self.stack().precise = Some(precision);
+                precision
+            }
+        };
         let single = self.b.ins().fdemote(types::F32, v);
         let single = self.b.ins().fpromote(types::F64, single);
         self.b.ins().select(precision, v, single)

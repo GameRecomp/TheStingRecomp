@@ -134,7 +134,8 @@ impl Random {
     }
 }
 
-/// What an operation can change; a NaN as one value (which of two it comes from is the host
+/// What an operation can change (but not what is left in a register it emptied: the code keeps that to
+/// itself); a NaN as one value (which of two it comes from is the host
 /// compiler's choice).
 fn outcome(c: &Cpu) -> impl PartialEq + std::fmt::Debug + use<> {
     let bits = |v: f64| if v.is_nan() { u64::MAX } else { v.to_bits() };
@@ -142,11 +143,15 @@ fn outcome(c: &Cpu) -> impl PartialEq + std::fmt::Debug + use<> {
     let memory = (m.ld64(AT), m.ld16(AT + 8));
     let f32s = f32::from_bits(memory.0 as u32).is_nan();
     let f64s = f64::from_bits(memory.0).is_nan();
+    let f80s = memory.1 & 0x7fff == 0x7fff && memory.0 != 1 << 63;
     (
-        c.st.map(bits),
+        std::array::from_fn::<_, 8, _>(|n| {
+            let empty = c.fpu_tag >> (2 * n) & 3 == 3;
+            if empty { 0 } else { bits(c.st[n]) }
+        }),
         (c.top, c.fpu_control, c.fpu_status, c.fpu_tag),
         c.r,
-        if f32s || f64s { (0, 0) } else { memory },
+        if f32s || f64s || f80s { (0, 0) } else { memory },
     )
 }
 
@@ -204,6 +209,143 @@ fn inline_is_what_the_runtime_does() {
             );
         }
     }
+}
+
+/// How many registers an operation needs filled, and how many more there are after it.
+fn needs(op: &Fpu) -> (i32, i32) {
+    let of = |l: &FLoc| match l {
+        FLoc::St(i) => i32::from(*i) + 1,
+        _ => 1,
+    };
+    match op {
+        Fpu::Load(l @ FLoc::St(_)) => (of(l), 1),
+        Fpu::Load(_) | Fpu::Const(_) => (0, 1),
+        Fpu::Store { dst, pop } => (of(dst), -i32::from(*pop)),
+        Fpu::Arith { dst, src, pop, .. } => (of(src).max(i32::from(*dst) + 1), -i32::from(*pop)),
+        Fpu::Compare { src, pops } => (of(src).max(i32::from(*pops)), -i32::from(*pops)),
+        Fpu::Xch(i) => (i32::from(*i) + 1, 0),
+        _ => (1, 0),
+    }
+}
+
+/// Instructions one after the other, with jumps over some, places jumped to and calls of the runtime
+/// in between: what the code knows of the registers has to be in the CPU state wherever it matters.
+#[test]
+fn pieces_of_code_are_what_the_runtime_does() {
+    let Some(target) = Target::host() else {
+        return;
+    };
+    const FUNCTIONS: u32 = 3000;
+    let (inline, calls) = (INLINE + 0x40_0000, CALLS + 0x40_0000);
+    let ops = operations();
+    let function = |base: u32, k: u32| {
+        let mut random = Random(0x1234_5678_9abc_def1 + u64::from(k) * 0x9e37_79b9);
+        (0..100).for_each(|_| _ = random.next());
+        let addr = base + 0x100 * k;
+        let n = 4 + (random.next() % 36) as u32;
+        // How many registers are filled, as a compiler would know (a program never looks into an
+        // empty one); what may be jumped over changes nothing in that.
+        let (mut depth, mut over) = (4, 0);
+        let insns = (0..n).map(|i| {
+            let mut pick = |depth: &mut i32, same: bool| loop {
+                let op = &ops[(random.next() % ops.len() as u64) as usize];
+                let (least, more) = needs(op);
+                let fits = least <= *depth && (1..=8).contains(&(*depth + more));
+                if fits && (more == 0 || !same) {
+                    *depth += more;
+                    return op.clone();
+                }
+            };
+            let op = pick(&mut depth, over > 0);
+            let other = pick(&mut depth, true);
+            over -= 1;
+            let mut stmts = vec![Stmt::Fpu(op)];
+            let bit = |at: u32| {
+                let one = E::c32(1 << at);
+                E::bin(rc_ir::BinOp::And, W::B32, E::FpuStatus.zext(W::B32), one)
+            };
+            if random.next().is_multiple_of(6) {
+                stmts.push(Stmt::If(bit(8), vec![Stmt::Fpu(other)]));
+            }
+            let last = i + 1 == n;
+            let term = match random.next() % 6 {
+                _ if last => Term::Ret(0),
+                0 => {
+                    let far = 2 + (random.next() % 4) as u32;
+                    over = over.max(far as i32 - 1);
+                    Term::Branch(bit(10), addr + (i + far).min(n - 1))
+                }
+                1 => Term::Jump(addr + i + 1),
+                _ => Term::Next,
+            };
+            if last {
+                stmts.push(Stmt::SetReg(Reg::d(EAX), E::FpuStatus.zext(W::B32)));
+            }
+            Insn {
+                addr: addr + i,
+                len: 1,
+                text: String::new(),
+                stmts,
+                term,
+            }
+        });
+        Function {
+            addr,
+            insns: insns.collect(),
+            labels: vec![addr],
+            ..Default::default()
+        }
+    };
+    for (base, fpu_inline) in [(inline, true), (calls, false)] {
+        let options = Options {
+            verify: true,
+            fpu_inline,
+            ..Default::default()
+        };
+        let compiler = Compiler::new(target, options).unwrap();
+        let entries = (0..FUNCTIONS).map(|k| base + 0x100 * k).collect();
+        let code: Vec<_> = (0..FUNCTIONS)
+            .map(|k| compiler.compile(&function(base, k), &entries).unwrap())
+            .collect();
+        rc_runtime::native::load(&link(target, &code, &[]).unwrap()).unwrap();
+    }
+    let m = GuestMemory::get(1 << 30).mem();
+    let mut random = Random(0x0dd_ba11_5eed_f00d);
+    let mut alike = 0;
+    for k in 0..FUNCTIONS {
+        for _ in 0..60 {
+            let st: [f64; 8] = std::array::from_fn(|_| random.value());
+            let top = (random.next() % 8) as u8;
+            let control = 0x7f | ((random.next() % 16) << 8) as u16;
+            let status = random.next() as u16 & !0x3800;
+            // Four registers filled, from the top on.
+            let filled = (0..4).map(|i| 3u16 << (2 * ((top + i) & 7)));
+            let tag = !filled.fold(0, |a, b| a | b);
+            let operand = random.value().to_bits();
+            let run = |base: u32| {
+                let mut c = Cpu::new(m);
+                (c.st, c.top) = (st, top);
+                (c.fpu_control, c.fpu_status, c.fpu_tag) = (control, status, tag);
+                c.r[ESP] = STACK;
+                m.st64(AT, operand);
+                m.st16(AT + 8, 0x3fff);
+                rc_runtime::dispatch::call_guest(&mut c, base + 0x100 * k, &[]);
+                outcome(&c)
+            };
+            let (one, other) = (run(inline), run(calls));
+            // A NaN's sign is the host compiler's choice, and can be seen in what is made of it as a
+            // whole number: where there is one, not all need be alike.
+            let all = format!("{one:?}");
+            alike += u32::from(one == other);
+            let nan = all.contains(&u64::MAX.to_string()) || all.ends_with("(0, 0))");
+            assert!(
+                one == other || nan,
+                "{k}: {one:?} and by the runtime {other:?}; {:#?}",
+                function(0, k).insns
+            );
+        }
+    }
+    assert!(alike > FUNCTIONS * 60 / 1000 * 995, "{alike}");
 }
 
 #[test]
