@@ -42,6 +42,20 @@ impl<K: Hash + Eq + Copy, V> Kept<K, V> {
         Some(&e.value)
     }
 
+    /// The same, to change it.
+    #[cfg(feature = "gpu")]
+    pub fn get_mut(&mut self, k: &K, frame: u64) -> Option<&mut V> {
+        let e = self.map.get_mut(k)?;
+        e.used = frame;
+        Some(&mut e.value)
+    }
+
+    /// Each thing, with the frame it was last used in.
+    #[cfg(feature = "gpu")]
+    pub fn each(&mut self) -> impl Iterator<Item = (u64, &mut V)> {
+        self.map.values_mut().map(|e| (e.used, &mut e.value))
+    }
+
     /// `value` of `bytes` made for `k` in `frame`.
     pub fn insert(&mut self, k: K, value: V, bytes: usize, frame: u64) {
         let used = frame;

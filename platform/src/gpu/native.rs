@@ -628,6 +628,7 @@ pub struct Renderer {
     seen: Vec<Vertex>,
     /// The meshes that stay on the GPU, and which of their vertices the batch draws.
     meshes: Meshes,
+    kept: Kept,
     lights: Lights,
     index_buffer: Option<wgpu::Buffer>,
     indices: Vec<u32>,
@@ -802,6 +803,7 @@ impl Renderer {
             vbytes: Vec::new(),
             seen: Vec::new(),
             meshes: Meshes::default(),
+            kept: Kept::default(),
             lights: Lights::default(),
             index_buffer: None,
             indices: Vec::new(),
@@ -1259,126 +1261,180 @@ impl Renderer {
             .as_ref()
             .map(|t| t.create_view(&wgpu::TextureViewDescriptor::default()));
 
-        // Uniforms of every draw in one buffer, 256 bytes apart.
-        let draws: Vec<&Draw> = commands
-            .iter()
-            .filter_map(|c| {
-                if let Command::Draw(d) = c {
-                    Some(d)
-                } else {
-                    None
-                }
-            })
-            .collect();
-        // (Kept between frames, as the vertices: they are megabytes.)
+        // (Kept between frames: they are megabytes.)
         let mut ubytes = std::mem::take(&mut self.ubytes);
         let mut vbytes = std::mem::take(&mut self.vbytes);
         let mut indices = std::mem::take(&mut self.indices);
         ubytes.clear();
         vbytes.clear();
         indices.clear();
+        let anisotropic = crate::render::anisotropic();
+        let scaled = (width, height) != view;
         if self.lights.begin(self.frame) {
             // (Those on the GPU say where their light maps were.)
             self.meshes.forget();
+            self.kept.forget();
         }
-        let lit: Vec<Option<Lit>> = draws
-            .iter()
-            .map(|d| self.lights.place(&self.device, &self.queue, d))
-            .collect();
-        // What each draw's textures are bound as.
-        let bound: Vec<Bound> = draws.iter().zip(&lit).map(|(d, l)| bound(d, l)).collect();
-        let meshes = draws.iter().zip(&lit);
-        let meshes = meshes.filter_map(|(d, l)| Some((d.mesh.as_ref()?, *l)));
-        self.meshes
-            .place(&self.device, &self.queue, meshes, self.frame);
-        // Draws one after the other in the same state are one draw to the GPU: the game draws its
-        // world a few triangles at a time, two thirds of the draws as the one before.
-        let mut runs: Vec<Run> = Vec::new();
-        // The draws a depth clear comes before: no run goes past one.
-        let mut cleared = std::collections::HashSet::new();
-        let mut n = 0;
+        self.kept.take(scaled, anisotropic);
+        // Those whose mesh is not on the GPU yet, or whose light map has no place so far.
+        let (device, queue, frame) = (&self.device, &self.queue, self.frame);
+        loop {
+            let lights = &mut self.lights;
+            let open = self
+                .kept
+                .unsettled(commands, |d| lights.place(device, queue, d));
+            if open.is_empty() {
+                break;
+            }
+            let new = open.iter().filter_map(|n| self.kept.mesh(*n));
+            let moved = self.meshes.place(device, queue, new, frame);
+            if moved {
+                // All of the others are elsewhere too.
+                self.kept.forget();
+                continue;
+            }
+            self.kept.settle(&open, &self.meshes);
+            break;
+        }
+        if frame.is_multiple_of(64) {
+            // (So that they count as drawn lately.)
+            let numbers = commands.iter().filter_map(|c| match c {
+                Command::Kept(n) => self.kept.mesh(*n),
+                _ => None,
+            });
+            numbers.for_each(|(mesh, lit)| self.meshes.drawn(mesh, lit, frame));
+        }
+        let kept = std::mem::take(&mut self.kept);
+        let mut made = Made {
+            runs: Vec::new(),
+            steps: Vec::new(),
+            passes: vec![0],
+            draws: 0,
+        };
+        // Uniforms of every draw in one buffer, 256 bytes apart.
+        let mut uniform = |d: &Draw, eye: Option<&Eye>| {
+            let u = uniforms(d, eye, (width, height), view);
+            ubytes.resize(ubytes.len().next_multiple_of(256), 0);
+            let at = ubytes.len() as u32;
+            ubytes.extend_from_slice(bytemuck::bytes_of(&u));
+            at
+        };
+        // Draws one after the other in the same state are one draw to the GPU: a game draws its
+        // world a few triangles at a time. Those of meshes, being numbers in one buffer, need not even
+        // be one after the other (`Groups`).
+        let mut groups = Groups::default();
+        let mut eye: Option<&Eye> = None;
+        let mut own: Option<(Asked, u32)> = None;
+        let mut joins_last = false;
         for c in commands {
             match c {
-                Command::Draw(_) => n += 1,
+                Command::Eye(e) => {
+                    eye = Some(e);
+                    groups.another_eye();
+                }
                 Command::ClearDepth(_) => {
-                    cleared.insert(n);
+                    groups.end(&kept, &mut made, &mut indices);
+                    made.passes.push(0);
+                    joins_last = false;
+                }
+                Command::Kept(n) => {
+                    if groups.add((&kept, *n), &mut made, &mut indices, |d| uniform(d, eye)) {
+                        joins_last = false;
+                        made.count();
+                    }
+                }
+                Command::Draw(d) => {
+                    groups.end(&kept, &mut made, &mut indices);
+                    let asked = Asked::of(d);
+                    let same_uniforms = own.as_ref().is_some_and(|o| o.0 == asked);
+                    if !same_uniforms {
+                        own = Some((asked, uniform(d, None)));
+                    }
+                    let uniforms = own.as_ref().map_or(0, |o| o.1);
+                    let (special, mips) = (Special::of(d, scaled), mips_of(d, anisotropic));
+                    let bound = bound(d, &None);
+                    let last = made.runs.last_mut().filter(|r| {
+                        let alike = Special {
+                            boxed: r.special.boxed,
+                            ..special
+                        };
+                        joins_last
+                            && same_uniforms
+                            && r.mips == mips
+                            && r.special == alike
+                            && r.bound == bound
+                            && joins(r.first, d)
+                    });
+                    match last {
+                        Some(r) => {
+                            r.special.boxed |= special.boxed;
+                            r.all.push(d);
+                        }
+                        None => {
+                            let run = made.runs.len();
+                            made.runs.push(Run {
+                                first: d,
+                                all: vec![d],
+                                mips,
+                                special,
+                                bound,
+                                uniforms,
+                                mesh: false,
+                            });
+                            for rim in [false, true] {
+                                made.steps.push(Step {
+                                    before: made.draws,
+                                    run,
+                                    rim,
+                                    range: 0..0,
+                                });
+                            }
+                        }
+                    }
+                    joins_last = true;
+                    made.count();
                 }
             }
         }
-        let anisotropic = crate::render::anisotropic();
-        let mut asked: Option<Asked> = None;
-        for (k, d) in draws.iter().enumerate() {
-            let special = Special::of(d, (width, height) != view);
-            let of = Asked::of(d);
-            let same_uniforms = asked.as_ref() == Some(&of);
-            if !same_uniforms {
-                let u = uniforms(d, (width, height), view);
-                ubytes.resize(ubytes.len().next_multiple_of(256), 0);
-                ubytes.extend_from_slice(bytemuck::bytes_of(&u));
-                asked = Some(of);
-            }
-            let mips = mips_of(d, anisotropic);
-            let joins = same_uniforms
-                && !cleared.contains(&k)
-                && runs.last().is_some_and(|r| r.mips == mips)
-                && runs.last().is_some_and(|r| {
-                    let alike = Special {
-                        boxed: r.special.boxed,
-                        ..special
-                    };
-                    let first = r.draws.start;
-                    r.special == alike && bound[first] == bound[k] && joins(draws[first], d)
-                });
-            match runs.last_mut() {
-                Some(r) if joins => {
-                    r.draws.end = k + 1;
-                    r.special.boxed |= special.boxed;
-                }
-                _ => runs.push(Run {
-                    draws: k..k + 1,
-                    mips,
-                    special,
-                    uniforms: ((ubytes.len() - 1) / 256 * 256) as u32,
-                    own: 0..0,
-                    rim: 0..0,
-                    mesh: d.mesh.is_some(),
-                }),
-            }
-        }
-        for r in &mut runs {
+        groups.end(&kept, &mut made, &mut indices);
+        let Made {
+            runs,
+            mut steps,
+            passes,
+            ..
+        } = made;
+        // The vertices of the draws that are not meshes: each run's own, then its rims'.
+        let here = |v: &Vec<u8>| (v.len() / std::mem::size_of::<Vertex>()) as u32;
+        for s in &mut steps {
+            let r = &runs[s.run];
             if r.mesh {
                 continue;
             }
-            let here = |v: &Vec<u8>| (v.len() / std::mem::size_of::<Vertex>()) as u32;
             let start = here(&vbytes);
-            for d in &draws[r.draws.clone()] {
-                for t in d.vertices.as_chunks::<3>().0 {
+            if !s.rim {
+                for t in r.all.iter().flat_map(|d| d.vertices.as_chunks::<3>().0) {
                     if seen(t, view) {
                         vbytes.extend_from_slice(bytemuck::cast_slice(t));
                     }
                 }
-            }
-            r.own = start..here(&vbytes);
-            // Opaque 3D gets rims that close the gaps between meshes (`super::rims`), after all
-            // of the run: which of two opaque surfaces shows is the depth test's decision, not
-            // the order's.
-            if has_rims(draws[r.draws.start]) {
-                // Of the triangles just put there (a copy: they go behind them).
+                // (For the rims' step, which comes next.)
                 let size = std::mem::size_of::<Vertex>();
                 self.seen.clear();
-                self.seen
-                    .extend_from_slice(bytemuck::cast_slice(&vbytes[start as usize * size..]));
+                if has_rims(r.first) {
+                    self.seen
+                        .extend_from_slice(bytemuck::cast_slice(&vbytes[start as usize * size..]));
+                }
+            } else if has_rims(r.first) {
+                // Opaque 3D gets rims that close the gaps between meshes (`super::rims`), after all
+                // of the run: which of two opaque surfaces shows is the depth test's decision, not
+                // the order's.
                 super::add_rims(&self.seen, 0.5, &mut |t| {
                     vbytes.extend_from_slice(bytemuck::cast_slice(t));
                 });
             }
-            r.rim = r.own.end..here(&vbytes);
+            s.range = start..here(&vbytes);
         }
-        let steps = steps(&mut runs, (&draws, &bound), &cleared, |k, mesh| {
-            let start = indices.len() as u32;
-            indices.extend(self.meshes.vertices(mesh, lit[k]));
-            start..indices.len() as u32
-        });
+        steps.retain(|s| !s.range.is_empty());
         if ubytes.is_empty() {
             ubytes.resize(256, 0);
         }
@@ -1473,7 +1529,7 @@ impl Renderer {
                 continue;
             }
             let r = &runs[s.run];
-            let d = draws[r.draws.start];
+            let d = r.first;
             let key: PipelineKey = (
                 d.blend,
                 d.depth,
@@ -1484,7 +1540,7 @@ impl Renderer {
                 r.mesh,
             );
             self.pipeline((key.0, key.1, key.2, s.rim, key.4, key.5, key.6));
-            let bkey: BindKey = bound[r.draws.start].map(|b| match b {
+            let bkey: BindKey = r.bound.map(|b| match b {
                 Some((key, bilinear, clamp)) => {
                     // (A page of light maps has none.)
                     let mips = bilinear && key.0 != PAGE;
@@ -1574,7 +1630,7 @@ impl Renderer {
         let blit = blit.filter(|_| !fresh);
         // A render pass per run of draws between depth clears: `k` steps and `drawn` draws done.
         let mut k = 0;
-        let mut drawn = 0;
+        let (mut drawn, mut passed) = (0, 0);
         let mut i = 0;
         let mut depth_load = if fresh {
             wgpu::LoadOp::Clear(1.0)
@@ -1586,7 +1642,8 @@ impl Renderer {
                 .iter()
                 .position(|c| matches!(c, Command::ClearDepth(_)))
                 .map_or(commands.len(), |p| i + p);
-            let n = commands[i..run_end].len();
+            let n = passes.get(passed).copied().unwrap_or(0);
+            passed += 1;
             if n > 0 || matches!(depth_load, wgpu::LoadOp::Clear(_)) {
                 // The samples are kept for a later pass of this batch, else only resolved.
                 let last = run_end == commands.len();
@@ -1665,6 +1722,8 @@ impl Renderer {
             }
             i = run_end + 1;
         }
+        drop((runs, per_run));
+        self.kept = kept;
         // Resolved into the spare colour: that is the target's now, the old one the spare.
         let color = match (&spare, first) {
             (Some(spare), false) => {
@@ -1770,14 +1829,14 @@ impl Meshes {
     /// When there is no room those not drawn for so many frames go.
     const LATELY: u64 = 600;
 
-    /// Sees to it that `meshes`, drawn in `frame`, are there.
+    /// Sees to it that `meshes`, drawn in `frame`, are there; whether others had to move for it.
     fn place<'a>(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         meshes: impl Iterator<Item = (&'a Placed, Option<Lit>)>,
         frame: u64,
-    ) {
+    ) -> bool {
         let mut new: Vec<MeshVertex> = Vec::new();
         for (m, lit) in meshes {
             let start = self.used + new.len() as u32;
@@ -1792,11 +1851,12 @@ impl Meshes {
             held.1 = frame;
         }
         if new.is_empty() {
-            return;
+            return false;
         }
         let all = self.used + new.len() as u32;
         let room = self.buffer.as_ref().map_or(0, |b| b.size() / Self::VERTEX);
-        if u64::from(all) > room {
+        let moved = u64::from(all) > room;
+        if moved {
             self.make_room(device, queue, new.len() as u32, frame);
         }
         if let Some(buffer) = &self.buffer {
@@ -1804,6 +1864,14 @@ impl Meshes {
             queue.write_buffer(buffer, at, bytemuck::cast_slice(&new));
         }
         self.used += new.len() as u32;
+        moved
+    }
+
+    /// `mesh` is drawn in `frame`.
+    fn drawn(&mut self, mesh: &Placed, lit: Option<Lit>, frame: u64) {
+        if let Some(held) = self.held.get_mut(&(mesh.id, key(lit))) {
+            held.1 = frame;
+        }
     }
 
     /// Another buffer, with those of this one drawn lately and room for `new` vertices more: the
@@ -1952,9 +2020,22 @@ impl Lights {
     }
 
     /// Where the light map of `d` is, a mesh: the texture the second coordinates are for. Put there
-    /// now, if it was seen in some frames.
-    fn place(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, d: &Draw) -> Option<Lit> {
-        d.mesh.as_ref()?;
+    /// now, if it was seen in some frames. And whether that stays so: not while it has yet to come.
+    fn place(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        d: &Draw,
+    ) -> (Option<Lit>, bool) {
+        let Some(stage) = Self::stage(d) else {
+            return (None, true);
+        };
+        let lit = self.placed(device, queue, d, stage);
+        (lit, lit.is_some())
+    }
+
+    /// Which of its textures is a light map that can be on a page.
+    fn stage(d: &Draw) -> Option<usize> {
         let stage = d.stages.iter().position(|s| s.coords == 1)?;
         let others = d.stages.iter().filter(|s| s.coords == 1).count();
         let t = d.textures[stage].as_ref()?;
@@ -1963,9 +2044,17 @@ impl Lights {
             && t.clamp == (true, true)
             && (1..=Self::MOST).contains(&t.width)
             && (1..=Self::MOST).contains(&t.height);
-        if !fits {
-            return None;
-        }
+        fits.then_some(stage)
+    }
+
+    fn placed(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        d: &Draw,
+        stage: usize,
+    ) -> Option<Lit> {
+        let t = d.textures[stage].as_ref()?;
         if let Some(l) = self.at.get(&t.key) {
             return Some(Lit { stage, ..*l });
         }
@@ -2068,17 +2157,20 @@ impl Page {
     }
 }
 
-/// Draws one after the other that are one to the GPU: which, their uniforms' offset, their
-/// vertices and those of their rims.
-struct Run {
-    draws: std::ops::Range<usize>,
+/// Draws that are one to the GPU: of those on the screen already some that come one after the other,
+/// of meshes all in the same state.
+struct Run<'a> {
+    /// One of them, for what is the same of all.
+    first: &'a Draw,
+    /// Them, but for meshes.
+    all: Vec<&'a Draw>,
     mips: u8,
     /// The shader's constants (`boxed` if any of the draws is).
     special: Special,
+    bound: Bound,
+    /// Their uniforms' offset.
     uniforms: u32,
-    own: std::ops::Range<u32>,
-    rim: std::ops::Range<u32>,
-    /// Of meshes: those are indices.
+    /// Of meshes: what is drawn are indices.
     mesh: bool,
 }
 
@@ -2092,121 +2184,319 @@ struct Step {
     range: std::ops::Range<u32>,
 }
 
-/// The draw calls for `runs`. Those of meshes (`place` puts a draw's indices at the end of them) are
-/// drawn by their state: of opaque ones that keep the nearest the depth test decides what shows,
-/// not the order, so all between two other draws go together, those in the same state as one and
-/// their rims after them (from a mesh's pipeline to the rims' and back costs a driver more than
-/// the triangles).
-fn steps(
-    runs: &mut [Run],
-    (draws, bound): (&[&Draw], &[Bound]),
-    cleared: &std::collections::HashSet<usize>,
-    mut place: impl FnMut(usize, &Placed) -> std::ops::Range<u32>,
-) -> Vec<Step> {
-    let mut out: Vec<Step> = Vec::with_capacity(2 * runs.len());
-    let mut k = 0;
-    while k < runs.len() {
-        let start = runs[k].draws.start;
-        if !runs[k].mesh {
-            let r = &runs[k];
-            for (rim, range) in [(false, r.own.clone()), (true, r.rim.clone())] {
-                out.push(Step {
-                    before: start,
-                    run: k,
-                    rim,
-                    range,
-                });
+/// What a batch has become so far.
+struct Made<'a> {
+    runs: Vec<Run<'a>>,
+    steps: Vec<Step>,
+    /// How many draws there are, and before, between and after its depth clears.
+    draws: usize,
+    passes: Vec<usize>,
+}
+
+impl Made<'_> {
+    fn count(&mut self) {
+        self.draws += 1;
+        *self.passes.last_mut().expect("one at least") += 1;
+    }
+}
+
+/// All that makes two meshes' draws one, but for the eye.
+type State = (
+    Asked,
+    Bound,
+    Special,
+    u8,
+    Option<(u32, u32)>,
+    Option<(u32, bool)>,
+    bool,
+);
+
+/// A draw handed over (`super::kept`) and what was worked out for it, for all frames until something
+/// it goes by changes.
+struct KeptDraw {
+    draw: Box<Draw>,
+    lit: Option<Lit>,
+    /// Its vertices in the meshes' buffer.
+    range: std::ops::Range<u32>,
+    /// Its state's number.
+    state: u32,
+    boxed: bool,
+    /// It can be drawn in any order with others that are so too (`nearest`).
+    nearest: bool,
+    /// `Kept::valid` as this was worked out.
+    valid: u32,
+    /// There is nothing to come: its light map has its place, or has none.
+    settled: bool,
+}
+
+/// The draws that come again, by their number: a frame goes through some thousand of them.
+#[derive(Default)]
+struct Kept {
+    all: Vec<Option<KeptDraw>>,
+    states: QuickMap<State, u32>,
+    by_number: Vec<State>,
+    /// Another one when all has to be worked out anew.
+    valid: u32,
+    /// For these: whether the picture is larger than the screen, and the filter.
+    of: (bool, bool),
+}
+
+impl Kept {
+    const STATES: usize = 4096;
+
+    /// What was worked out does not hold any more.
+    fn forget(&mut self) {
+        self.valid = self.valid.wrapping_add(1);
+        if self.by_number.len() > Self::STATES {
+            self.states.clear();
+            self.by_number.clear();
+        }
+    }
+
+    /// The draws handed over since the last batch, and those nobody has any more let go.
+    fn take(&mut self, scaled: bool, anisotropic: bool) {
+        if self.of != (scaled, anisotropic) || self.by_number.len() > Self::STATES {
+            self.of = (scaled, anisotropic);
+            self.forget();
+        }
+        for n in super::kept::gone() {
+            if let Some(k) = self.all.get_mut(n as usize) {
+                *k = None;
             }
-            k += 1;
-            continue;
         }
-        // Up to the next that is another kind: the runs by their state, each state's in order.
-        let mut end = k + 1;
-        while end < runs.len()
-            && runs[end].mesh
-            && nearest(draws[start])
-            && nearest(draws[runs[end].draws.start])
-            && !cleared.contains(&runs[end].draws.start)
-        {
-            end += 1;
-        }
-        let mut groups: Vec<Vec<usize>> = Vec::new();
-        let mut by_state = QuickMap::default();
-        for (n, r) in runs[k..end].iter().enumerate() {
-            let d = draws[r.draws.start];
-            let special = Special {
+        for (n, draw) in super::kept::take() {
+            let n = n as usize;
+            if self.all.len() <= n {
+                self.all.resize_with(n + 1, || None);
+            }
+            self.all[n] = Some(KeptDraw {
+                draw,
+                lit: None,
+                range: 0..0,
+                state: 0,
                 boxed: false,
-                ..r.special
+                nearest: false,
+                valid: self.valid.wrapping_sub(1),
+                settled: false,
+            });
+        }
+    }
+
+    /// The numbers in `commands` with something to be worked out; `lit` says where a draw's light map
+    /// is, and whether that is all there is to come.
+    fn unsettled(
+        &mut self,
+        commands: &[Command],
+        mut lit: impl FnMut(&Draw) -> (Option<Lit>, bool),
+    ) -> Vec<u32> {
+        let mut out = Vec::new();
+        for c in commands {
+            let Command::Kept(n) = c else { continue };
+            let Some(Some(k)) = self.all.get_mut(*n as usize) else {
+                continue;
             };
+            if !k.settled || k.valid != self.valid {
+                (k.lit, k.settled) = lit(&k.draw);
+                out.push(*n);
+            }
+        }
+        out
+    }
+
+    /// A draw's mesh and light map.
+    fn mesh(&self, n: u32) -> Option<(&Placed, Option<Lit>)> {
+        let k = self.all.get(n as usize)?.as_ref()?;
+        Some((k.draw.mesh.as_ref()?, k.lit))
+    }
+
+    /// Their meshes are in the buffer now.
+    fn settle(&mut self, open: &[u32], meshes: &Meshes) {
+        let (scaled, anisotropic) = self.of;
+        for n in open {
+            let Some(Some(k)) = self.all.get_mut(*n as usize) else {
+                continue;
+            };
+            let d = &*k.draw;
+            let special = Special::of(d, scaled);
             let state = (
-                r.uniforms,
-                bound[r.draws.start],
-                special,
-                r.mips,
+                Asked::of(d),
+                bound(d, &k.lit),
+                Special {
+                    boxed: false,
+                    ..special
+                },
+                mips_of(d, anisotropic),
+                d.blend,
                 d.depth,
                 d.target_alpha,
             );
-            let group = *by_state.entry(state).or_insert_with(|| {
-                groups.push(Vec::new());
-                groups.len() - 1
+            k.state = *self.states.entry(state).or_insert_with(|| {
+                self.by_number.push(state);
+                self.by_number.len() as u32 - 1
             });
-            groups[group].push(k + n);
+            k.boxed = special.boxed;
+            k.nearest = nearest(d);
+            k.range = d.mesh.as_ref().map_or(0..0, |m| meshes.vertices(m, k.lit));
+            k.valid = self.valid;
         }
-        let mut rims = Vec::new();
-        for group in &groups {
-            let first = group[0];
-            runs[first].special.boxed = group.iter().any(|&g| runs[g].special.boxed);
-            let mut range = 0..0;
-            for &g in group {
-                for n in runs[g].draws.clone() {
-                    let Some(mesh) = &draws[n].mesh else {
-                        continue;
-                    };
-                    let at = place(n, mesh);
-                    range = if range.is_empty() {
-                        at.start
-                    } else {
-                        range.start
-                    }..at.end;
-                }
-            }
-            let step = |rim| Step {
-                before: start,
-                run: first,
-                rim,
-                range: range.clone(),
-            };
-            out.push(step(false));
-            if has_rims(draws[runs[first].draws.start]) {
-                rims.push(step(true));
-            }
-        }
-        out.extend(rims);
-        k = end;
     }
-    out.retain(|s| !s.range.is_empty());
-    out
 }
 
-/// What the uniforms of a draw are made of, to tell whether the next one's are the same without making
-/// them: an eye by its place in memory (while a batch holds it none other is there).
-#[derive(PartialEq)]
+/// Meshes are drawn by their state, not in the game's order: of opaque ones that keep the nearest the
+/// depth test decides what shows, so all between two other draws go together, those in the same state
+/// as one and their rims after them (from a mesh's pipeline to the rims' and back costs a driver more
+/// than the triangles). Those that blend are one only if they come one after the other.
+#[derive(Default)]
+struct Groups {
+    open: Vec<Group>,
+    /// The meshes' vertices and the group they are in.
+    members: Vec<(u32, std::ops::Range<u32>)>,
+    /// By a state's number: its group, and `eye` as that was begun.
+    by_state: Vec<(u32, u32)>,
+    /// Another one for each eye, and whenever the groups end.
+    eye: u32,
+    /// The one open is of meshes that keep their order.
+    ordered: bool,
+}
+
+struct Group {
+    first: u32,
+    uniforms: u32,
+    boxed: bool,
+    indices: u32,
+    before: usize,
+}
+
+impl Groups {
+    /// What comes is seen from elsewhere.
+    fn another_eye(&mut self) {
+        self.eye += 1;
+    }
+
+    /// Draw number `n`; `uniforms` makes those of a group that begins. Whether there is anything to
+    /// draw.
+    fn add<'a>(
+        &mut self,
+        (kept, n): (&'a Kept, u32),
+        made: &mut Made<'a>,
+        indices: &mut Vec<u32>,
+        uniforms: impl FnOnce(&Draw) -> u32,
+    ) -> bool {
+        let Some(Some(k)) = kept.all.get(n as usize) else {
+            return false;
+        };
+        if k.valid != kept.valid || k.range.is_empty() {
+            return false;
+        }
+        if self.by_state.len() < kept.by_number.len() {
+            self.by_state.resize(kept.by_number.len(), (0, u32::MAX));
+        }
+        let (group, eye) = self.by_state[k.state as usize];
+        let there = eye == self.eye && !self.open.is_empty();
+        let ends = if k.nearest {
+            self.ordered
+        } else {
+            let alone = self.ordered && there && !has_rims(&k.draw);
+            !self.open.is_empty() && !alone
+        };
+        if ends {
+            self.end(kept, made, indices);
+        }
+        let group = if there && !ends {
+            group
+        } else {
+            self.open.push(Group {
+                first: n,
+                uniforms: uniforms(&k.draw),
+                boxed: false,
+                indices: 0,
+                before: made.draws,
+            });
+            self.ordered = !k.nearest;
+            let group = self.open.len() as u32 - 1;
+            self.by_state[k.state as usize] = (group, self.eye);
+            group
+        };
+        let g = &mut self.open[group as usize];
+        g.boxed |= k.boxed;
+        g.indices += k.range.len() as u32;
+        self.members.push((group, k.range.clone()));
+        true
+    }
+
+    /// What is open is drawn now: something else comes.
+    fn end<'a>(&mut self, kept: &'a Kept, made: &mut Made<'a>, indices: &mut Vec<u32>) {
+        if self.open.is_empty() {
+            return;
+        }
+        // Each group's indices in one piece, a group after the other.
+        let mut at = indices.len();
+        let mut to: Vec<usize> = Vec::with_capacity(self.open.len());
+        let mut rims = Vec::new();
+        for g in &self.open {
+            to.push(at);
+            let Some(Some(k)) = kept.all.get(g.first as usize) else {
+                continue;
+            };
+            let (_, bound, special, mips, ..) = kept.by_number[k.state as usize];
+            let run = made.runs.len();
+            made.runs.push(Run {
+                first: &k.draw,
+                all: Vec::new(),
+                mips,
+                special: Special {
+                    boxed: g.boxed,
+                    ..special
+                },
+                bound,
+                uniforms: g.uniforms,
+                mesh: true,
+            });
+            let step = |rim| Step {
+                before: g.before,
+                run,
+                rim,
+                range: at as u32..at as u32 + g.indices,
+            };
+            made.steps.push(step(false));
+            if has_rims(&k.draw) {
+                rims.push(step(true));
+            }
+            at += g.indices as usize;
+        }
+        made.steps.extend(rims);
+        indices.resize(at, 0);
+        for (group, range) in self.members.drain(..) {
+            let to = &mut to[group as usize];
+            let n = range.len();
+            for (i, v) in indices[*to..*to + n].iter_mut().zip(range) {
+                *i = v;
+            }
+            *to += n;
+        }
+        self.open.clear();
+        self.ordered = false;
+        self.eye += 1;
+    }
+}
+
+/// What the uniforms of a draw are made of beside the eye, to tell whether the next one's are the same
+/// without making them.
+#[derive(PartialEq, Eq, Hash, Clone, Copy)]
 struct Asked {
-    eye: *const Eye,
     factor: [u32; 4],
-    fog: Option<super::Fog>,
-    alpha: f32,
+    fog: Option<([u32; 4], Option<[u32; 2]>)>,
+    alpha: u32,
     enlarged: u32,
 }
 
 impl Asked {
     fn of(d: &Draw) -> Asked {
-        let eye = d.mesh.as_ref().map(|p| std::sync::Arc::as_ptr(&p.eye));
+        let range = |(s, e): (f32, f32)| [s.to_bits(), e.to_bits()];
         Asked {
-            eye: eye.unwrap_or(std::ptr::null()),
             factor: d.factor.map(f32::to_bits),
-            fog: d.fog,
-            alpha: d.alpha_test.map_or(0.0, |a| a.1),
+            fog: d.fog.map(|(c, r)| (c.map(f32::to_bits), r.map(range))),
+            alpha: d.alpha_test.map_or(0.0, |a| a.1).to_bits(),
             enlarged: if d.pixel_exact && d.enlarged > 1 {
                 d.enlarged
             } else {
@@ -2216,7 +2506,12 @@ impl Asked {
     }
 }
 
-fn uniforms(d: &Draw, (width, height): (u32, u32), view: (u32, u32)) -> Uniforms {
+fn uniforms(
+    d: &Draw,
+    eye: Option<&Eye>,
+    (width, height): (u32, u32),
+    view: (u32, u32),
+) -> Uniforms {
     let mut u = Uniforms {
         factor: d.factor,
         fog_color: d.fog.map_or([0.0; 4], |f| f.0),
@@ -2234,7 +2529,7 @@ fn uniforms(d: &Draw, (width, height): (u32, u32), view: (u32, u32)) -> Uniforms
         ],
         ..bytemuck::Zeroable::zeroed()
     };
-    if let Some(Placed { eye, .. }) = &d.mesh {
+    if let Some(eye) = eye {
         u.matrix = eye.matrix;
         u.depth = eye.depth;
         let [x, y, z] = eye.at;

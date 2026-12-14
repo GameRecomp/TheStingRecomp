@@ -1506,6 +1506,14 @@ fn places_wanted(solid: bool) -> bool {
     PLACES_WANTED[usize::from(solid)].load(std::sync::atomic::Ordering::Relaxed)
 }
 
+/// What a draw becomes for the GPU renderer: one of its own, or one of a mesh it has already, by its
+/// number (`gpu::kept`), and the eye that is seen with.
+#[cfg(feature = "gpu")]
+pub enum Made {
+    Draw(Box<rc_platform::gpu::Draw>),
+    Kept(u32, std::sync::Arc<rc_platform::gpu::Eye>),
+}
+
 /// The draw as the GPU renderer takes it: culled screen-space triangles, the textures decoded
 /// (shared with the software path's cache), the stage setup and the pixel state. `None` when
 /// it draws nothing.
@@ -1517,24 +1525,48 @@ pub fn gpu_draw(
     fvf: u32,
     data: &[u8],
     indices: &[u16],
-) -> Option<rc_platform::gpu::Draw> {
+) -> Option<Made> {
     use rc_platform::gpu;
     // A mesh that stands still is on the GPU already.
     let still = still::key(st, primitive, fvf, data, indices);
     let with = ddraw::drawn_with(m, [0, 1].map(|s| st.textures[s].map(|t| t.0)), st.target);
-    if let Some((mesh, seen)) = still.and_then(|key| still::find(st, with.size, key)) {
-        if seen && places_wanted(true) {
+    if let Some((key, look, found)) = still.and_then(|key| {
+        let look = still::look(st, &with);
+        Some((key, look, still::find(st, with.size, key, look)?))
+    }) {
+        if !found.seen {
+            return None;
+        }
+        if places_wanted(true) {
+            let eye = &found.eye;
             let place = |v: &gpu::MeshVertex| {
-                let [x, y, _, w] = transform([v.at[0], v.at[1], v.at[2], 1.0], &mesh.eye.matrix);
-                let [x0, y0, wide, high] = mesh.eye.port;
+                let [x, y, _, w] = transform([v.at[0], v.at[1], v.at[2], 1.0], &eye.matrix);
+                let [x0, y0, wide, high] = eye.port;
                 (
                     x0 + (x / w + 1.0) / 2.0 * wide,
                     y0 + (1.0 - y / w) / 2.0 * high,
                 )
             };
-            note_place(true, mesh.mesh.vertices.iter().map(place), with.size.1);
+            if let Some(mesh) = still::mesh(key) {
+                note_place(true, mesh.mesh.vertices.iter().map(place), with.size.1);
+            }
         }
-        return seen.then(|| finish(m, st, &with, false, Vec::new(), Some(mesh)));
+        // (Textures being enlarged are others from one frame to the next, and each is to be asked
+        // for in each: such a draw is made anew, and known only if it came out the same.)
+        let changing = rc_platform::render::smooth_textures()
+            || rc_platform::render::smooth_fonts() && crate::glyphs::any();
+        let number = match found.known.filter(|_| !changing) {
+            Some(n) => n,
+            None => {
+                let mesh = still::mesh(key)?;
+                still::know(
+                    key,
+                    look,
+                    finish(m, st, &with, false, Vec::new(), Some(mesh)),
+                )?
+            }
+        };
+        return Some(Made::Kept(number, found.eye));
     }
     let mut verts = vertices(m, st, fvf, data);
     if verts.is_empty() {
@@ -1647,7 +1679,8 @@ pub fn gpu_draw(
     if places_wanted(solid) && (solid || out.len() == 6) {
         note_place(solid, out.iter().map(|v| (v.pos[0], v.pos[1])), with.size.1);
     }
-    Some(finish(m, st, &with, flat, out, None))
+    let draw = finish(m, st, &with, flat, out, None);
+    Some(Made::Draw(Box::new(draw)))
 }
 
 /// A draw of triangles on the screen (`flat`: put there by the game) or of a mesh, with its textures

@@ -20,15 +20,81 @@ const A_FRAME: usize = 30_000;
 /// The bytes meshes may take in memory (those drawn lately stay whatever they take).
 const MEMORY: usize = 64 << 20;
 
-/// A mesh, and the sphere of the world it is in.
+/// A mesh, and the sphere of the world it is in. (What each frame looks at of some thousands is here,
+/// the rest in a place of its own.)
 struct Kept {
+    middle: [f32; 3],
+    radius: f32,
+    known: Option<Known>,
+    rest: Box<Rest>,
+}
+
+struct Rest {
     mesh: Arc<Mesh>,
     /// `Mesh::id`.
     id: u64,
     boxed: bool,
     whole: bool,
-    middle: [f32; 3],
-    radius: f32,
+    /// Which textures its draw has, and how large the first is made.
+    made: Textures,
+    /// The number its draw has now.
+    number: Option<gpu::kept::Number>,
+}
+
+/// All that a mesh's draw is made of beside the mesh (which the states that light it are in already),
+/// as one number: the render states and those of the first two stages (`Table::look`), the textures,
+/// the target.
+pub(super) fn look(st: &State, with: &ddraw::DrawnWith) -> u64 {
+    let mut look = u64::from(with.alpha) | u64::from(with.zbuffer) << 1;
+    let mut mix = |x: u64| {
+        look = (look ^ x).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        look ^= look >> 29;
+    };
+    mix(st.render.look());
+    for s in 0..2 {
+        mix(st.stages[s].look());
+        // Surface, version, colour key.
+        if let Some(((surface, set), (info, now))) = st.textures[s].zip(with.textures[s].as_ref()) {
+            mix(u64::from(surface) << 32 | u64::from((*now).max(set)));
+            mix(info
+                .src_key
+                .map_or(u64::MAX, |(lo, hi)| u64::from(lo) << 32 | u64::from(hi)));
+        }
+    }
+    look
+}
+
+/// A mesh's draw as it was made in frame `since`, and its number.
+struct Known {
+    look: u64,
+    since: u64,
+    number: u32,
+}
+
+type Textures = ([Option<(u32, u32, u32)>; 2], u32);
+
+fn textures(d: &gpu::Draw) -> Textures {
+    let key = |t: &Option<gpu::Texture>| t.as_ref().map(|t| t.key);
+    ([key(&d.textures[0]), key(&d.textures[1])], d.enlarged)
+}
+
+impl Known {
+    /// Whether it is to be made anew in `frame`, so that the textures it has count as used
+    /// (`kept::Kept`: those not asked for in 120 frames may go): after 32 to 64 frames, the meshes
+    /// taking turns.
+    fn old(&self, frame: u64) -> bool {
+        let age = frame.saturating_sub(self.since);
+        age > 64 || age > 32 && (frame ^ u64::from(self.number)).is_multiple_of(32)
+    }
+}
+
+/// A draw found to be of a mesh that is kept.
+pub(super) struct Found {
+    pub eye: Arc<Eye>,
+    /// Whether any of it can be on the screen.
+    pub seen: bool,
+    /// The number of the draw, if it is all as before (`gpu::kept`).
+    pub known: Option<u32>,
 }
 
 #[derive(Default)]
@@ -42,6 +108,8 @@ struct Still {
     spent: (u64, usize),
     /// The eye of the last draw, and what it was made from: most have the same.
     eye: Option<(Seen, Arc<Eye>, [[f32; 4]; 5])>,
+    /// The last frame it was looked which draws nobody asks for any more (`know`).
+    looked: u64,
 }
 
 /// View, projection, viewport and the target's size.
@@ -121,13 +189,13 @@ pub(super) fn key(
     Some(key)
 }
 
-/// The draw `key` as a mesh and the eye it is seen with, if it is known to stand still; then whether
-/// any of it can be on the screen.
-pub(super) fn find(st: &State, size: (u32, u32), key: u64) -> Option<(Placed, bool)> {
+/// The draw `key` as a mesh, if it is known to stand still.
+pub(super) fn find(st: &State, size: (u32, u32), key: u64, look: u64) -> Option<Found> {
     let mut all = STILL_ONES.lock().expect("still");
     let all = all.as_mut()?;
     let kept = all.made.as_mut()?;
-    let kept = kept.get(&key, rc_platform::frame_number())?;
+    let frame = rc_platform::frame_number();
+    let kept = kept.get(&key, frame)?;
     let same = |(view, projection, port, s): &Seen| {
         alike(view, &st.view)
             && alike(projection, &st.projection)
@@ -141,14 +209,63 @@ pub(super) fn find(st: &State, size: (u32, u32), key: u64) -> Option<(Placed, bo
         all.eye = Some((seen, Arc::new(eye), sides));
     }
     let (_, eye, sides) = all.eye.as_ref()?;
-    let placed = Placed {
-        mesh: kept.mesh.clone(),
+    let known = kept.known.as_ref();
+    let known = known.filter(|k| k.look == look && !k.old(frame));
+    Some(Found {
         eye: eye.clone(),
+        seen: on_screen(kept, sides),
+        known: known.map(|k| k.number),
+    })
+}
+
+/// The mesh `key`, found before.
+pub(super) fn mesh(key: u64) -> Option<Placed> {
+    let mut all = STILL_ONES.lock().expect("still");
+    let made = all.as_mut()?.made.as_mut()?;
+    let kept = &made.get(&key, rc_platform::frame_number())?.rest;
+    Some(Placed {
+        mesh: kept.mesh.clone(),
         id: kept.id,
         boxed: kept.boxed,
         whole: kept.whole,
+    })
+}
+
+/// `draw` is how mesh `key` is drawn with this look: its number from now on.
+pub(super) fn know(key: u64, look: u64, draw: gpu::Draw) -> Option<u32> {
+    let since = rc_platform::frame_number();
+    let mut all = STILL_ONES.lock().expect("still");
+    let all = all.as_mut()?;
+    let made = all.made.as_mut()?;
+    let kept = made.get_mut(&key, since)?;
+    let textures = textures(&draw);
+    let before = kept.known.as_ref().filter(|k| k.look == look);
+    let number = match before.filter(|_| kept.rest.made == textures) {
+        Some(k) => k.number,
+        None => {
+            let number = gpu::kept::hand_over(draw);
+            let n = number.get();
+            kept.rest.number = Some(number);
+            kept.rest.made = textures;
+            n
+        }
     };
-    Some((placed, on_screen(kept, sides)))
+    kept.known = Some(Known {
+        look,
+        since,
+        number,
+    });
+    // Those not drawn for long do not hold their textures.
+    if since.saturating_sub(all.looked) > 256 {
+        all.looked = since;
+        for (used, kept) in made.each() {
+            if used + 256 < since {
+                kept.known = None;
+                kept.rest.number = None;
+            }
+        }
+    }
+    Some(number)
 }
 
 /// Whether two lists are the same to the last bit (all looked at, which is several at a time).
@@ -235,7 +352,7 @@ pub(super) fn note(
     all.number += 1;
     let stride = crate::d3d::fvf_stride(fvf) as usize;
     let kept = make(all.number, (st, data, stride), verts, triangles, layers);
-    let bytes = kept.mesh.vertices.len() * std::mem::size_of::<MeshVertex>();
+    let bytes = kept.rest.mesh.vertices.len() * std::mem::size_of::<MeshVertex>();
     all.made
         .get_or_insert_with(|| crate::kept::Kept::new(MEMORY))
         .insert(key, kept, bytes, frame);
@@ -298,13 +415,18 @@ fn make(
     let middle = [0, 1, 2].map(|i| (from[i] + to[i]) / 2.0);
     let half = [0, 1, 2].map(|i| (to[i] - from[i]) / 2.0);
     Kept {
-        mesh,
-        id,
-        boxed,
-        whole,
+        rest: Box::new(Rest {
+            mesh,
+            id,
+            boxed,
+            whole,
+            made: Default::default(),
+            number: None,
+        }),
         middle,
         // (A little more, for what rounding takes.)
         radius: dot(half, half).sqrt() * 1.001 + 1e-4,
+        known: None,
     }
 }
 
@@ -415,12 +537,17 @@ mod tests {
         });
         let at = |x: f32, z: f32| {
             let k = Kept {
-                mesh: mesh.clone(),
-                id: 1,
-                boxed: false,
-                whole: true,
+                rest: Box::new(Rest {
+                    mesh: mesh.clone(),
+                    id: 1,
+                    boxed: false,
+                    whole: true,
+                    made: Default::default(),
+                    number: None,
+                }),
                 middle: [x + 0.5, 0.0, z + 0.5],
                 radius: 0.87,
+                known: None,
             };
             on_screen(&k, &sides)
         };

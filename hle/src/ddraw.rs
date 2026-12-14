@@ -1188,6 +1188,9 @@ fn present_if_primary(c: &mut Cpu, id: u32) {
 /// unblended), so the layer holds exactly what it drew.
 /// The layer surface (its id) of each target surface (its id), made on first use.
 static LAYERS: Mutex<BTreeMap<u32, u32>> = Mutex::new(BTreeMap::new());
+/// The layers (ids) that are untouched: cleared, and nothing drawn into them since. The Sting asks
+/// for one in each frame and draws nothing.
+static CLEAR: Mutex<Vec<u32>> = Mutex::new(Vec::new());
 /// The DCs drawing into a layer: the target's object, the layer's id.
 static OPEN_LAYERS: Mutex<BTreeMap<u32, (u32, u32)>> = Mutex::new(BTreeMap::new());
 
@@ -1223,6 +1226,9 @@ fn layer_for(m: Mem, id: u32, t: &Surface) -> Option<u32> {
     if (x.width, x.height, x.bpp) != (t.width, t.height, t.bpp) {
         return None;
     }
+    if CLEAR.lock().expect("clear layers").contains(&lid) {
+        return Some(lid);
+    }
     x.src_key = Some((key, key));
     x.version = x.version.wrapping_add(1);
     let (buf, pitch, height, bytes) = (x.buf, x.pitch, x.height, x.bytes());
@@ -1233,6 +1239,7 @@ fn layer_for(m: Mem, id: u32, t: &Surface) -> Option<u32> {
     for y in 0..height {
         m.write(buf + y * pitch, &row);
     }
+    CLEAR.lock().expect("clear layers").push(lid);
     Some(lid)
 }
 
@@ -1303,8 +1310,11 @@ fn s_ReleaseDC(c: &mut Cpu) {
     let m = c.mem();
     let open = OPEN_LAYERS.lock().expect("layers").remove(&c.arg(1));
     if let Some((target, lid)) = open {
-        crate::gdi::release_surface_dc(c.arg(1));
-        if layer_drawn(m, lid) {
+        let used = crate::gdi::release_surface_dc(c.arg(1));
+        if used {
+            CLEAR.lock().expect("clear layers").retain(|l| *l != lid);
+        }
+        if used && layer_drawn(m, lid) {
             if let (Some(t), Some(l)) = (surface(sid(c)), surface(lid)) {
                 let all = [0, 0, t.width as i32, t.height as i32];
                 if !crate::d3d::gpu_blit(m, target, all, l.object, all, true) {

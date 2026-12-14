@@ -93,6 +93,8 @@ pub(crate) struct Dc {
     window: u32,
     state: DcState,
     saved: Vec<DcState>,
+    /// Something was drawn with it, or looked at.
+    used: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -262,6 +264,7 @@ fn new_dc(window: u32) -> Dc {
             brush_org: (0, 0),
         },
         saved: Vec::new(),
+        used: false,
     }
 }
 
@@ -307,12 +310,15 @@ pub fn surface_dc(bits: u32, w: u32, h: u32, pitch: u32, bpp: u32, masks: [u32; 
     insert(Obj::Dc(dc))
 }
 
-pub fn release_surface_dc(dc: u32) {
+/// Whether its pixels were drawn into (or looked at) is returned.
+pub fn release_surface_dc(dc: u32) -> bool {
     let mut s = st();
-    if let Some(Obj::Dc(d)) = s.objects.remove(&dc) {
-        // The bitmap made for it, not its pixels.
-        s.objects.remove(&d.state.bitmap);
-    }
+    let Some(Obj::Dc(d)) = s.objects.remove(&dc) else {
+        return false;
+    };
+    // The bitmap made for it, not its pixels.
+    s.objects.remove(&d.state.bitmap);
+    d.used
 }
 
 /// A stock brush's handle (user32's `WM_CTLCOLOR*`, `GetSysColorBrush`).
@@ -523,12 +529,14 @@ impl Bitmap {
 
 /// The DC's state and its bitmap (a clone: the pixels are in guest memory).
 fn target(dc: u32) -> Option<(DcState, Bitmap)> {
-    let s = st();
-    let Some(Obj::Dc(d)) = s.objects.get(&dc) else {
+    let mut s = st();
+    let Some(Obj::Dc(d)) = s.objects.get_mut(&dc) else {
         return None;
     };
-    match s.objects.get(&d.state.bitmap) {
-        Some(Obj::Bitmap(b)) if b.bits != 0 => Some((d.state, b.clone())),
+    d.used = true;
+    let state = d.state;
+    match s.objects.get(&state.bitmap) {
+        Some(Obj::Bitmap(b)) if b.bits != 0 => Some((state, b.clone())),
         _ => None,
     }
 }

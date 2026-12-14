@@ -29,6 +29,7 @@ pub static LAST_PRESENT_WAIT: std::sync::atomic::AtomicU64 = std::sync::atomic::
 
 mod guest;
 pub use guest::Guest;
+pub mod kept;
 #[cfg(not(target_family = "wasm"))]
 mod native;
 #[cfg(not(target_family = "wasm"))]
@@ -404,12 +405,11 @@ pub struct Eye {
     pub far: f32,
 }
 
-/// A mesh and from where it is seen. What the renderer asks of each in each frame is here too: to
-/// look into what the game's thread counts the users of takes that from its cache.
+/// A mesh as a draw has it. What the renderer asks of each in each frame is here too: to look into
+/// what the game's thread counts the users of takes that from its cache.
 #[derive(Debug, Clone)]
 pub struct Placed {
     pub mesh: Arc<Mesh>,
-    pub eye: Arc<Eye>,
     pub id: u64,
     pub boxed: bool,
     pub whole: bool,
@@ -457,13 +457,23 @@ pub struct Draw {
 /// Fog: the colour and, for linear table fog, (start, end); vertex fog without.
 pub type Fog = ([f32; 4], Option<(f32, f32)>);
 
-/// What a batch holds, in order. (Nearly all are draws: a box for each would only cost.)
-#[allow(clippy::large_enum_variant)]
+/// What a batch holds, in order.
 #[derive(Debug, Clone)]
 pub enum Command {
-    Draw(Draw),
+    Draw(Box<Draw>),
+    /// A draw of a mesh that was handed over before ([`kept`]): in a still world nearly all are.
+    Kept(u32),
+    /// From where the meshes after it are seen (natively only, as they are).
+    Eye(Box<Eye>),
     /// Clear the depth buffer to a value (Direct3D's `Clear` with the z-buffer flag).
     ClearDepth(f32),
+}
+
+impl Command {
+    /// Whether it draws something.
+    pub fn draws(&self) -> bool {
+        matches!(self, Command::Draw(_) | Command::Kept(_))
+    }
 }
 
 /// Whether `commands` begin by drawing over every pixel of a `view`-sized screen (each sample
@@ -474,8 +484,12 @@ pub enum Command {
 pub fn covers(commands: &[Command], view: (u32, u32)) -> bool {
     let mut rects: Vec<[f32; 4]> = Vec::new();
     for c in commands {
-        let Command::Draw(d) = c else {
-            continue; // a depth clear: the draws write the depth anyway
+        let d = match c {
+            Command::Draw(d) => d,
+            // A mesh, which covers nothing for sure.
+            Command::Kept(_) => break,
+            // A depth clear: the draws write the depth anyway.
+            Command::ClearDepth(_) | Command::Eye(_) => continue,
         };
         let blind = d.blend.is_none()
             && d.alpha_test.is_none()

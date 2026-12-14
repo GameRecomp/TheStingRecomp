@@ -216,6 +216,8 @@ impl Renderer {
         for c in commands {
             match c {
                 Command::Draw(d) => self.draw(d),
+                // (Of meshes, which a browser's are not.)
+                Command::Kept(_) | Command::Eye(_) => {}
                 Command::ClearDepth(z) => {
                     self.words.push(1);
                     self.words.push(z.to_bits());

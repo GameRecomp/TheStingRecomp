@@ -9,6 +9,8 @@
 pub struct Table<const N: usize> {
     values: [u32; N],
     set: [bool; N],
+    /// A sum of all that is set, each with its value scattered over the 64 bits (`look`).
+    look: u64,
 }
 
 impl<const N: usize> Default for Table<N> {
@@ -16,6 +18,7 @@ impl<const N: usize> Default for Table<N> {
         Table {
             values: [0; N],
             set: [false; N],
+            look: 0,
         }
     }
 }
@@ -33,9 +36,28 @@ impl<const N: usize> Table<N> {
         if k as usize >= N || self.get(k) == Some(v) {
             return false;
         }
+        if let Some(old) = self.get(k) {
+            self.look = self.look.wrapping_sub(Self::scattered(k, old));
+        }
+        self.look = self.look.wrapping_add(Self::scattered(k, v));
         self.values[k as usize] = v;
         self.set[k as usize] = true;
         true
+    }
+
+    /// Two tables with the same states set to the same have the same, others (as good as) never:
+    /// to tell whether a draw's state is that of another without going through it.
+    #[inline]
+    pub fn look(&self) -> u64 {
+        self.look
+    }
+
+    /// (The last step of SplitMix64.)
+    fn scattered(k: u32, v: u32) -> u64 {
+        let mut x = (u64::from(k) + 1) << 32 | u64::from(v);
+        x = (x ^ x >> 30).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        x = (x ^ x >> 27).wrapping_mul(0x94d0_49bb_1331_11eb);
+        x ^ x >> 31
     }
 
     /// The states set, with their values.
@@ -66,5 +88,25 @@ mod tests {
         assert!(!t.insert(8, 1));
         assert_eq!(t.get(8), None);
         assert_eq!(t.iter().collect::<Vec<_>>(), [(1, 5), (3, 7)]);
+    }
+
+    #[test]
+    fn the_same_states_look_the_same() {
+        let (mut a, mut b) = (Table::<8>::default(), Table::<8>::default());
+        assert_eq!(a.look(), b.look());
+        a.insert(1, 5);
+        a.insert(2, 5);
+        b.insert(2, 9);
+        b.insert(1, 5);
+        assert_ne!(a.look(), b.look());
+        b.insert(2, 5);
+        assert_eq!(a.look(), b.look(), "whatever the way there");
+        let before = a.look();
+        a.insert(3, 0);
+        assert_ne!(a.look(), before, "0 is a value as well");
+        a.insert(3, 1);
+        a.insert(3, 0);
+        b.insert(3, 0);
+        assert!(a == b && a.look() == b.look());
     }
 }

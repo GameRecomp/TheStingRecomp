@@ -522,6 +522,8 @@ mod batch {
     use std::sync::Mutex;
 
     static BATCH: Mutex<(u32, Vec<Command>)> = Mutex::new((0, Vec::new()));
+    /// The eye the batch's last meshes are seen with.
+    static EYE: Mutex<Option<std::sync::Arc<rc_platform::gpu::Eye>>> = Mutex::new(None);
     /// The last batch's memory for the next (a thousand draws and more).
     static SPARE: Mutex<Vec<Command>> = Mutex::new(Vec::new());
 
@@ -540,6 +542,7 @@ mod batch {
     fn taken() -> Vec<Command> {
         let mut next = std::mem::take(&mut *SPARE.lock().expect("spare"));
         next.clear();
+        *EYE.lock().expect("eye") = None;
         std::mem::replace(&mut BATCH.lock().expect("batch").1, next)
     }
     static RENDERER: Mutex<Option<Option<Renderer>>> = Mutex::new(None);
@@ -639,11 +642,29 @@ mod batch {
         b.1.push(c);
     }
 
+    /// A draw made for the GPU: a mesh's with the eye before it, if that is another now.
+    pub fn push_made(m: Mem, target: u32, made: crate::raster::Made) {
+        use crate::raster::Made;
+        match made {
+            Made::Draw(d) => push(m, target, Command::Draw(d)),
+            Made::Kept(number, eye) => {
+                // (Another target's batch is drawn first, and the next begins without an eye.)
+                let here = BATCH.lock().expect("batch").0 == target;
+                let last = EYE.lock().expect("eye").take().filter(|_| here);
+                if !last.is_some_and(|e| std::sync::Arc::ptr_eq(&e, &eye)) {
+                    push(m, target, Command::Eye(Box::new((*eye).clone())));
+                }
+                *EYE.lock().expect("eye") = Some(eye);
+                push(m, target, Command::Kept(number));
+            }
+        }
+    }
+
     /// Render what was collected into the target's pixels in guest memory.
     pub fn flush(m: Mem) {
         let target = {
             let b = BATCH.lock().expect("batch");
-            if !b.1.iter().any(|c| matches!(c, Command::Draw(_))) {
+            if !b.1.iter().any(Command::draws) {
                 // Only depth clears: they wait for the next draw.
                 return;
             }
@@ -924,7 +945,7 @@ mod batch {
         }
         let draws = {
             let b = BATCH.lock().expect("batch");
-            b.0 == back && b.1.iter().any(|c| matches!(c, Command::Draw(_)))
+            b.0 == back && b.1.iter().any(Command::draws)
         };
         let Some(info) = crate::ddraw::info(m, back).filter(|_| draws) else {
             return Err(overlays);
@@ -1520,7 +1541,7 @@ fn blit_state(m: Mem, dst: u32) -> State {
 fn push_2d(m: Mem, dst: u32, state: &State, fvf: u32, data: &[u8]) -> bool {
     match crate::raster::gpu_draw(m, state, 5, fvf, data, &[]) {
         Some(d) => {
-            batch::push(m, dst, rc_platform::gpu::Command::Draw(d));
+            batch::push_made(m, dst, d);
             true
         }
         None => false,
@@ -1955,7 +1976,7 @@ fn record_draw(c: &Cpu, primitive: u32, fvf: u32, mut vertices: Vec<u8>, indices
         let x = state.viewport[0];
         state.viewport[0] += widen(m, &state, fvf, &mut vertices) as f32;
         if let Some(d) = crate::raster::gpu_draw(m, &state, primitive, fvf, &vertices, &indices) {
-            batch::push(m, state.target, rc_platform::gpu::Command::Draw(d));
+            batch::push_made(m, state.target, d);
         }
         (state.lights, state.viewport[0]) = (all, x);
         if let Some(d) = g().devices.get_mut(&id) {
