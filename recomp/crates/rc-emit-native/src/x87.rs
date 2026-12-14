@@ -8,7 +8,7 @@
 //! `tests/x87.rs` runs both ways on the same values.
 
 use cranelift_codegen::ir::condcodes::FloatCC;
-use cranelift_codegen::ir::{InstBuilder, MemFlagsData, Value, types};
+use cranelift_codegen::ir::{BlockArg, InstBuilder, MemFlagsData, Value, types};
 use rc_ir::{FArith, FConst, FLoc, FUnary, Fpu};
 
 use crate::{Emitter, layout};
@@ -346,9 +346,21 @@ impl Emitter<'_, '_> {
                 precision
             }
         };
+        // Beside the way: a program computes in one precision, and this is asked after each
+        // operation. (As a choice between the two, the rounding was done each time.)
+        let round = self.b.create_block();
+        let on = self.b.create_block();
+        self.b.append_block_param(on, types::F64);
+        self.b.set_cold_block(round);
+        self.b
+            .ins()
+            .brif(precision, on, &[BlockArg::Value(v)], round, &[]);
+        self.b.switch_to_block(round);
         let single = self.b.ins().fdemote(types::F32, v);
         let single = self.b.ins().fpromote(types::F64, single);
-        self.b.ins().select(precision, v, single)
+        self.b.ins().jump(on, &[BlockArg::Value(single)]);
+        self.b.switch_to_block(on);
+        self.b.block_params(on)[0]
     }
 
     /// The condition bits from comparing `a` with `b`.
