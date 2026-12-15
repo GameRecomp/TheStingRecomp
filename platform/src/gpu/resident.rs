@@ -115,9 +115,12 @@ fn shown(x: u32, y: u32) -> vec4<u32> {
     var v = fetch(src, x, y);
     if ((p.b.w & 1u) == 0u) {
         if ((p.b.w & 8u) != 0u) {
-            let r = (v.x * 31u + 127u) / 255u;
-            let g = (v.y * 63u + 127u) / 255u;
-            let b = (v.z * 31u + 127u) / 255u;
+            // (Rounded as the HLE packs it: in floats, which are exact here, as a GPU's integer
+            // division is slow.)
+            let c = vec3<u32>((vec3<f32>(v.xyz) * vec3<f32>(31.0, 63.0, 31.0) + 127.0) / 255.0);
+            let r = c.x;
+            let g = c.y;
+            let b = c.z;
             v = vec4<u32>((r << 3u) | (r >> 2u), (g << 2u) | (g >> 4u), (b << 3u) | (b >> 2u), 255u);
         } else {
             v = vec4<u32>(v.xyz, 255u);
