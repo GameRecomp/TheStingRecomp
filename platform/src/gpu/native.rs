@@ -2585,7 +2585,39 @@ impl Groups {
         if self.open.is_empty() {
             return;
         }
-        // Each group's indices in one piece, a group after the other, then those of their rims.
+        // Each group's indices in one piece, a group after the other, then those of their rims. What
+        // is open can be drawn in any order (it is gathered by state already): those of a pipeline
+        // together, and of it those in the same textures, or each would change both.
+        let state = |g: &Group| {
+            let k = kept.all[g.first as usize].as_ref().expect("added");
+            let (_, bound, special, ..) = &kept.by_number[k.state as usize];
+            let d = &k.draw;
+            let hash = |v: &dyn Fn(&mut std::hash::DefaultHasher)| {
+                let mut h = std::hash::DefaultHasher::new();
+                v(&mut h);
+                std::hash::Hasher::finish(&h)
+            };
+            use std::hash::Hash;
+            let pipeline = hash(&|h| (special, d.blend, d.depth, d.target_alpha, g.boxed).hash(h));
+            (pipeline, hash(&|h| bound.hash(h)))
+        };
+        if self.open.len() > 2 {
+            // (The members name their group by its place.)
+            let mut order: Vec<usize> = (0..self.open.len()).collect();
+            order.sort_by_cached_key(|&i| state(&self.open[i]));
+            let mut place = vec![0u32; order.len()];
+            for (to, &from) in order.iter().enumerate() {
+                place[from] = to as u32;
+            }
+            let mut open: Vec<Option<Group>> = self.open.drain(..).map(Some).collect();
+            self.open = order
+                .iter()
+                .map(|&i| open[i].take().expect("once"))
+                .collect();
+            for m in self.members.iter_mut().chain(self.rims.iter_mut()) {
+                m.0 = place[m.0 as usize];
+            }
+        }
         let mut at = indices.len() as u32;
         let runs = made.runs.len();
         for (n, g) in self.open.iter().enumerate() {

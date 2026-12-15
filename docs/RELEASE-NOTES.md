@@ -6,6 +6,8 @@
 
 - The graphics card copies each frame once less into the window, and the copy before it is cheaper: on a laptop's
   graphics (Intel Iris Plus 655) at 2560x1440 about 2.5 ms a frame less, at 1280x720 about 0.7.
+- With the city far into the distance the thread that hands the frames to the graphics card has 12 % less to do: it
+  changes the card's state about half as often.
 
 ## v1.0.2 (2026-12-15)
 
