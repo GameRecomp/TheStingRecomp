@@ -86,6 +86,7 @@ stack goes through them. There are no lines or variables of lifted code; the reg
 | `RC_AUDIO=alsa` | Linux: the sound through Bevy's audio (ALSA) rather than straight to PulseAudio or PipeWire's server for its clients (`libpulse-simple`, loaded at run time; ALSA when it is missing) |
 | `RC_CLOCK=virtual` | the guest's clock advances by frames (reproducible runs; smooth textures and fonts are enlarged at once, not in the background); between frames it moves only where a game asks for the time over and over (2,000 times). The loading screen draws at each step with it: the first room comes at frame 12,300 or so |
 | `RC_TRACE=imports,files,fps,debug,rumble` | trace import calls (every one, COM methods too, without a filter: `grep` the output for the function), file opens, frame rate and where its time goes, `OutputDebugString`, the force feedback's strength |
+| `RC_TRACE=gpu` | per hundred frames: how long the GPU takes for the draws and for the picture shown (its own timestamps, where the driver has them: in a virtual machine's virgl the draws' are wrong), and how many draws, pipelines, vertices and bytes it is given |
 | `RC_TRACE=d3d,cursor` | the Direct3D commands of a frame without the GPU; the pointer's images |
 | `RC_TRACE=windows` | `ShowWindow` and window positions (and the WebBrowser's rectangles) |
 | `RC_TRACE=eh,res,gdi` | exceptions as they are dispatched, caught and unwound (which frame takes the continuation); `FindResourceA`; GDI text and blits |

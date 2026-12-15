@@ -526,7 +526,7 @@ impl Renderer {
                 },
             })],
             depth_stencil_attachment: None,
-            timestamp_writes: None,
+            timestamp_writes: self.timing.as_mut().and_then(|t| t.pass("the picture")),
             occlusion_query_set: None,
             multiview_mask: None,
         });
@@ -949,6 +949,9 @@ impl Renderer {
             draws.push(self.pass_draw(Pass::Overlay, q, &color, Some(&img)));
         }
         self.run_draws(&mut enc, &present, false, &draws);
+        if let Some(t) = &mut self.timing {
+            t.end(&mut enc);
+        }
         self.defer(enc);
         self.pending_present = true;
         let r = self.resident();

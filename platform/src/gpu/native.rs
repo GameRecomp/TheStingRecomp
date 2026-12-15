@@ -700,6 +700,8 @@ pub struct Renderer {
     /// The target kept on the GPU (see `resident`).
     resident: Option<resident::Resident>,
     depths: Depths,
+    /// `RC_TRACE=gpu`.
+    pub(crate) timing: Option<super::timing::Timing>,
 }
 
 impl Renderer {
@@ -734,7 +736,7 @@ impl Renderer {
         let limits = wgpu::Limits::downlevel_defaults().using_resolution(adapter.limits());
         let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
             label: Some("thesting renderer"),
-            required_features: wgpu::Features::empty(),
+            required_features: super::timing::features(&adapter),
             required_limits: limits,
             experimental_features: wgpu::ExperimentalFeatures::disabled(),
             memory_hints: wgpu::MemoryHints::Performance,
@@ -839,6 +841,7 @@ impl Renderer {
                 count: None,
             }],
         });
+        let timing = super::timing::Timing::new(&device, &queue);
         let mut r = Renderer {
             msaa,
             anisotropy: if anisotropic { 16 } else { 1 },
@@ -849,6 +852,7 @@ impl Renderer {
             pending_present: false,
             resident: None,
             depths: Depths::default(),
+            timing,
             device,
             queue,
             shader,
@@ -996,6 +1000,9 @@ impl Renderer {
         let work = std::mem::take(&mut self.pending);
         let index = crate::gpu::gate::submit(|| self.queue.submit(work));
         if std::mem::take(&mut self.pending_present) {
+            if let Some(t) = &mut self.timing {
+                t.submitted();
+            }
             self.shown_submitted(index.clone());
         }
         Some(index)
@@ -1696,6 +1703,7 @@ impl Renderer {
             });
             (self.blit_pipeline().clone(), bind)
         });
+        let mut work = super::timing::Work::default();
         let mut first = true;
         // Drawn over whole first (`covers`): what the target and its depth held is not loaded
         // (on a GPU that draws in tiles, reading them in is much of a frame's work), nor copied
@@ -1762,7 +1770,7 @@ impl Renderer {
                         }),
                         stencil_ops: None,
                     }),
-                    timestamp_writes: None,
+                    timestamp_writes: self.timing.as_mut().and_then(|t| t.pass("draws")),
                     occlusion_query_set: None,
                     multiview_mask: None,
                 });
@@ -1787,6 +1795,7 @@ impl Renderer {
                     }
                     if textures.replace(bind) != Some(bind) {
                         pass.set_bind_group(1, bind, &[]);
+                        work.textures += 1;
                     }
                     if of_meshes.replace(r.mesh) != Some(r.mesh) {
                         let meshes = self.meshes.buffer.as_ref().filter(|_| r.mesh);
@@ -1795,10 +1804,14 @@ impl Renderer {
                     let key = (key.0, key.1, key.2, s.rim, key.4, key.5, key.6);
                     if pipeline.replace(key) != Some(key) {
                         pass.set_pipeline(&self.pipelines[&key]);
+                        work.pipelines += 1;
                     }
+                    work.draws += 1;
                     if r.mesh {
+                        work.kept += s.range.len() as u64;
                         pass.draw_indexed(s.range.clone(), 0, 0..1);
                     } else {
+                        work.sent += s.range.len() as u64;
                         pass.draw(s.range.clone(), 0..1);
                     }
                     k += 1;
@@ -1812,6 +1825,10 @@ impl Renderer {
         }
         drop((runs, per_run));
         self.kept = kept;
+        if let Some(t) = &mut self.timing {
+            work.bytes = need;
+            t.work(work);
+        }
         // Resolved into the spare colour: that is the target's now, the old one the spare.
         let color = match (&spare, first) {
             (Some(spare), false) => {
