@@ -314,7 +314,8 @@ Binary treatment (German; the others in TARGETS):
 - [ ] Release notes with the known issues (`docs/RELEASE-NOTES.md`); README for players
 - [x] Tag `v1.0.0` (2026-12-14), the release workflow attaches the converter
 - [x] Tag `v1.0.1`
-- [ ] Tag `v1.0.2` (the version is set, dated 2026-12-15)
+- [x] Tag `v1.0.2`
+- [ ] Tag `v1.0.3` (the version is set, dated 2026-12-15)
 
 ### M10 – Improvements
 

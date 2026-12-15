@@ -118,6 +118,12 @@
   </branding>
 
   <releases>
+    <release version="1.0.3" date="2026-12-15">
+      <description>
+        <p>Faster: the game's draws on a thread of their own, less work for the graphics card.</p>
+        <p xml:lang="de">Schneller: die Zeichenaufrufe des Spiels auf einem eigenen Thread, weniger Arbeit für die Grafikkarte.</p>
+      </description>
+    </release>
     <release version="1.0.2" date="2026-12-15">
       <description>
         <p>The manual in the menu (German, Polish, Hungarian).</p>
