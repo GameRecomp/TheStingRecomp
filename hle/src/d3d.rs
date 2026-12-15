@@ -56,13 +56,14 @@ pub type StageStates = crate::table::Table<32>;
 /// The lights by index: the 104-byte D3DLIGHT7, enabled. Shared by the copies of a state until
 /// one changes.
 type Lights = Arc<crate::lights::Lights>;
+pub(crate) type LightsOf = Lights;
 
 /// The fixed-function state a draw is made in.
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub struct State {
-    pub render: RenderStates,
+    pub render: crate::table::Shared<RenderStates>,
     /// Texture stage states, `[stage][type]`.
-    pub stages: [StageStates; 8],
+    pub stages: crate::table::Shared<[StageStates; 8]>,
     /// The textures bound to the stages: the surface object and its version.
     pub textures: [Option<(u32, u32)>; 8],
     pub world: Matrix,
@@ -78,10 +79,40 @@ pub struct State {
     pub target: u32,
 }
 
+impl Clone for State {
+    fn clone(&self) -> Self {
+        let mut s = State {
+            render: self.render.clone(),
+            stages: self.stages.clone(),
+            lights: self.lights.clone(),
+            ..State::default()
+        };
+        s.clone_from(self);
+        s
+    }
+
+    /// The tables and the lights only where they are others: their counts are shared with the
+    /// thread that makes the draws (`drawer`), which a frame hands thousands of states.
+    fn clone_from(&mut self, source: &Self) {
+        self.render.clone_from(&source.render);
+        self.stages.clone_from(&source.stages);
+        if !Arc::ptr_eq(&self.lights, &source.lights) {
+            self.lights = source.lights.clone();
+        }
+        self.textures = source.textures;
+        self.world = source.world;
+        self.view = source.view;
+        self.projection = source.projection;
+        self.viewport = source.viewport;
+        self.material = source.material;
+        self.target = source.target;
+    }
+}
+
 impl Default for State {
     fn default() -> Self {
         State {
-            render: RenderStates::default(),
+            render: Default::default(),
             stages: Default::default(),
             textures: [None; 8],
             world: IDENTITY,
@@ -543,6 +574,10 @@ fn next_id() -> u32 {
     id
 }
 
+#[cfg(feature = "gpu")]
+#[path = "drawer.rs"]
+mod drawer;
+
 /// The GPU path: draws of one render target collected until the CPU needs its pixels.
 #[cfg(feature = "gpu")]
 mod batch {
@@ -629,8 +664,9 @@ mod batch {
         }
     }
 
-    /// Wait until no frame is being drawn on the render thread.
+    /// Wait until no frame is being drawn on the render thread (and all draws are in the batch).
     pub fn settle() {
+        super::drawer::drain();
         #[cfg(not(target_family = "wasm"))]
         worker::settle();
     }
@@ -659,6 +695,8 @@ mod batch {
     }
 
     pub fn push(m: Mem, target: u32, c: Command) {
+        super::drawer::drain();
+        super::drawer::targeted(target);
         let other = {
             let b = BATCH.lock().expect("batch");
             b.0 != target && !b.1.is_empty()
@@ -671,26 +709,58 @@ mod batch {
         b.1.push(c);
     }
 
-    /// A draw made for the GPU: a mesh's with the eye before it, if that is another now.
+    /// The batch is to collect for `target` (the game's thread, nothing queued): the one before is
+    /// flushed first.
+    pub fn retarget(m: Mem, target: u32) {
+        let other = {
+            let b = BATCH.lock().expect("batch");
+            b.0 != target && !b.1.is_empty()
+        };
+        if other {
+            flush(m);
+        }
+        BATCH.lock().expect("batch").0 = target;
+    }
+
+    /// A draw made for the GPU into the batch, on the game's thread (another target's batch is
+    /// flushed first).
     pub fn push_made(m: Mem, target: u32, made: crate::raster::Made) {
+        super::drawer::drain();
+        super::drawer::targeted(target);
+        retarget(m, target);
+        add_made(target, made);
+    }
+
+    /// `c` into the batch, whose target is `target` already or which is empty (the drawer's
+    /// thread: `retarget` came before).
+    pub fn add(target: u32, c: Command) {
+        let mut b = BATCH.lock().expect("batch");
+        b.0 = target;
+        b.1.push(c);
+    }
+
+    /// A draw made for the GPU into the batch as `add` does: a mesh's with the eye before it, if
+    /// that is another now.
+    pub fn add_made(target: u32, made: crate::raster::Made) {
         use crate::raster::Made;
         match made {
-            Made::Draw(d) => push(m, target, Command::Draw(d)),
+            Made::Draw(d) => add(target, Command::Draw(d)),
             Made::Kept(number, eye) => {
                 // (Another target's batch is drawn first, and the next begins without an eye.)
                 let here = BATCH.lock().expect("batch").0 == target;
                 let last = EYE.lock().expect("eye").take().filter(|_| here);
                 if !last.is_some_and(|e| std::sync::Arc::ptr_eq(&e, &eye)) {
-                    push(m, target, Command::Eye(Box::new((*eye).clone())));
+                    add(target, Command::Eye(Box::new((*eye).clone())));
                 }
                 *EYE.lock().expect("eye") = Some(eye);
-                push(m, target, Command::Kept(number));
+                add(target, Command::Kept(number));
             }
         }
     }
 
     /// Render what was collected into the target's pixels in guest memory.
     pub fn flush(m: Mem) {
+        super::drawer::drain();
         let target = {
             let b = BATCH.lock().expect("batch");
             if !b.1.iter().any(Command::draws) {
@@ -751,6 +821,7 @@ mod batch {
         if obj == 0 || !resident_on() {
             return false;
         }
+        super::drawer::drain();
         let pending = {
             let b = BATCH.lock().expect("batch");
             b.0 == obj && !b.1.is_empty()
@@ -769,6 +840,7 @@ mod batch {
     }
 
     pub fn flush_if(m: Mem, obj: u32) {
+        super::drawer::drain();
         let pending = {
             let b = BATCH.lock().expect("batch");
             b.0 == obj && !b.1.is_empty()
@@ -1038,6 +1110,7 @@ mod batch {
         front: Option<u32>,
         overlays: impl FnOnce(u32, u32) -> Vec<rc_platform::overlay::OverlayImage>,
     ) -> bool {
+        super::drawer::drain();
         #[cfg(not(target_family = "wasm"))]
         let overlays = match flip_beside(m, back, front, overlays) {
             Ok(()) => return true,
@@ -1568,13 +1641,26 @@ fn blit_state(m: Mem, dst: u32) -> State {
 /// A rectangle (a triangle strip of four pre-transformed vertices) drawn onto `dst` on the GPU.
 #[cfg(feature = "gpu")]
 fn push_2d(m: Mem, dst: u32, state: &State, fvf: u32, data: &[u8]) -> bool {
-    match crate::raster::gpu_draw(m, state, (5, fvf), data, &[], None) {
-        Some(d) => {
-            batch::push_made(m, dst, d);
-            true
-        }
-        None => false,
-    }
+    let mut state = drawer::state(state, state.lights.clone());
+    state.target = dst;
+    drawer::target(m, dst);
+    let with = ddraw::drawn_with(m, [0, 1].map(|s| state.textures[s].map(|t| t.0)), dst);
+    let textures = crate::raster::hand(m, &state, &with);
+    let mut vertices = drawer::bytes();
+    vertices.clear();
+    vertices.extend_from_slice(data);
+    drawer::draw(drawer::Job {
+        m,
+        primitive: 5,
+        fvf,
+        state,
+        with,
+        vertices,
+        indices: drawer::bytes(),
+        textures,
+        seek: false,
+    });
+    true
 }
 
 pub fn flush_if_target(m: Mem, obj: u32) {
@@ -2011,58 +2097,111 @@ fn record_draw(c: &Cpu, primitive: u32, fvf: u32, given: Given) {
     }
     #[cfg(feature = "gpu")]
     if !captured && batch::available() {
-        // The device's own state is lent for the draw's time, with its lights and its viewport as
-        // the draw is to see them: to copy its two kilobytes, for nearly each draw, took longer
-        // than to find a mesh that is on the GPU already.
-        static SPARE: Mutex<Option<Box<State>>> = Mutex::new(None);
-        let t = raster_time();
+        if !drawer::on() {
+            // Each made at once (a browser, `RC_DRAWER=0`): the device's state lent, nothing copied.
+            // The device's own state is lent for the draw's time, with its lights and its viewport as
+            // the draw is to see them: to copy its two kilobytes, for nearly each draw, took longer
+            // than to find a mesh that is on the GPU already.
+            static SPARE: Mutex<Option<Box<State>>> = Mutex::new(None);
+            let t = raster_time();
+            let lit = lit(d);
+            let spare = SPARE.lock().expect("spare").take().unwrap_or_default();
+            let mut state = std::mem::replace(&mut d.state, spare);
+            drop(s);
+            let all = std::mem::replace(&mut state.lights, lit);
+            let x = state.viewport[0];
+            let mut read = None;
+            // What the world is made of moves only with its viewport.
+            let world = fvf & 0xe != 0x4;
+            if world {
+                state.viewport[0] += widen(m, &state, fvf, &mut []) as f32;
+            }
+            // Mostly a mesh that is there already: told by its vertices and indices where they are.
+            let (at, n) = given.vertices;
+            let (to, count) = given.indices;
+            let with = ddraw::drawn_with(
+                m,
+                [0, 1].map(|s| state.textures[s].map(|t| t.0)),
+                state.target,
+            );
+            let sought = m.look(at, n as usize, |data| {
+                m.look(to, 2 * count as usize, |indices| {
+                    crate::raster::seek(m, (&state, &with), (primitive, fvf), data, indices)
+                })
+            });
+            use crate::raster::Sought;
+            let made = match sought.flatten().unwrap_or(Sought::New(None)) {
+                Sought::Made(d) => Some(d),
+                Sought::Unseen => None,
+                Sought::New(key) => {
+                    let (mut vertices, indices) = given.read(m);
+                    if !world {
+                        widen(m, &state, fvf, &mut vertices);
+                    }
+                    let made = crate::raster::gpu_draw(
+                        m,
+                        (&state, &with),
+                        (primitive, fvf),
+                        &vertices,
+                        &indices,
+                        key,
+                    );
+                    read = Some((vertices, indices));
+                    made
+                }
+            };
+            if let Some(d) = made {
+                batch::push_made(m, state.target, d);
+            }
+            (state.lights, state.viewport[0]) = (all, x);
+            if let Some(d) = g().devices.get_mut(&id) {
+                let spare = std::mem::replace(&mut d.state, state);
+                *SPARE.lock().expect("spare") = Some(spare);
+            }
+            if let Some((vertices, indices)) = read {
+                read_again(vertices, indices);
+            }
+            raster_took(t);
+            return;
+        }
+        // The state as the draw sees it, with its lights and its viewport (its tables shared with
+        // the device's until one changes), and all it needs of guest memory, for the drawer.
         let lit = lit(d);
-        let spare = SPARE.lock().expect("spare").take().unwrap_or_default();
-        let mut state = std::mem::replace(&mut d.state, spare);
+        let mut state = drawer::state(&d.state, lit);
         drop(s);
-        let all = std::mem::replace(&mut state.lights, lit);
-        let x = state.viewport[0];
-        let mut read = None;
         // What the world is made of moves only with its viewport.
         let world = fvf & 0xe != 0x4;
         if world {
             state.viewport[0] += widen(m, &state, fvf, &mut []) as f32;
         }
-        // Mostly a mesh that is there already: told by its vertices and indices where they are.
         let (at, n) = given.vertices;
         let (to, count) = given.indices;
-        let sought = m.look(at, n as usize, |data| {
-            m.look(to, 2 * count as usize, |indices| {
-                crate::raster::seek(m, &state, (primitive, fvf), data, indices)
-            })
+        let mut vertices = drawer::bytes();
+        drawer::read(m, at, n as usize, &mut vertices);
+        let mut indices = drawer::bytes();
+        drawer::read(m, to, 2 * count as usize, &mut indices);
+        if !world {
+            widen(m, &state, fvf, &mut vertices);
+        }
+        // (Another target's draws are flushed first: its pixels may be one of the textures.)
+        drawer::target(m, state.target);
+        let with = ddraw::drawn_with(
+            m,
+            [0, 1].map(|s| state.textures[s].map(|t| t.0)),
+            state.target,
+        );
+        let textures = crate::raster::hand(m, &state, &with);
+        drawer::draw(drawer::Job {
+            m,
+            primitive,
+            fvf,
+            state,
+            with,
+            vertices,
+            indices,
+            textures,
+            seek: true,
         });
-        use crate::raster::Sought;
-        let made = match sought.flatten().unwrap_or(Sought::New(None)) {
-            Sought::Made(d) => Some(d),
-            Sought::Unseen => None,
-            Sought::New(key) => {
-                let (mut vertices, indices) = given.read(m);
-                if !world {
-                    widen(m, &state, fvf, &mut vertices);
-                }
-                let made =
-                    crate::raster::gpu_draw(m, &state, (primitive, fvf), &vertices, &indices, key);
-                read = Some((vertices, indices));
-                made
-            }
-        };
-        if let Some(d) = made {
-            batch::push_made(m, state.target, d);
-        }
-        (state.lights, state.viewport[0]) = (all, x);
-        if let Some(d) = g().devices.get_mut(&id) {
-            let spare = std::mem::replace(&mut d.state, state);
-            *SPARE.lock().expect("spare") = Some(spare);
-        }
-        if let Some((vertices, indices)) = read {
-            read_again(vertices, indices);
-        }
-        raster_took(t);
         return;
     }
     let (mut vertices, indices) = given.read(m);
@@ -2471,7 +2610,8 @@ fn dev_SetRenderState(c: &mut Cpu) {
         |b| {
             b.render.insert(k, v);
         },
-        |s| s.render.insert(k, v),
+        // (Not copied while a draw has it, when nothing changes.)
+        |s| s.render.differs(k, v) && s.render.insert(k, v),
     );
     ret_stdcall(c, S_OK, 3);
 }
@@ -2503,7 +2643,11 @@ fn dev_SetTextureStageState(c: &mut Cpu) {
                 }
                 changed
             };
-            s.stages.get_mut(stage).is_some_and(set)
+            let differs = s
+                .stages
+                .get(stage)
+                .is_some_and(|t| stage_states(k).any(|k| t.differs(k, v)));
+            differs && s.stages.get_mut(stage).is_some_and(set)
         },
     );
     ret_stdcall(c, S_OK, 4);

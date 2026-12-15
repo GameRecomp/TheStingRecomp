@@ -82,7 +82,7 @@ implementation: one, `d3dxof!DirectXFileCreate` (no run has reached it).
 | `msvcrt`, `msvcrt_io`, `crtfmt`, `cxx` | the C runtime, its files, `printf`/`scanf`, SEH and C++ exceptions |
 | `advapi32`, `config` | the registry; `config.json`, where it and our settings are kept |
 | `ddraw` | DirectDraw 7: surfaces in guest memory, display modes, `Flip` (where a frame ends), the widescreen margins |
-| `d3d`, `table` | Direct3D 7: device state, the draws collected into batches, the render thread, native resolution |
+| `d3d`, `drawer`, `table` | Direct3D 7: device state, the draws made beside the game and collected into batches, the render thread, native resolution |
 | `raster` | a draw's transform, lighting and clipping on the CPU (`gpu_draw`); the software renderer (`RC_RENDERER=soft`) |
 | `dinput` | DirectInput keyboard and mouse |
 | `dsound`, `mixer`, `winmm`, `mci` | sound buffers; the mixer behind all sound; timers, mmio, the mixer API; the CD's audio tracks |
@@ -99,8 +99,11 @@ implementation: one, `d3dxof!DirectXFileCreate` (no run has reached it).
 
 ## A frame's way to the window
 
-1. The game's draw calls reach `d3d`. `raster::gpu_draw` transforms and lights the vertices and takes the state along;
-   the result is a `gpu::Draw`, which needs nothing of guest memory any more. `batch::push` collects them.
+1. The game's draw calls reach `d3d`. The game's thread reads what a draw needs of guest memory (its vertices and
+   indices, its textures decoded, its state) and queues it for the **drawer's thread** (`hle/src/drawer.rs`), which finds
+   the still ones (`raster::seek`), makes the others (`raster::gpu_draw`: transformed, lit, a `gpu::Draw`) and adds
+   them to the batch, in order. Whatever reads the batch or adds to it on the game's thread waits for it first
+   (`drawer::drain`; in `batch` and `settle`). Without threads (the browser, `RC_DRAWER=0`) each is made at once.
 2. `IDirectDrawSurface7::Flip` (`ddraw::s_Flip`) ends the frame. `batch::flip_beside` gives the batch to the **render
    thread** and returns: the game goes on with its next frame, at most one ahead.
 3. The render thread draws (`gpu/native.rs`: draws in the same state become one; antialiasing; mipmaps), keeps the

@@ -8,6 +8,7 @@
   graphics (Intel Iris Plus 655) at 2560x1440 about 2.5 ms a frame less, at 1280x720 about 0.7.
 - With the city far into the distance the thread that hands the frames to the graphics card has 12 % less to do: it
   changes the card's state about half as often.
+- The game's own thread does 7 to 10 % less: what it draws is made on a thread of its own beside it.
 - The game's own thread does 2 % less: a test of what can be seen that it asks for before nearly everything it draws,
   and its small blocks of memory.
 

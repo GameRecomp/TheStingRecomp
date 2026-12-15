@@ -102,9 +102,10 @@ coordinates. More in `docs/DEVELOPMENT.md`, "Scripted runs" and "Measuring".
   SecuROM, which is never undone here. An address in `patches.rs` must be found for all five, and usually only the
   German game is on disk. So find things by behaviour or by a checked search in memory, with "hidden" or "off" as
   the fallback, rather than by a new address.
-- **Guest threads are cooperative**: one runs at a time. A frame is drawn on the render thread while the game goes on
-  to the next (`d3d::batch::flip_beside`); whatever touches the renderer on the game's thread goes through `renderer()`
-  or `settle()` first, and a job for that thread must not read guest memory.
+- **Guest threads are cooperative**: one runs at a time. The game's draws are made on the drawer's thread
+  (`d3d::drawer`) and a frame is drawn on the render thread while the game goes on to the next
+  (`d3d::batch::flip_beside`); whatever touches the batch or the renderer on the game's thread goes through `batch`,
+  `renderer()` or `settle()` first (they wait for both), and a job for either thread must not read guest memory.
 - **Settings** are in `config.json` in the user directory: `graphics` and `window` are ours, `registry` is what the game
   keeps in the registry. The game writes its settings only when its window is destroyed.
 - Inputs are abandonware from archive.org; `docs/TARGETS.md` lists them with hashes.

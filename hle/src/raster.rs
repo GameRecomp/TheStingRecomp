@@ -484,7 +484,7 @@ fn table16(masks: [u32; 4]) -> Table16 {
 }
 
 /// A texture decoded to RGBA8 once per content version (and colour-key setting), cached.
-struct Decoded {
+pub(crate) struct Decoded {
     w: u32,
     h: u32,
     texels: std::sync::Arc<Vec<[u8; 4]>>,
@@ -556,7 +556,65 @@ type CacheKey = (u32, u32, bool);
 static TEXTURES: std::sync::Mutex<Option<crate::kept::Kept<CacheKey, std::sync::Arc<Decoded>>>> =
     std::sync::Mutex::new(None);
 
-fn decoded(
+/// A texture decoded, by its surface object, version and whether it is keyed.
+pub(crate) type DecodedKey = (u32, u32, bool);
+
+/// A texture decoded, and of what.
+pub(crate) type HandedOne = (DecodedKey, std::sync::Arc<Decoded>);
+
+/// The textures of a draw, decoded (one per stage).
+pub(crate) type Handed = [Option<HandedOne>; 2];
+
+thread_local! {
+    /// The textures of the draw being made beside the game (`d3d::drawer`), decoded by the game's
+    /// thread: this one does not read guest memory, which the game may be writing meanwhile.
+    static HANDED: std::cell::RefCell<Handed> = const { std::cell::RefCell::new([None, None]) };
+}
+
+/// Makes `f` with `textures` as they were decoded for it.
+#[cfg(feature = "gpu")]
+pub(crate) fn with_handed<R>(textures: Handed, f: impl FnOnce() -> R) -> R {
+    HANDED.set(textures);
+    let r = f();
+    HANDED.set([None, None]);
+    r
+}
+
+/// The textures `st` draws with as `finish` takes them, decoded now: for a draw made beside the
+/// game (`with_handed`).
+#[cfg(feature = "gpu")]
+pub(crate) fn hand(m: Mem, st: &State, with: &ddraw::DrawnWith) -> Handed {
+    std::array::from_fn(|s| {
+        let ((obj, version), (info, now)) = st.textures[s].zip(with.textures[s])?;
+        let key = if rs(st, RS_COLORKEYENABLE, 0) != 0 {
+            info.src_key
+        } else {
+            None
+        };
+        let version = now.max(version);
+        let k = (obj, version, key.is_some());
+        // Most draws have the textures of draws before: those are known here without the
+        // cache's lock, which the drawer's thread takes too.
+        // (Objects lie 16 bytes and more apart: the bits above those, mixed.)
+        let mixed = (obj ^ version.rotate_left(16)).wrapping_mul(0x9e37_79b9);
+        let slot = (mixed >> 20) as usize;
+        let near = NEAR.with_borrow(|n| n[slot].as_ref().filter(|e| e.0 == k).map(|e| e.1.clone()));
+        let d = near.unwrap_or_else(|| {
+            let d = decoded(m, obj, version, &info, key);
+            NEAR.with_borrow_mut(|n| n[slot] = Some((k, d.clone())));
+            d
+        });
+        Some((k, d))
+    })
+}
+
+thread_local! {
+    /// The textures `hand` gave out lately.
+    static NEAR: std::cell::RefCell<Vec<Option<HandedOne>>> =
+        std::cell::RefCell::new(vec![None; 4096]);
+}
+
+pub(crate) fn decoded(
     m: Mem,
     obj: u32,
     version: u32,
@@ -564,6 +622,10 @@ fn decoded(
     key: Option<(u32, u32)>,
 ) -> std::sync::Arc<Decoded> {
     let k = (obj, version, key.is_some());
+    let handed = |h: &Handed| h.iter().flatten().find(|h| h.0 == k).map(|h| h.1.clone());
+    if let Some(d) = HANDED.with_borrow(handed) {
+        return d;
+    }
     let frame = rc_platform::frame_number();
     let mut cache = TEXTURES.lock().expect("textures");
     let kept = cache.get_or_insert_with(|| crate::kept::Kept::new(TEXTURE_MEMORY / 4));
@@ -1530,7 +1592,7 @@ pub enum Sought {
 #[cfg(feature = "gpu")]
 pub fn seek(
     m: Mem,
-    st: &State,
+    (st, with): (&State, &ddraw::DrawnWith),
     (primitive, fvf): (u32, u32),
     data: &[u8],
     indices: &[u8],
@@ -1538,8 +1600,7 @@ pub fn seek(
     let Some(key) = still::key(st, primitive, fvf, data, indices) else {
         return Sought::New(None);
     };
-    let with = ddraw::drawn_with(m, [0, 1].map(|s| st.textures[s].map(|t| t.0)), st.target);
-    let look = still::look(st, &with);
+    let look = still::look(st, with);
     let Some(found) = still::find(st, with.size, key, look) else {
         return Sought::New(Some(key));
     };
@@ -1547,7 +1608,7 @@ pub fn seek(
         return Sought::Unseen;
     }
     let eye = found.eye.clone();
-    match kept_draw(m, st, &with, (key, look), found) {
+    match kept_draw(m, st, with, (key, look), found) {
         Some(number) => Sought::Made(Made::Kept(number, eye)),
         None => Sought::New(Some(key)),
     }
@@ -1601,14 +1662,13 @@ fn kept_draw(
 #[cfg(feature = "gpu")]
 pub fn gpu_draw(
     m: Mem,
-    st: &State,
+    (st, with): (&State, &ddraw::DrawnWith),
     (primitive, fvf): (u32, u32),
     data: &[u8],
     indices: &[u16],
     still: Option<u64>,
 ) -> Option<Made> {
     use rc_platform::gpu;
-    let with = ddraw::drawn_with(m, [0, 1].map(|s| st.textures[s].map(|t| t.0)), st.target);
     let mut verts = vertices(m, st, fvf, data);
     if verts.is_empty() {
         return None;
@@ -1720,7 +1780,7 @@ pub fn gpu_draw(
     if places_wanted(solid) && (solid || out.len() == 6) {
         note_place(solid, out.iter().map(|v| (v.pos[0], v.pos[1])), with.size.1);
     }
-    let draw = finish(m, st, &with, flat, out, None);
+    let draw = finish(m, st, with, flat, out, None);
     Some(Made::Draw(Box::new(draw)))
 }
 
