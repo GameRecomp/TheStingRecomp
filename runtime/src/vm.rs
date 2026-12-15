@@ -17,8 +17,17 @@ struct Space {
     /// Heap blocks: address → size; free blocks: address → size.
     used: BTreeMap<u32, u32>,
     free: Free,
+    /// Small blocks freed, by their size (in `ALIGN`s, below `SMALL`), handed out again first: a
+    /// game allocates and frees thousands of the same few sizes in each frame, and the free list's
+    /// trees cost a microsecond for each.
+    small: [Vec<u32>; SMALL],
     lo: u32,
 }
+
+/// Sizes of small blocks (in `ALIGN`s), and how many of a size wait to be used again at most (the
+/// rest goes back into the free list).
+const SMALL: usize = 64;
+const WAITING: usize = 4096;
 
 /// The free heap blocks by address, and the addresses by the size's power of two: the first
 /// block that is large enough (the lowest address) without looking at each, of which a game that
@@ -75,6 +84,7 @@ static SPACE: Mutex<Space> = Mutex::new(Space {
     regions: BTreeMap::new(),
     used: BTreeMap::new(),
     free: Free::new(),
+    small: [const { Vec::new() }; SMALL],
     lo: DYN_LO,
 });
 
@@ -144,6 +154,15 @@ const CHUNK: u32 = 0x0010_0000;
 pub fn heap_alloc(m: crate::mem::Mem, size: u32, zero: bool) -> u32 {
     let want = size.max(1).div_ceil(ALIGN) * ALIGN;
     let mut s = SPACE.lock().expect("vm");
+    let class = (want / ALIGN) as usize;
+    if let Some(a) = s.small.get_mut(class).and_then(Vec::pop) {
+        s.used.insert(a, want);
+        drop(s);
+        if zero {
+            zeroed(m, a, want);
+        }
+        return a;
+    }
     let (a, n) = match s.free.first_fit(want) {
         Some(f) => f,
         None => {
@@ -166,11 +185,16 @@ pub fn heap_alloc(m: crate::mem::Mem, size: u32, zero: bool) -> u32 {
     s.used.insert(a, want);
     drop(s);
     if zero {
-        for i in 0..want {
-            m.st8(a + i, 0);
-        }
+        zeroed(m, a, want);
     }
     a
+}
+
+fn zeroed(m: crate::mem::Mem, a: u32, n: u32) {
+    const ZEROS: [u8; 4096] = [0; 4096];
+    for at in (0..n).step_by(ZEROS.len()) {
+        m.write(a + at, &ZEROS[..(n - at).min(ZEROS.len() as u32) as usize]);
+    }
 }
 
 /// Free a heap block; false if `a` is not one.
@@ -179,6 +203,12 @@ pub fn heap_free(a: u32) -> bool {
     let Some(n) = s.used.remove(&a) else {
         return false;
     };
+    if let Some(waiting) = s.small.get_mut((n / ALIGN) as usize) {
+        if waiting.len() < WAITING {
+            waiting.push(a);
+            return true;
+        }
+    }
     let (mut start, mut len) = (a, n);
     // Merge with the free neighbours.
     if let Some((pa, pn)) = s.free.before(a) {
@@ -233,8 +263,15 @@ mod tests {
         assert!(a != 0 && b != 0 && a != b);
         assert_eq!(heap_size(a), Some(112));
         assert!(heap_free(a));
-        let c = heap_alloc(m, 50, false);
-        assert_eq!(c, a);
+        let c = heap_alloc(m, 100, false);
+        assert_eq!(c, a, "a small one of the same size again");
+        assert!(!heap_free(a + 16));
+        assert!(heap_free(c));
+        assert!(!heap_free(c), "not twice");
+        // A larger one goes back into the free list, merged.
+        let e = heap_alloc(m, 0x4000, false);
+        assert!(heap_free(e));
+        assert_eq!(heap_alloc(m, 0x3000, true), e);
         let d = heap_realloc(m, b, 5000, false);
         assert!(d != 0 && heap_size(d).unwrap() >= 5000);
     }
