@@ -316,11 +316,14 @@ fn new_block(b: StateBlock) -> u32 {
     h
 }
 
-/// The visibility of a sphere (centre in model space, radius) against the frustum of
-/// world × view × projection, as Direct3D 7 reports it: for each plane (left, right, top, bottom,
-/// front, back: bit `i`) D3DSTATUS_CLIPUNION (`1 << i`) when the sphere is not wholly inside it
-/// and D3DSTATUS_CLIPINTERSECTION (`0x1000 << i`) when it is wholly outside.
-pub(crate) fn sphere_visibility(m: &Matrix, (x, y, z): (f32, f32, f32), r: f32) -> u32 {
+/// The six planes of the frustum of a world × view × projection matrix (left, right, top, bottom,
+/// front, back), and the length of each one's normal.
+pub(crate) struct Frustum {
+    planes: [[f32; 4]; 6],
+    lengths: [f32; 6],
+}
+
+pub(crate) fn frustum(m: &Matrix) -> Frustum {
     // Column j of the row-vector matrix.
     let col = |j: usize| [m[j], m[4 + j], m[8 + j], m[12 + j]];
     let (c1, c2, c3, c4) = (col(0), col(1), col(2), col(3));
@@ -340,9 +343,16 @@ pub(crate) fn sphere_visibility(m: &Matrix, (x, y, z): (f32, f32, f32), r: f32) 
         c3,
         add(c4, c3, -1.0),
     ];
+    let lengths = planes.map(|p| (p[0] * p[0] + p[1] * p[1] + p[2] * p[2]).sqrt().max(1e-12));
+    Frustum { planes, lengths }
+}
+
+/// The visibility of a sphere (centre in model space, radius) against a frustum, as Direct3D 7
+/// reports it: for each plane (bit `i`) D3DSTATUS_CLIPUNION (`1 << i`) when the sphere is not
+/// wholly inside it and D3DSTATUS_CLIPINTERSECTION (`0x1000 << i`) when it is wholly outside.
+pub(crate) fn visibility(f: &Frustum, (x, y, z): (f32, f32, f32), r: f32) -> u32 {
     let mut flags = 0;
-    for (i, p) in planes.iter().enumerate() {
-        let n = (p[0] * p[0] + p[1] * p[1] + p[2] * p[2]).sqrt().max(1e-12);
+    for (i, (p, n)) in f.planes.iter().zip(f.lengths).enumerate() {
         let d = (p[0] * x + p[1] * y + p[2] * z + p[3]) / n;
         if d < -r {
             flags |= (1 << i) | (0x1000 << i);
@@ -351,6 +361,11 @@ pub(crate) fn sphere_visibility(m: &Matrix, (x, y, z): (f32, f32, f32), r: f32) 
         }
     }
     flags
+}
+
+#[cfg(test)]
+fn sphere_visibility(m: &Matrix, centre: (f32, f32, f32), r: f32) -> u32 {
+    visibility(&frustum(m), centre, r)
 }
 
 /// How much larger than told the spheres asked about are taken (`set_sphere_scale`), as an `f32`'s
@@ -368,31 +383,44 @@ fn dev_ComputeSphereVisibility(c: &mut Cpu) {
     let m = c.mem();
     let scale = f32::from_bits(SPHERE_SCALE.load(Ordering::Relaxed));
     let (centres, radii, n, out) = (c.arg(1), c.arg(2), c.arg(3), c.arg(5));
-    let wvp = with_dev(c, |d| {
-        let mut wvp = multiply(
-            &multiply(&d.state.world, &d.state.view),
-            &d.state.projection,
-        );
+    // The Sting asks before nearly each thing it draws, mostly of the same matrices: the frustum is
+    // kept for them.
+    type Kept = ([Matrix; 3], u32, f32, Arc<Frustum>);
+    static LAST: Mutex<Option<Kept>> = Mutex::new(None);
+    let made = |wvp: &Matrix| Arc::new(frustum(wvp));
+    let f = with_dev(c, |d| {
+        let st = &d.state;
+        let (ox, w) = (ddraw::margin_of(m, st.target), st.viewport[2]);
+        let matrices = [st.world, st.view, st.projection];
+        let mut last = LAST.lock().expect("frustum");
+        if let Some(l) = last
+            .as_ref()
+            .filter(|l| (l.0, l.1, l.2) == (matrices, ox, w))
+        {
+            return l.3.clone();
+        }
+        let mut wvp = multiply(&multiply(&st.world, &st.view), &st.projection);
         // Widescreen: the world is drawn over the margins too (beyond the viewport's sides),
         // so what is there is visible as well: the frustum as wide as the screen's surfaces.
-        let (ox, w) = (ddraw::margin_of(m, d.state.target), d.state.viewport[2]);
         if ox > 0 && w > 0.0 {
             let k = w / (w + 2.0 * ox as f32);
             for j in [0, 4, 8, 12] {
                 wvp[j] *= k;
             }
         }
-        wvp
+        let f = made(&wvp);
+        *last = Some((matrices, ox, w, f.clone()));
+        f
     })
-    .unwrap_or(IDENTITY);
+    .unwrap_or_else(|| made(&IDENTITY));
     let trace = crate::traced("d3d");
     for i in 0..n {
         let p = centres + 12 * i;
         let centre = (read_f32(m, p), read_f32(m, p + 4), read_f32(m, p + 8));
         let r = read_f32(m, radii + 4 * i) * scale;
-        let v = sphere_visibility(&wvp, centre, r);
+        let v = visibility(&f, centre, r);
         if trace {
-            rc_runtime::log!("[d3d] sphere {centre:?} r {r} = {v:#x}, wvp {wvp:?}");
+            rc_runtime::log!("[d3d] sphere {centre:?} r {r} = {v:#x}");
         }
         m.st32(out + 4 * i, v);
     }
