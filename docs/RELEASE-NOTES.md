@@ -1,5 +1,12 @@
 # Release notes
 
+## Not released yet
+
+### Faster
+
+- The graphics card copies each frame once less into the window, and the copy before it is cheaper: on a laptop's
+  graphics (Intel Iris Plus 655) at 2560x1440 about 2.5 ms a frame less, at 1280x720 about 0.7.
+
 ## v1.0.2 (2026-12-15)
 
 How to get it and what is new beside the original: see v1.0.0 below.

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 //! What every Bevy host shows the game with, on the desktop and the phones (`bevy_app`, on
-//! winit) and on the Switch (`horizon::bevy_app`): one sprite holding the game's latest frame,
-//! scaled to fit with its aspect kept (copied on the GPU from the renderer's picture, or uploaded
-//! from the software rasterizer's pixels), the window's GPU handed to the renderer, Bevy's
+//! winit) and on the Switch (`horizon::bevy_app`): an image holding the game's latest frame,
+//! drawn into the window scaled to fit with its aspect kept (copied on the GPU from the renderer's
+//! picture, or uploaded from the software rasterizer's pixels), the window's GPU handed to the renderer, Bevy's
 //! renderer made on OpenGL with the window system's display (`GlRender`), and the window's shot
 //! (`RC_WINDOW_SHOT`).
 
@@ -19,7 +19,6 @@ use bevy::render::RenderPlugin;
 #[derive(Resource)]
 pub(crate) struct Screen {
     pub(crate) image: Handle<Image>,
-    pub(crate) sprite: Entity,
     pub(crate) shown: u64,
     /// The frame's pixels, and the game's screen it shows (input and cursor coordinates).
     pub(crate) size: (u32, u32),
@@ -28,22 +27,22 @@ pub(crate) struct Screen {
     pub(crate) game: (u32, u32),
 }
 
-/// The camera and the screen's sprite (an empty 640 × 480 image until the first frame).
+/// What the window's camera does ([`draw_window`]) in place of Bevy's 2D one, which drew a sprite
+/// into a picture of its own and copied that into the window: two passes over all of it where one
+/// does.
+#[derive(bevy::ecs::schedule::ScheduleLabel, Debug, Clone, PartialEq, Eq, Hash)]
+struct Shown;
+
+/// The camera and the screen's image (an empty 640 × 480 one until the first frame).
 pub(crate) fn spawn_screen(commands: &mut Commands, images: &mut Assets<Image>) {
-    // One sprite, axis-aligned: Bevy's default of four samples a pixel (a multisampled target
-    // the window's size, drawn and resolved every frame) adds nothing to it.
-    commands.spawn((Camera2d, bevy::render::view::Msaa::Off));
+    commands.spawn((
+        Camera2d,
+        bevy::render::view::Msaa::Off,
+        bevy::render::camera::CameraRenderGraph::new(Shown),
+    ));
     let image = images.add(new_image(640, 480));
-    let sprite = commands
-        .spawn(Sprite {
-            image: image.clone(),
-            custom_size: Some(Vec2::new(640.0, 480.0)),
-            ..default()
-        })
-        .id();
     commands.insert_resource(Screen {
         image,
-        sprite,
         shown: 0,
         size: (640, 480),
         on_gpu: false,
@@ -74,6 +73,140 @@ pub(crate) fn add_render_systems(app: &mut App) {
             .in_set(RenderSystems::PrepareResources)
             .after(RenderSystems::PrepareAssets),
     );
+    render.add_schedule(bevy::ecs::schedule::Schedule::new(Shown));
+    render.add_systems(Shown, draw_window);
+}
+
+/// The screen's image and where it goes in the window (physical pixels: left, top, width, height),
+/// set by `show_frame`.
+static PLACED: std::sync::Mutex<Option<(AssetId<Image>, [f32; 4])>> = std::sync::Mutex::new(None);
+
+const WINDOW_SHADER: &str = r#"
+@group(0) @binding(0) var picture: texture_2d<f32>;
+@group(0) @binding(1) var nearest: sampler;
+
+struct Out {
+    @builtin(position) at: vec4<f32>,
+    @location(0) uv: vec2<f32>,
+};
+
+@vertex
+fn vs(@builtin(vertex_index) i: u32) -> Out {
+    let q = vec2<f32>(f32((i << 1u) & 2u), f32(i & 2u));
+    var o: Out;
+    o.at = vec4<f32>(q.x * 2.0 - 1.0, 1.0 - q.y * 2.0, 0.0, 1.0);
+    o.uv = q;
+    return o;
+}
+
+@fragment
+fn fs(i: Out) -> @location(0) vec4<f32> {
+    return textureSample(picture, nearest, i.uv);
+}
+"#;
+
+/// The pipeline of [`draw_window`], for the window's format, and the bind group of the image it
+/// drew last.
+#[derive(Default)]
+pub(crate) struct WindowPass {
+    pipeline: Option<(wgpu::TextureFormat, wgpu::RenderPipeline)>,
+    bound: Option<(wgpu::TextureView, wgpu::BindGroup)>,
+}
+
+/// The game's frame into the window, scaled into its place there (the image is sampled at the
+/// nearest pixel, as the sprite was), black around it: the one pass the window has.
+fn draw_window(
+    view: bevy::render::renderer::ViewQuery<&bevy::render::view::ViewTarget>,
+    images: Res<bevy::render::render_asset::RenderAssets<bevy::render::texture::GpuImage>>,
+    mut ctx: bevy::render::renderer::RenderContext,
+    mut pass: Local<WindowPass>,
+) {
+    let target = view.into_inner();
+    let Some(format) = target.out_texture_view_format() else {
+        return;
+    };
+    let placed = *PLACED.lock().expect("placed");
+    let image = placed.and_then(|(id, at)| Some((images.get(id)?, at)));
+    let device = ctx.render_device().wgpu_device().clone();
+    if pass.pipeline.as_ref().is_none_or(|p| p.0 != format) {
+        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("window"),
+            source: wgpu::ShaderSource::Wgsl(WINDOW_SHADER.into()),
+        });
+        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("window"),
+            layout: None,
+            vertex: wgpu::VertexState {
+                module: &module,
+                entry_point: Some("vs"),
+                compilation_options: Default::default(),
+                buffers: &[],
+            },
+            primitive: Default::default(),
+            depth_stencil: None,
+            multisample: Default::default(),
+            fragment: Some(wgpu::FragmentState {
+                module: &module,
+                entry_point: Some("fs"),
+                compilation_options: Default::default(),
+                targets: &[Some(format.into())],
+            }),
+            multiview_mask: None,
+            cache: None,
+        });
+        *pass = WindowPass {
+            pipeline: Some((format, pipeline)),
+            bound: None,
+        };
+    }
+    let pipeline = pass.pipeline.as_ref().expect("made above").1.clone();
+    let bind = image.map(|(img, _)| {
+        let view: &wgpu::TextureView = &img.texture_view;
+        match &pass.bound {
+            Some((v, b)) if v == view => b.clone(),
+            _ => {
+                let b = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some("window"),
+                    layout: &pipeline.get_bind_group_layout(0),
+                    entries: &[
+                        wgpu::BindGroupEntry {
+                            binding: 0,
+                            resource: wgpu::BindingResource::TextureView(view),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 1,
+                            resource: wgpu::BindingResource::Sampler(&img.sampler),
+                        },
+                    ],
+                });
+                pass.bound = Some((view.clone(), b.clone()));
+                b
+            }
+        }
+    });
+    let Some(attachment) = target.out_texture_color_attachment(Some(LinearRgba::BLACK)) else {
+        return;
+    };
+    let mut rp = ctx
+        .command_encoder()
+        .begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("window"),
+            color_attachments: &[Some(attachment)],
+            depth_stencil_attachment: None,
+            timestamp_writes: None,
+            occlusion_query_set: None,
+            multiview_mask: None,
+        });
+    let (Some(bind), Some((_, [x, y, w, h]))) = (bind, image) else {
+        return;
+    };
+    if w < 1.0 || h < 1.0 {
+        return;
+    }
+    rp.set_viewport(x, y, w, h, 0.0, 1.0);
+    rp.set_pipeline(&pipeline);
+    rp.set_bind_group(0, &bind, &[]);
+    rp.draw(0..3, 0..1);
 }
 
 /// Bevy's `RenderPlugin` on OpenGL, its renderer made here: Bevy makes wgpu's instance without
@@ -321,7 +454,6 @@ pub(crate) fn show_frame(
     mut commands: Commands,
     mut screen: ResMut<Screen>,
     mut images: ResMut<Assets<Image>>,
-    mut sprites: Query<&mut Sprite>,
     windows: Query<&Window>,
     mut cameras: Query<&mut Camera>,
     mut drawn: Local<Drawn>,
@@ -361,9 +493,6 @@ pub(crate) fn show_frame(
                         | bevy::render::render_resource::TextureUsages::COPY_SRC;
             }
             screen.image = images.add(img);
-            if let Ok(mut s) = sprites.get_mut(screen.sprite) {
-                s.image = screen.image.clone();
-            }
         }
         match f.gpu {
             Some(pic) => {
@@ -381,12 +510,13 @@ pub(crate) fn show_frame(
         return;
     };
     crate::render::set_output(win.physical_width(), win.physical_height());
-    let (w, h) = (win.width(), win.height());
+    // In the middle, as large as it fits (physical pixels).
+    let (w, h) = (win.physical_width() as f32, win.physical_height() as f32);
     let (gw, gh) = (screen.game.0 as f32, screen.game.1 as f32);
     let scale = (w / gw).min(h / gh);
-    if let Ok(mut s) = sprites.get_mut(screen.sprite) {
-        s.custom_size = Some(Vec2::new(gw * scale, gh * scale));
-    }
+    let (sw, sh) = (gw * scale, gh * scale);
+    let at = [(w - sw) / 2.0, (h - sh) / 2.0, sw, sh];
+    *PLACED.lock().expect("placed") = Some((screen.image.id(), at));
 }
 
 /// Window coordinates to the game's, through the letterboxing.

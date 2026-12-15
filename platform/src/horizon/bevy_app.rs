@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 //! The Bevy host on the Switch, in the place of the one on winit (`crate::bevy_app` elsewhere):
-//! the same screen (`bevy_screen`: the game's frame as a sprite, copied on the GPU, the touch
+//! the same screen (`bevy_screen`: the game's frame drawn into it, copied on the GPU, the touch
 //! screen's fingers) drawn by Bevy's renderer with wgpu on OpenGL ES (Mesa, [`super::egl`]), into
 //! libnx's default window; a runner of its own on libnx's applet loop, the controllers
 //! ([`super::hid`]) and the sound ([`super::audio`]). Bevy's winit, gilrs and audio know no
