@@ -171,11 +171,16 @@ fn mesh_out(i: MeshIn, clip: vec4<f32>) -> Out {
     return o;
 }
 
-@vertex
-fn vs_mesh(i: MeshIn) -> Out {
-    var c = placed(i.at);
+// The corner as it is, `clip` being its place.
+fn unmoved(i: MeshIn, clip: vec4<f32>) -> Out {
+    var c = clip;
     if (c.w > 0.0 && c.z >= 0.0) { c.z = clamp(c.z + pushed(i) * c.w, 0.0, c.w); }
     return mesh_out(i, c);
+}
+
+@vertex
+fn vs_mesh(i: MeshIn) -> Out {
+    return unmoved(i, placed(i.at));
 }
 
 // The normal of the edge between two corners on the screen that faces away from the third.
@@ -194,15 +199,16 @@ fn vs_mesh_rim(i: MeshIn) -> Out {
     let a = placed(i.at);
     let b = placed(i.next);
     let c = placed(i.last);
-    // (Beyond the farthest: not drawn.)
-    let none = mesh_out(i, vec4<f32>(0.0, 0.0, 2.0, 1.0));
-    if (min(a.w, min(b.w, c.w)) <= 0.0 || min(a.z, min(b.z, c.z)) < 0.0) { return none; }
+    // Without a rim the corner stays where it is, and the triangle loses against itself. (Not put away
+    // somewhere: each corner decides this by itself, of a triangle seen from its edge not all three the
+    // same, by rounding, and one put away alone drew the triangle out over half the picture.)
+    if (min(a.w, min(b.w, c.w)) <= 0.0 || min(a.z, min(b.z, c.z)) < 0.0) { return unmoved(i, a); }
     let half_size = vec2<f32>(0.5, -0.5) * u.view.xy;
     let pa = a.xy / a.w * half_size;
     let pb = b.xy / b.w * half_size;
     let pc = c.xy / c.w * half_size;
     let area = cross2(pb - pa, pc - pa);
-    if (abs(area) < 1e-3) { return none; }
+    if (abs(area) < 1e-3) { return unmoved(i, a); }
     // Where the two edges at this corner meet when moved out, at most two rim widths away.
     let n1 = outward(pa, pb, pc);
     let n2 = outward(pc, pa, pb);
@@ -2896,6 +2902,100 @@ mod tests {
             lost: false,
         };
         assert!(d.begin(true) && d.keep(false) && d.begin(false));
+    }
+
+    /// Triangles seen (nearly) from their edge, at the left of the picture: each corner of a rim works
+    /// out by itself whether the triangle has an area, and rounding lets them disagree. Whatever they
+    /// say, nothing may be drawn away from the triangle.
+    #[test]
+    fn a_rim_stays_at_its_triangle() {
+        let Some(mut r) = Renderer::new(false) else {
+            return; // no GPU here
+        };
+        let (w, h) = (640u32, 480u32);
+        let mut x = 1u32;
+        let mut random = || {
+            x ^= x << 13;
+            x ^= x >> 17;
+            x ^= x << 5;
+            x as f32 / u32::MAX as f32
+        };
+        let mut vertices = Vec::new();
+        for _ in 0..20_000 {
+            // On the screen from the left edge to a quarter of it (-1 to -0.5), at some distance.
+            let mut on = || {
+                let d = 1.0 + 3.0 * random();
+                ([random() * 0.5 - 1.0, random() * 2.0 - 1.0], d)
+            };
+            let ((a, da), (b, db), (_, dc)) = (on(), on(), on());
+            let (t, off) = (random(), (random() - 0.5) * 1e-5);
+            let c = [a[0] + t * (b[0] - a[0]) + off, a[1] + t * (b[1] - a[1])];
+            let at = [(a, da), (b, db), (c, dc)].map(|(p, d)| [p[0] * d, p[1] * d, d]);
+            for i in 0..3 {
+                vertices.push(MeshVertex {
+                    at: at[i],
+                    next: at[(i + 1) % 3],
+                    last: at[(i + 2) % 3],
+                    diffuse: [255; 4],
+                    box0: crate::gpu::NO_BOX,
+                    ..MeshVertex::default()
+                });
+            }
+        }
+        let mesh = std::sync::Arc::new(crate::gpu::Mesh {
+            id: u64::MAX,
+            open: crate::gpu::open(&vertices),
+            vertices,
+            boxed: false,
+            whole: true,
+        });
+        let number = crate::gpu::kept::hand_over(Draw {
+            vertices: Vec::new(),
+            mesh: Some(Placed {
+                id: mesh.id,
+                mesh,
+                boxed: false,
+                whole: true,
+            }),
+            textures: [None, None],
+            stages: Default::default(),
+            factor: [1.0; 4],
+            specular_add: false,
+            keyed: false,
+            alpha_test: None,
+            blend: None,
+            depth: Some((4, true)),
+            fog: None,
+            pixel_exact: false,
+            enlarged: 1,
+            target_alpha: false,
+        });
+        // x and y as they are, w the distance, z from 0 at 0.5 on.
+        let eye = Eye {
+            matrix: [
+                1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, -0.5, 0.0,
+            ],
+            depth: [0.0, 0.0, 1.0, 0.0],
+            at: [0.0; 3],
+            port: [0.0, 0.0, w as f32, h as f32],
+            far: 1.0,
+        };
+        let commands = [
+            Command::ClearDepth(1.0),
+            Command::Eye(Box::new(eye)),
+            Command::Kept(number.get()),
+        ];
+        let black = [0, 0, 0, 255].repeat((w * h) as usize);
+        let out = r.render(w, h, &black, &commands);
+        let lit = |from: u32, to: u32| {
+            let pixels = out.as_chunks::<4>().0.iter().enumerate();
+            let x = |i: usize| i as u32 % w;
+            pixels
+                .filter(|(i, p)| (from..to).contains(&x(*i)) && p[0] > 0)
+                .count()
+        };
+        assert!(lit(0, w / 4) > 0, "the triangles' rims are there");
+        assert_eq!(lit(w / 4 + 3, w), 0, "pixels away from all triangles");
     }
 
     #[test]
