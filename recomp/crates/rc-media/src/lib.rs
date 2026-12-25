@@ -392,40 +392,6 @@ pub(crate) fn cstr(b: &[u8], o: usize) -> Result<&[u8]> {
     Ok(&tail[..end])
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::io::Cursor;
-
-    #[test]
-    fn safe_paths() {
-        assert_eq!(
-            safe_relative("Data_m\\a\\.\\b.map").unwrap(),
-            Path::new("Data_m/a/b.map")
-        );
-        assert_eq!(safe_relative("/abs//x").unwrap(), Path::new("abs/x"));
-        assert!(safe_relative("a/../../etc").is_err());
-        assert!(safe_relative("C:\\x").is_err());
-        assert!(safe_relative("").is_err());
-        assert!(safe_relative("./").is_err());
-    }
-
-    #[test]
-    fn sub_reader_window() {
-        let data: Vec<u8> = (0..100).collect();
-        let mut r = SubReader::new(Cursor::new(data), 10, 20);
-        let mut buf = Vec::new();
-        r.read_to_end(&mut buf).unwrap();
-        assert_eq!(buf, (10..30).collect::<Vec<u8>>());
-        r.seek(SeekFrom::Start(15)).unwrap();
-        let mut two = [0u8; 2];
-        r.read_exact(&mut two).unwrap();
-        assert_eq!(two, [25, 26]);
-        assert_eq!(r.seek(SeekFrom::End(-1)).unwrap(), 19);
-        assert!(r.seek(SeekFrom::Current(-100)).is_err());
-    }
-}
-
 /// What [`open`] found.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MediaType {
@@ -703,4 +669,38 @@ fn open_cd(r: Box<dyn ReadSeek>) -> Result<(MediaType, Box<dyn Archive>)> {
         }
     }
     Ok((MediaType::Iso, Box::new(img)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Cursor;
+
+    #[test]
+    fn safe_paths() {
+        assert_eq!(
+            safe_relative("Data_m\\a\\.\\b.map").unwrap(),
+            Path::new("Data_m/a/b.map")
+        );
+        assert_eq!(safe_relative("/abs//x").unwrap(), Path::new("abs/x"));
+        assert!(safe_relative("a/../../etc").is_err());
+        assert!(safe_relative("C:\\x").is_err());
+        assert!(safe_relative("").is_err());
+        assert!(safe_relative("./").is_err());
+    }
+
+    #[test]
+    fn sub_reader_window() {
+        let data: Vec<u8> = (0..100).collect();
+        let mut r = SubReader::new(Cursor::new(data), 10, 20);
+        let mut buf = Vec::new();
+        r.read_to_end(&mut buf).unwrap();
+        assert_eq!(buf, (10..30).collect::<Vec<u8>>());
+        r.seek(SeekFrom::Start(15)).unwrap();
+        let mut two = [0u8; 2];
+        r.read_exact(&mut two).unwrap();
+        assert_eq!(two, [25, 26]);
+        assert_eq!(r.seek(SeekFrom::End(-1)).unwrap(), 19);
+        assert!(r.seek(SeekFrom::Current(-100)).is_err());
+    }
 }

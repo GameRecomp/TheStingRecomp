@@ -77,6 +77,38 @@ impl<const N: usize> std::fmt::Debug for Table<N> {
     }
 }
 
+/// A value shared by the copies of what holds it, copied when one of them changes it while others
+/// hold it too: a draw's state is handed to the thread that makes it (`drawer`) many thousand times
+/// a frame, its kilobytes of tables mostly as they were.
+#[derive(Debug, Default)]
+pub struct Shared<T: Clone>(std::sync::Arc<T>);
+
+impl<T: Clone> Clone for Shared<T> {
+    fn clone(&self) -> Self {
+        Shared(self.0.clone())
+    }
+
+    /// Nothing when it is the same already: the count is shared with the thread that reads it.
+    fn clone_from(&mut self, source: &Self) {
+        if !std::sync::Arc::ptr_eq(&self.0, &source.0) {
+            self.0 = source.0.clone();
+        }
+    }
+}
+
+impl<T: Clone> std::ops::Deref for Shared<T> {
+    type Target = T;
+    fn deref(&self) -> &T {
+        &self.0
+    }
+}
+
+impl<T: Clone> std::ops::DerefMut for Shared<T> {
+    fn deref_mut(&mut self) -> &mut T {
+        std::sync::Arc::make_mut(&mut self.0)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -113,37 +145,5 @@ mod tests {
         a.insert(3, 0);
         b.insert(3, 0);
         assert!(a == b && a.look() == b.look());
-    }
-}
-
-/// A value shared by the copies of what holds it, copied when one of them changes it while others
-/// hold it too: a draw's state is handed to the thread that makes it (`drawer`) many thousand times
-/// a frame, its kilobytes of tables mostly as they were.
-#[derive(Debug, Default)]
-pub struct Shared<T: Clone>(std::sync::Arc<T>);
-
-impl<T: Clone> Clone for Shared<T> {
-    fn clone(&self) -> Self {
-        Shared(self.0.clone())
-    }
-
-    /// Nothing when it is the same already: the count is shared with the thread that reads it.
-    fn clone_from(&mut self, source: &Self) {
-        if !std::sync::Arc::ptr_eq(&self.0, &source.0) {
-            self.0 = source.0.clone();
-        }
-    }
-}
-
-impl<T: Clone> std::ops::Deref for Shared<T> {
-    type Target = T;
-    fn deref(&self) -> &T {
-        &self.0
-    }
-}
-
-impl<T: Clone> std::ops::DerefMut for Shared<T> {
-    fn deref_mut(&mut self) -> &mut T {
-        std::sync::Arc::make_mut(&mut self.0)
     }
 }
