@@ -315,7 +315,8 @@ Binary treatment (German; the others in TARGETS):
 - [x] Tag `v1.0.0` (2026-12-14), the release workflow attaches the converter
 - [x] Tag `v1.0.1`
 - [x] Tag `v1.0.2`
-- [ ] Tag `v1.0.3` (the version is set, dated 2026-12-15)
+- [x] Tag `v1.0.3`
+- [ ] Tag `v1.0.4` (the version is set, dated 2026-12-25)
 
 ### M10 – Improvements
 

@@ -1,5 +1,14 @@
 # Release notes
 
+## v1.0.4 (2026-12-25)
+
+How to get it and what is new beside the original: see v1.0.0 below.
+
+### Fixes
+
+- Now and then a large triangle shot across the picture for a few frames, mostly near the camera while it moved. It
+  came from a surface seen almost exactly from its edge, and had been there since v1.0.0.
+
 ## v1.0.3 (2026-12-15)
 
 How to get it and what is new beside the original: see v1.0.0 below.
